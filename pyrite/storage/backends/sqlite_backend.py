@@ -14,6 +14,7 @@ import copy
 import struct
 from typing import Any, ClassVar
 
+from ...protocols.query import ProtocolQuery
 from ..models import Link
 from ..virtual_tables import FTS_COLUMNS, fts_columns_read
 from .base_backend import (
@@ -292,6 +293,7 @@ class SQLiteBackend(BaseBackend):
         state: str | None = None,
         status: str | None = None,
         non_empty: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         sql = """
             SELECT
@@ -309,7 +311,7 @@ class SQLiteBackend(BaseBackend):
         if lifecycle:
             sql += " AND e.lifecycle = ?"
             params.append(lifecycle)
-        where, filter_params, _ = self._semantic_filter_sql(
+        filter_sql, filter_params, _ = self._semantic_filter_sql(
             # An explicit lifecycle replaces the default archive exclusion.
             include_archived=include_archived or bool(lifecycle),
             kb_name=kb_name,
@@ -324,8 +326,9 @@ class SQLiteBackend(BaseBackend):
             state=state,
             status=status,
             non_empty=non_empty,
+            where=where,
         )
-        sql += where
+        sql += filter_sql
         params.extend(filter_params)
         sql += " ORDER BY rank LIMIT ? OFFSET ?"
         params.extend([limit, offset])
@@ -435,6 +438,7 @@ class SQLiteBackend(BaseBackend):
         include_archived: bool = False,
         kb_names: set[str] | list[str] | None = None,
         non_empty: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         """KNN over ``vec_entry``, filtered by the same predicates as ``search``.
 
@@ -496,7 +500,7 @@ class SQLiteBackend(BaseBackend):
             return []
         blob = self._embedding_to_blob(embedding)
 
-        where, params, selective = self._semantic_filter_sql(
+        filters, params, selective = self._semantic_filter_sql(
             kb_name=kb_name,
             entry_type=entry_type,
             entry_types=entry_types or None,
@@ -510,6 +514,7 @@ class SQLiteBackend(BaseBackend):
             include_archived=include_archived,
             kb_names=kb_names,
             non_empty=non_empty,
+            where=where,
         )
 
         # The KNN k-set is materialised in a CTE and its size carried on every
@@ -521,7 +526,7 @@ class SQLiteBackend(BaseBackend):
         # on every semantic search, filtered or not.
         # Apply caller filters inside the KNN query so unrelated rows cannot exhaust the
         # hard k cap; keep the unfiltered hot path free of this extra query.
-        knn_candidates = f" AND rowid IN (SELECT e.rowid FROM entry e WHERE 1=1{where})"
+        knn_candidates = f" AND rowid IN (SELECT e.rowid FROM entry e WHERE 1=1{filters})"
         knn_filter = knn_candidates if selective else ""
         # The only predicate in play is the default archived exclusion: no
         # caller filter, and the caller did not opt in to archived rows.
@@ -549,7 +554,7 @@ class SQLiteBackend(BaseBackend):
             )
             SELECT COUNT(*) FROM knn
         """
-        sql = sql_template.format(knn_filter=knn_filter, where=where)
+        sql = sql_template.format(knn_filter=knn_filter, where=filters)
         size_sql = size_template.format(knn_filter=knn_filter)
         # Over-fetch for ``min_similarity`` culling only. A caller filter no
         # longer needs a larger first budget: it is applied inside the KNN, so
@@ -592,7 +597,7 @@ class SQLiteBackend(BaseBackend):
                     culled = len(rows) > len(results)
                     if knn_size >= k and knn_size > len(rows) and not culled:
                         knn_filter, candidate_params = knn_candidates, params
-                        sql = sql_template.format(knn_filter=knn_filter, where=where)
+                        sql = sql_template.format(knn_filter=knn_filter, where=filters)
                         size_sql = size_template.format(knn_filter=knn_filter)
                         continue
                 if len(results) < limit:
@@ -647,6 +652,7 @@ class SQLiteBackend(BaseBackend):
         include_archived: bool = False,
         kb_names: set[str] | list[str] | None = None,
         non_empty: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> tuple[str, list[Any], bool]:
         """Build the WHERE fragment shared by the semantic leg and ``search``.
 
@@ -721,6 +727,11 @@ class SQLiteBackend(BaseBackend):
             params.append(status)
         if non_empty:
             sql += NON_EMPTY_SQL
+        condition, bound = self.protocol_condition(where, kb_name, kb_names)
+        if condition:
+            condition, values = self._translate_params(condition, bound)
+            sql += condition
+            params.extend(values)
         selective = any(
             (
                 kb_name,
@@ -735,6 +746,7 @@ class SQLiteBackend(BaseBackend):
                 state,
                 status,
                 non_empty,
+                condition,
             )
         )
         return sql, params, selective

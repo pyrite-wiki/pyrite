@@ -28,12 +28,14 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from ...exceptions import StorageError
+from ...protocols.query import ProtocolQuery
 from ...schema.meta_ledger import verified_column
 from ...utils.json_utils import SafeEncoder as _SafeEncoder
 from ...utils.metadata import parse_metadata as decode_metadata
 from ..errors import storage_error_from
 from ..models import Block, EdgeEndpoint, Entry, EntryRef, EntryTag, Link, Source, Tag
 from .protocol import DEFAULT_MIN_SIMILARITY, EmbeddedRowIds
+from .protocol_ops import ProtocolOps
 
 
 def kb_names_clause(
@@ -398,7 +400,7 @@ def shape_entry_rows(rows: Iterable[Any], session: Any) -> list[dict[str, Any]]:
     return [shape_entry_row(dict(row), declared) for row in rows]
 
 
-class BaseBackend(ABC):
+class BaseBackend(ProtocolOps, ABC):
     """Shared ORM and raw-SQL logic for search backends."""
 
     _session: Session
@@ -475,6 +477,8 @@ class BaseBackend(ABC):
                 self._sync_blocks(entry_id, kb_name, entry_data)
             if entry_data.get("_kb_root") or "_edge_endpoints" in entry_data:
                 self._sync_edge_endpoints(entry_id, kb_name, entry_data)
+            if entry_data.get("_kb_root") or "_protocol_rows" in entry_data:
+                self._sync_protocol_rows(entry_id, kb_name, entry_data.get("_protocol_rows") or {})
             self._session.commit()
         except Exception as exc:
             self._session.rollback()
@@ -1051,6 +1055,7 @@ class BaseBackend(ABC):
         include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         from sqlalchemy import func as sa_func
 
@@ -1078,6 +1083,7 @@ class BaseBackend(ABC):
             query = query.filter(effective_status.status_orm(keys) == status)
         if min_importance is not None:
             query = query.filter(Entry.importance >= min_importance)
+        query = self._with_protocols(query, where, kb_name, kb_names)
         query = query.distinct()
 
         col = sort_by if sort_by in self._SORT_COLUMNS else "updated_at"
@@ -1114,6 +1120,7 @@ class BaseBackend(ABC):
         include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
+        where: ProtocolQuery | None = None,
     ) -> int:
         from sqlalchemy import func
 
@@ -1146,7 +1153,22 @@ class BaseBackend(ABC):
             query = query.filter(effective_status.status_orm(keys) == status)
         if min_importance is not None:
             query = query.filter(Entry.importance >= min_importance)
+        query = self._with_protocols(query, where, kb_name, kb_names)
         return query.distinct().count()
+
+    def _with_protocols(
+        self,
+        query: Any,
+        where: ProtocolQuery | None,
+        kb_name: str | None,
+        kb_names: set[str] | list[str] | None,
+    ) -> Any:
+        sql, params = self.protocol_condition(where, kb_name, kb_names, alias="entry")
+        if not sql:
+            return query
+        from sqlalchemy import text
+
+        return query.filter(text(sql.removeprefix(" AND ")).bindparams(**params))
 
     def get_distinct_types(
         self,

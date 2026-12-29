@@ -11,6 +11,8 @@ from __future__ import annotations
 import math
 from typing import Any, Protocol, runtime_checkable
 
+from ...protocols.query import ProtocolQuery
+
 #: The vector leg returns no row less similar to the query than this (cosine).
 #: 0.155 is where the cutoff has always sat on SQLite: it was written as an L2
 #: distance of 1.3 between unit vectors, and ``1 - 1.3**2 / 2 = 0.155``. On
@@ -106,6 +108,7 @@ class SearchBackend(Protocol):
         include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         """List entries with pagination and optional filters."""
         ...
@@ -119,6 +122,7 @@ class SearchBackend(Protocol):
         include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
+        where: ProtocolQuery | None = None,
     ) -> int:
         """Count entries matching filters.
 
@@ -166,6 +170,7 @@ class SearchBackend(Protocol):
         state: str | None = None,
         status: str | None = None,
         non_empty: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         """Full-text search across entries."""
         ...
@@ -221,6 +226,7 @@ class SearchBackend(Protocol):
         include_archived: bool = False,
         kb_names: set[str] | list[str] | None = None,
         non_empty: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         """KNN search over stored embeddings, honouring the same filters as
         :meth:`search`.

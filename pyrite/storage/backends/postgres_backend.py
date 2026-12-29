@@ -16,12 +16,14 @@ import sys
 import threading
 from typing import Any, ClassVar, Literal
 
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.orm import Session
 
 from ...exceptions import StorageError
-from ..models import Link
+from ...protocols import tables as protocol_tables
+from ...protocols.query import ProtocolQuery
+from ..models import Base, Link
 from ..virtual_tables import KEYWORD_SEARCHED_PARTS, postgres_fts_vector_expression
 from .base_backend import BaseBackend, _link_rows, escape_like, shape_entry_rows
 from .capabilities import BackendCapability
@@ -229,7 +231,20 @@ def ensure_schema(engine) -> None:
             END $$;
         """)
         )
+        # The protocol tables (ADR-0056): derived, so made here, not migrated.
+        protocol_tables.ensure(lambda sql: _rows(conn.execute(text(sql))), "postgresql")
         conn.commit()
+
+
+def _rows(result: Any) -> list[Any]:
+    return list(result) if result.returns_rows else []
+
+
+@event.listens_for(Base.metadata, "before_drop")
+def _drop_protocol_tables(_target: Any, connection: Any, **_kw: Any) -> None:
+    """They refer to ``entry``, so Postgres drops it only after them."""
+    if connection.dialect.name == "postgresql":
+        protocol_tables.drop(lambda sql: connection.execute(text(sql)), "postgresql")
 
 
 class PostgresBackend(BaseBackend):
@@ -385,6 +400,7 @@ class PostgresBackend(BaseBackend):
         state: str | None,
         status: str | None,
         non_empty: bool,
+        where: ProtocolQuery | None = None,
     ) -> str:
         """Bind the filters shared by keyword and semantic search against entry e."""
 
@@ -448,7 +464,9 @@ class PostgresBackend(BaseBackend):
             params["status"] = status
         if non_empty:
             sql += NON_EMPTY_SQL
-        return sql
+        condition, bound = self.protocol_condition(where, kb_name, kb_names)
+        params.update(bound)
+        return sql + condition
 
     def search(
         self,
@@ -469,6 +487,7 @@ class PostgresBackend(BaseBackend):
         state: str | None = None,
         status: str | None = None,
         non_empty: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         # Build the tsquery — plainto_tsquery handles user input safely
         sql = """
@@ -506,6 +525,7 @@ class PostgresBackend(BaseBackend):
             state=state,
             status=status,
             non_empty=non_empty,
+            where=where,
         )
         sql += " ORDER BY rank DESC LIMIT :limit OFFSET :offset"
         params["limit"] = limit
@@ -598,6 +618,7 @@ class PostgresBackend(BaseBackend):
         include_archived: bool = False,
         kb_names: set[str] | list[str] | None = None,
         non_empty: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         """KNN over pgvector, honouring the same filters as ``search`` (#56).
 
@@ -630,6 +651,7 @@ class PostgresBackend(BaseBackend):
             state=state,
             status=status,
             non_empty=non_empty,
+            where=where,
         )
         # The similarity floor belongs in the WHERE, not in a Python filter
         # after the fact: applied post-LIMIT it culls rows the LIMIT already

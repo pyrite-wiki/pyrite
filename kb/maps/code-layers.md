@@ -53,6 +53,7 @@ the commit that wrote this page.
 | `pyrite/storage` | persistence | Markdown repository, SQLite/Postgres database, index, backends, Alembic chain (modules listed below) | Rule 2 |
 | `pyrite/models` | domain | Entry model, core types, factory | none |
 | `pyrite/schema` | domain | `kb.yaml` schema, field schemas, enum checks | none |
+| `pyrite/protocols` | domain | Protocol slots, projections, the clause parser and the SQL compiler (ADR-0056); reads no database itself | none |
 | `pyrite/plugins` | extension seam | Plugin protocol, registry, context (dependency injection) | none |
 | `pyrite/formats` | output | Content negotiation: JSON, Markdown, CSV, YAML | none |
 | `pyrite/renderers` | output | Entry renderers | none |

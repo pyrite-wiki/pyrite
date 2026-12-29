@@ -290,6 +290,16 @@ def valid_status_list(raw: Any) -> list[str] | None:
     return list(raw)
 
 
+def _merge_slots(result: dict[str, Any], slots: Any) -> None:
+    """A layer's slot maps over the ones below, one protocol at a time: a
+    ``kb.yaml`` that rebinds ``temporal`` keeps the plugin's ``quantifiable``.
+    A value that is not a mapping is passed up as written, to be reported."""
+    if isinstance(slots, dict) and isinstance(result["slots"], dict):
+        result["slots"] = {**result["slots"], **slots}
+    elif slots:
+        result["slots"] = slots
+
+
 def resolve_type_metadata(type_name: str, kb_schema: KBSchema | None = None) -> dict[str, Any]:
     """Resolve type metadata using 4-layer precedence.
 
@@ -306,6 +316,7 @@ def resolve_type_metadata(type_name: str, kb_schema: KBSchema | None = None) -> 
         "ai_instructions": "",
         "field_descriptions": {},
         "protocols": [],
+        "slots": {},
         "display": {},
         "guidelines": "",
         "goals": "",
@@ -319,6 +330,7 @@ def resolve_type_metadata(type_name: str, kb_schema: KBSchema | None = None) -> 
         result["ai_instructions"] = core.get("ai_instructions", "")
         result["field_descriptions"] = dict(core.get("field_descriptions", {}))
         result["protocols"] = list(core.get("protocols", []))
+        result["slots"] = dict(core.get("slots", {}))
         result["display"] = dict(core.get("display", {}))
         result["guidelines"] = core.get("guidelines", "")
         result["goals"] = core.get("goals", "")
@@ -344,6 +356,7 @@ def resolve_type_metadata(type_name: str, kb_schema: KBSchema | None = None) -> 
             result["field_descriptions"].update(pm.get("field_descriptions", {}))
             if pm.get("protocols"):
                 result["protocols"] = list(pm["protocols"])
+            _merge_slots(result, pm.get("slots"))
             result["display"].update(pm.get("display", {}))
             if pm.get("guidelines"):
                 result["guidelines"] = pm["guidelines"]
@@ -374,6 +387,7 @@ def resolve_type_metadata(type_name: str, kb_schema: KBSchema | None = None) -> 
             result["field_descriptions"].update(ts.field_descriptions)
         if ts.protocols:
             result["protocols"] = list(ts.protocols)
+        _merge_slots(result, ts.slots)
         if ts.display:
             result["display"].update(ts.display)
         if ts.guidelines:

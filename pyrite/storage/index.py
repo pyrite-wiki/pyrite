@@ -43,6 +43,8 @@ from ..models.protocols import (
     Statusable,
     Temporal,
 )
+from ..protocols.bindings import TypeBindings, bindings_for_type
+from ..protocols.project import project
 from ..schema.field_aliases import (
     DERIVED_KEY,
     NotAFieldError,
@@ -608,6 +610,7 @@ class IndexManager:
         #: over a KB that has not opted in pays nothing. A context variable, so
         #: each pass sees its own: two passes over one KB (the server's index
         #: worker and a request's sync) never replace or drop each other's.
+        self._bindings_cache: dict[str, tuple[Any, dict[str, TypeBindings]]] = {}
         self._pass_live_ids: contextvars.ContextVar[dict[str, Callable[[], LiveIds]] | None] = (
             contextvars.ContextVar(f"pyrite_pass_live_ids_{id(self)}", default=None)
         )
@@ -905,10 +908,12 @@ class IndexManager:
         }
         # Also exclude keys that were explicitly set in data above
         stored_keys = db_column_keys | set(data.keys())
+        declared_values: Mapping[str, Any] = {}
         try:
             # A new entry's declared fields too (#86): the row a create writes
             # is the row a rebuild from its file writes.
             fm = entry.declared_frontmatter()
+            declared_values = fm
             # The bag of keys the model does not declare first, the model's
             # own reading of every field over it: `metadata.k` is a second
             # spelling of field `k` (Andon #994, decision A), and the reader
@@ -1135,6 +1140,8 @@ class IndexManager:
             logger.debug("Schema not available for edge endpoint extraction: %s", entry.id)
         if edge_endpoints:
             data["_edge_endpoints"] = edge_endpoints
+
+        self._add_protocol_rows(data, declared_values, kb_config, kb_name)
 
         # Extract blocks for block-level references
         body = entry.body or ""
@@ -1567,6 +1574,8 @@ class IndexManager:
         # again with those files read, so they parse, fail or are reported by
         # the plan's one rule. A second walk only when some meta input moved.
         stale_meta = self._meta_stale_paths(kb_config, plan, indexed)
+        stamp = self.db.backend.protocol_stamp(kb_config.name)
+        stale_meta |= self._protocol_stale_paths(kb_config, plan, indexed, stamp)
         if stale_meta and force is not True:
             force = (force or set()) | stale_meta
             if verify:
@@ -1644,6 +1653,14 @@ class IndexManager:
                 )
 
         self.db.update_kb_indexed(kb_config.name, len(plan.winners) - len(unwritable))
+        types = {
+            claim.entry.entry_type if claim.entry is not None else indexed[entry_id]["entry_type"]
+            for entry_id, claim in plan.winners.items()
+            if claim.entry is not None or entry_id in indexed
+        }
+        now = {t: self._bindings(kb_config, t or "").fingerprint() for t in types}
+        if now != stamp:
+            self.db.backend.set_protocol_stamp(kb_config.name, now)
         return results
 
     def confirm_rows(self, kb_config: KBConfig, names: Iterable[str]) -> list[dict[str, Any]]:
@@ -1771,6 +1788,63 @@ class IndexManager:
             else:
                 rows.append({"name": name, "id": name, "path": None, "status": "not_found"})
         return rows
+
+    def _add_protocol_rows(
+        self,
+        data: dict[str, Any],
+        declared: Mapping[str, Any],
+        kb_config: KBConfig | None,
+        kb_name: str,
+    ) -> None:
+        """The entry's row in each protocol table (ADR-0056 section 2)."""
+        bindings = self._bindings(kb_config, data["entry_type"])
+        metadata = data.get("metadata")
+        values = {
+            **{k: data.get(k) for k in PROTOCOL_COLUMN_KEYS},
+            **(metadata if isinstance(metadata, Mapping) else {}),
+            **declared,
+            "title": data["title"],
+            "aliases": data["aliases"],
+        }
+        projected = project(
+            values,
+            bindings,
+            key=(data["id"], kb_name),
+            resolve_ref=lambda v: wikilinks.object_ref_target(self.config, v, kb_name),
+            references=data.get("_refs"),
+        )
+        data["_protocol_rows"] = projected.rows
+        data["_protocol_reports"] = projected.reports
+
+    def _bindings(self, kb_config: KBConfig | None, entry_type: str) -> TypeBindings:
+        """A type's slot bindings, read once per schema object and type."""
+        schema = kb_config.kb_schema if kb_config is not None else None
+        held, cache = self._bindings_cache.get(kb_config.name if kb_config else "", (None, {}))
+        if held is not schema:
+            cache = {}
+            self._bindings_cache[kb_config.name if kb_config else ""] = (schema, cache)
+        if entry_type not in cache:
+            cache[entry_type] = bindings_for_type(entry_type, schema)
+        return cache[entry_type]
+
+    def _protocol_stale_paths(
+        self,
+        kb_config: KBConfig,
+        plan: ReconcilePlan,
+        indexed: dict[str, dict[str, Any]],
+        stamp: dict[str, str],
+    ) -> set[Path]:
+        """The files whose protocol rows were derived under other bindings than
+        today's: their type's slots, settled statuses or priority order moved
+        in ``kb.yaml``, or the tables were remade. Reads no entry file."""
+        out: set[Path] = set()
+        for entry_id, claim in plan.winners.items():
+            if claim.entry is not None or claim.unreached or claim.stat is None:
+                continue
+            entry_type = (indexed.get(entry_id) or {}).get("entry_type") or ""
+            if stamp.get(entry_type) != self._bindings(kb_config, entry_type).fingerprint():
+                out.add(claim.path)
+        return out
 
     def _meta_stale_paths(
         self,

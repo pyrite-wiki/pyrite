@@ -219,6 +219,7 @@ class KBSchema:
                     state_machine=type_data.get("state_machine"),
                     field_aliases=type_data.get("field_aliases") or {},
                     meta_fields=type_data.get("meta_fields"),
+                    slots=type_data.get("slots") or {},
                 )
             else:
                 types[type_name] = TypeSchema(name=type_name)

@@ -9,6 +9,8 @@ import math
 from datetime import date, datetime
 from typing import Any
 
+from ..protocols.query import ProtocolQuery
+
 
 def temporal_text(value: Any) -> Any:
     """A date or datetime as the one text a column stores; anything else as is.
@@ -155,6 +157,7 @@ class CRUDMixin:
         include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         """List entries with pagination, optionally filtered by KB, type, tag, status, importance."""
         return self._backend.list_entries(
@@ -169,6 +172,7 @@ class CRUDMixin:
             include_archived=include_archived,
             status=status,
             min_importance=min_importance,
+            where=where,
         )
 
     def count_entries(
@@ -180,6 +184,7 @@ class CRUDMixin:
         include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
+        where: ProtocolQuery | None = None,
     ) -> int:
         """Count entries, optionally filtered by KB, type, tag, status, importance.
 
@@ -194,6 +199,7 @@ class CRUDMixin:
             include_archived=include_archived,
             status=status,
             min_importance=min_importance,
+            where=where,
         )
 
     def get_distinct_types(

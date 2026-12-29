@@ -1188,6 +1188,25 @@ class QueryTooLongError(ValidationError):
     error_code = "QUERY_TOO_LONG"
 
 
+class QueryClauseError(ValidationError):
+    """A ``where`` clause or an aggregate that cannot be read or answered (ADR-0056).
+
+    One code for every fault: bad syntax, an unknown protocol, attribute or
+    operator, a value of the wrong type, a reserved word. ``position`` is the
+    offset of the fault in ``clause``, counted in characters from 0.
+    """
+
+    error_code = "QUERY_CLAUSE"
+
+    def __init__(self, message: str, *, clause: str = "", position: int = 0) -> None:
+        super().__init__(
+            f"{message} (at character {position} of `{clause}`)" if clause else message
+        )
+        self.reason = message
+        self.clause = clause
+        self.position = position
+
+
 class InvalidParameterError(ValidationError):
     """A tool argument's value cannot be read as its declared type.
 

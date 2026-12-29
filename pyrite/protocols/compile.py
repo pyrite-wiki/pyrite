@@ -1,0 +1,794 @@
+"""A clause tree to SQL, for SQLite and Postgres (ADR-0056 section 5).
+
+Pure: no database is read here. Two things the text of a query cannot say are
+handed in by the caller: the ids a graph clause reached (``Context.reach``)
+and the tasks their children finished (``Context.done_keys``).
+
+**Clauses on one protocol are about one row.** ``quantifiable.value >= 10000
+and quantifiable.unit = USD`` asks for one amount that is both, not for an
+entry with a large amount and, elsewhere, a dollar one.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any
+
+from ..exceptions import QueryClauseError
+from .registry import INT, PROTOCOLS, Attribute, Protocol
+from .relations import Relation, Relations
+from .tables import EDGES
+from .values import (
+    CURRENCY_SCALES,
+    INT64_MAX,
+    MAX_SCALE,
+    normal_name,
+    parse_box,
+    parse_number,
+    parse_point,
+    parse_time,
+    unit_name,
+)
+
+Key = tuple[str, str]  # (id, kb)
+
+#: Entry columns a plain path may name, and whether they hold numbers.
+COLUMNS = {
+    **{
+        name: TEXT
+        for TEXT in ("text",)
+        for name in (
+            "id", "title", "summary", "body", "status", "date", "location", "assignee",
+            "assigned_at", "priority", "due_date", "start_date", "end_date", "coordinates",
+            "fips", "state", "lifecycle", "created_at", "updated_at", "created_by", "modified_by",
+            "kb_name",
+        )
+    },
+    "importance": INT,
+}  # fmt: skip
+_COLUMN_ALIASES = {"type": "entry_type", "entry_type": "entry_type", "kb": "kb_name"}
+
+KM_PER_DEGREE = 111.195  # of latitude, on a sphere of radius 6371.0088 km
+EARTH_KM = 6371.0088
+
+
+@dataclass
+class Context:
+    dialect: str = "sqlite"
+    alias: str = "e"
+    #: ``now`` and ``today`` in an argument. The engine's clock, not the parser's.
+    now: str = ""
+    #: The KBs in view, or None for all: a clause that looks at a second entry
+    #: (a dependency, a shared identifier) looks no further than these.
+    kbs: list[str] | None = None
+    #: ``{clause number: the keys it matched}`` for clauses read beforehand.
+    reach: dict[int, set[Key]] = field(default_factory=dict)
+    #: ``{clause number: (scheme, norm) pairs}`` of the entry it names, and
+    #: that entry's own keys, which it does not match.
+    identifiers: dict[int, set[tuple[str, str]]] = field(default_factory=dict)
+    itself: dict[int, set[Key]] = field(default_factory=dict)
+    #: Entries another half of a change set answers for.
+    exclude: set[Key] = field(default_factory=set)
+    done_keys: list[str] = field(default_factory=list)
+    relations: Relations = field(default_factory=Relations)
+    rtree: bool = False
+    prefix: str = "q"
+
+
+class Params(dict):
+    def __init__(self, prefix: str):
+        super().__init__()
+        self.prefix = prefix
+
+    def bind(self, value: Any) -> str:
+        name = f"{self.prefix}{len(self)}"
+        self[name] = value
+        return f":{name}"
+
+
+def _fault(clause: dict[str, Any], why: str) -> QueryClauseError:
+    return QueryClauseError(why, clause=spell(clause), position=0)
+
+
+def spell(clause: dict[str, Any]) -> str:
+    """The clause as text, for messages."""
+    if "fn" in clause:
+        by = f" by {', '.join(clause['by'])}" if clause.get("by") else ""
+        return f"{clause['fn']}({clause['path']}){by}"
+    if "value" in clause:
+        return f"{clause['path']} {clause['op']} {clause['value']}"
+    args = [*clause.get("args", ()), *(f"{k}={v}" for k, v in clause.get("named", {}).items())]
+    if clause["op"] == "in" and clause["path"] not in PROTOCOLS:
+        return f"{clause['path']} in ({', '.join(args)})"
+    return f"{clause['path']}.{clause['op']}" + (f"({', '.join(args)})" if args else "")
+
+
+def protocol_of(path: str) -> tuple[Protocol | None, str]:
+    head, _, rest = path.partition(".")
+    return (PROTOCOLS.get(head), rest) if head in PROTOCOLS else (None, path)
+
+
+class Compiler:
+    def __init__(self, context: Context):
+        self.context = context
+        self.params = Params(context.prefix)
+        self.postgres = context.dialect == "postgresql"
+
+    # -- plain fields -------------------------------------------------------
+
+    def _c(self, expression: str) -> str:
+        return f'{expression} COLLATE "C"' if self.postgres else expression
+
+    def _field(self, clause: dict[str, Any]) -> str:
+        path, op = clause["path"], clause["op"]
+        name = path.removeprefix("metadata.")
+        if "." in name:
+            raise _fault(
+                clause, f"`{path}` is not a field: a field path is one name, or `metadata.<name>`"
+            )
+        values = clause.get("args") if op == "in" else [clause.get("value")]
+        if op not in ("=", "!=", ">", ">=", "<", "<=", "in") or not values or values == [None]:
+            raise _fault(clause, f"`{op}` is not an operator on a field")
+        e = self.context.alias
+        column = _COLUMN_ALIASES.get(name, name)
+        quoted = bool(clause.get("text"))
+        if column in COLUMNS or column == "entry_type":
+            tests = [
+                self._column(clause, column, "=" if op in ("in", "!=") else op, v) for v in values
+            ]
+            test = f"({' OR '.join(tests)})"
+            return f"NOT COALESCE({test}, {self._false()})" if op == "!=" else test
+        if name == "tags":
+            if op not in ("=", "!=", "in"):
+                raise _fault(clause, "`tags` takes =, != or in")
+            names = ", ".join(self.params.bind(v) for v in values)
+            test = (
+                "EXISTS (SELECT 1 FROM entry_tag et JOIN tag t ON t.id = et.tag_id WHERE "
+                f"et.entry_id = {e}.id AND et.kb_name = {e}.kb_name AND t.name IN ({names}))"
+            )
+            return f"NOT {test}" if op == "!=" else test
+        source = "aliases" if name == "aliases" else "metadata"
+        tests = [self._json_test("=" if op in ("in", "!=") else op, v, quoted) for v in values]
+        test = f"EXISTS (SELECT 1 FROM {self._elements(source, name)} WHERE {' OR '.join(tests)})"
+        return f"NOT {test}" if op == "!=" else test
+
+    def _false(self) -> str:
+        return "false" if self.postgres else "0"
+
+    def _column(self, clause: dict[str, Any], column: str, op: str, value: str) -> str:
+        ref = f"{self.context.alias}.{column}"
+        if COLUMNS.get(column) == INT:
+            number = parse_number(value)
+            if number is None:
+                raise _fault(clause, f"`{column}` is a number")
+            return f"{ref} {op} {self.params.bind(float(number))}"
+        if column == "status" and self.context.done_keys:
+            ref = self._effective(self.context.alias, "id", ref)
+        return f"{self._c(ref)} {op} {self.params.bind(value)}"
+
+    def _effective(self, alias: str, id_column: str, status: str) -> str:
+        keys = ", ".join(self.params.bind(k) for k in self.context.done_keys)
+        sep = self.params.bind("\x1f")
+        return (
+            f"(CASE WHEN ({alias}.kb_name || {sep} || {alias}.{id_column}) IN ({keys}) "
+            f"THEN 'done' ELSE {status} END)"
+        )
+
+    def _elements(self, source: str, name: str, alias: str = "j") -> str:
+        """A field's values as rows ``j(kind, txt, num)``: a list's items, or the one value."""
+        e = self.context.alias
+        if self.postgres:
+            base = f"NULLIF({e}.{source}, '')::jsonb"
+            value = base if source == "aliases" else f"({base} -> {self.params.bind(name)})"
+            return (
+                f"(SELECT jsonb_typeof(v) AS kind, v #>> '{{}}' AS txt, "
+                "CASE WHEN jsonb_typeof(v) = 'number' THEN (v #>> '{}')::numeric END AS num "
+                f"FROM jsonb_array_elements(CASE WHEN jsonb_typeof({value}) = 'array' THEN {value} "
+                f"WHEN {value} IS NULL THEN '[]'::jsonb ELSE jsonb_build_array({value}) END) AS v) {alias}"
+            )
+        path = "$" if source == "aliases" else f'$."{name}"'
+        return (
+            "(SELECT type AS kind, CASE type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' "
+            "ELSE CAST(value AS TEXT) END AS txt, "
+            "CASE WHEN type IN ('integer', 'real') THEN value END AS num "
+            f"FROM json_each({e}.{source}, {self.params.bind(path)})) j"
+        )
+
+    def _json_test(self, op: str, value: str, quoted: bool) -> str:
+        text = f"{self._c('j.txt')} {op} {self.params.bind(value)}"
+        number = None if quoted else parse_number(value)
+        if number is None:
+            return f"({text})"
+        numeric = f"j.num {op} {self.params.bind(float(number))}"
+        # A number is compared as one with a stored number, as text with text.
+        return f"(CASE WHEN j.num IS NOT NULL THEN {numeric} ELSE {text} END)"
+
+    # -- protocols ----------------------------------------------------------
+
+    def _attribute(self, clause: dict[str, Any], protocol: Protocol, name: str, row: str) -> str:
+        attribute = protocol.attributes.get(name)
+        if attribute is None:
+            raise _fault(clause, self._unknown(protocol, name))
+        op = clause["op"]
+        values = clause.get("args") if op == "in" else [clause.get("value")]
+        if op not in ("=", "!=", ">", ">=", "<", "<=", "in") or not values or values == [None]:
+            raise _fault(clause, self._unknown(protocol, f"{name}.{op}" if name else op))
+        if protocol.name == "quantifiable" and name == "value":
+            return " OR ".join(
+                self._amount(clause, "=" if op == "in" else op, v, row) for v in values
+            )
+        if protocol.name == "temporal" and name in ("start", "end", "year", "month"):
+            tests = " OR ".join(
+                self._instant(clause, name, "=" if op == "in" else op, v, row) for v in values
+            )
+            return f"{row}.role = 'span' AND ({tests})"
+        bound = [self._typed(clause, protocol, attribute, v) for v in values]
+        ref = f"{row}.{attribute.column}"
+        if protocol.name == "statusable" and self.context.done_keys:
+            ref = self._effective(row, "entry_id", ref)
+        if op == "in":
+            return f"{ref} IN ({', '.join(bound)})"
+        return f"{ref} {op} {bound[0]}"
+
+    @staticmethod
+    def _unknown(protocol: Protocol, name: str) -> str:
+        offers = [
+            *protocol.attributes,
+            *(f"{o}(...)" for o in protocol.operators),
+            *protocol.predicates,
+        ]
+        return f"`{protocol.name}` has no `{name}`: it has {', '.join(offers)}"
+
+    def _typed(
+        self, clause: dict[str, Any], protocol: Protocol, attribute: Attribute, value: str
+    ) -> str:
+        if attribute.type == INT:
+            number = {"true": Decimal(1), "false": Decimal(0)}.get(
+                value.lower(), parse_number(value)
+            )
+            if number is None or number != number.to_integral_value():
+                raise _fault(clause, f"`{clause['path']}` is a whole number")
+            return self.params.bind(int(number))
+        if attribute.column == "unit":
+            value = unit_name(value) or value
+        return self.params.bind(value)
+
+    def _amount(self, clause: dict[str, Any], op: str, value: str, row: str) -> str:
+        """``value`` against ``minor``, whose scale differs by unit: one bound per
+        scale in use, so no row is divided and nothing is rounded."""
+        number = parse_number(value)
+        if number is None:
+            raise _fault(clause, "`quantifiable.value` is compared with a number")
+        scales = sorted({*CURRENCY_SCALES.values(), *range(MAX_SCALE + 1)})
+        cases = []
+        for scale in scales:
+            scaled = number.scaleb(scale)
+            whole = scaled.to_integral_value(rounding="ROUND_FLOOR")
+            exact = whole == scaled
+            bound = max(-INT64_MAX, min(INT64_MAX, int(whole)))
+            # Between two whole values: < and >= move to the next one up.
+            if not exact and op == "=":
+                test = "1 = 0"
+            elif not exact and op == "!=":
+                test = "1 = 1"
+            else:
+                shift = 1 if not exact and op in ("<", ">=") else 0
+                test = f"{row}.minor {op} {self.params.bind(bound + shift)}"
+            cases.append(f"({row}.scale = {scale} AND {test})")
+        return f"({' OR '.join(cases)})"
+
+    def _instant(self, clause: dict[str, Any], name: str, op: str, value: str, row: str) -> str:
+        if name in ("year", "month"):
+            ref = f"substr({row}.start_at, 1, {4 if name == 'year' else 7})"
+            return f"{ref} {op} {self.params.bind(value)}"
+        when = self._time(clause, value)
+        ref = f"{row}.start_at" if name == "start" else f"{row}.end_excl"
+        return f"{ref} {op} {self.params.bind(when.start)}"
+
+    def _time(self, clause: dict[str, Any], value: str) -> Any:
+        text = value
+        if value in ("now", "today"):
+            text = self.context.now if value == "now" else self.context.now[:10]
+        when = parse_time(text)
+        if when is None:
+            raise _fault(clause, f"`{value}` is not a date, a time, `now` or `today`")
+        return when
+
+    def _temporal(self, clause: dict[str, Any], attribute: str, row: str) -> str:
+        op, args = clause["op"], clause.get("args", [])
+        if attribute not in ("", "due"):
+            raise _fault(clause, f"`{op}` applies to `temporal` or `temporal.due`")
+        counts = {"overlaps": (1, 2), "during": (1, 2), "before": (1,), "after": (1,)}[op]
+        if len(args) not in counts or clause.get("named"):
+            wants = "one time, or a start and an end" if len(counts) == 2 else "one time"
+            raise _fault(clause, f"`{op}` takes {wants}")
+        first = self._time(clause, args[0])
+        role = f"{row}.role = '{'due' if attribute == 'due' else 'span'}'"
+        if op == "before":  # wholly before: it ended by the time the argument starts
+            return f"{role} AND {row}.end_excl <= {self.params.bind(first.start)}"
+        if op == "after":
+            if first.end_excl is None:
+                return "1 = 0"
+            return f"{role} AND {row}.start_at >= {self.params.bind(first.end_excl)}"
+        # Two arguments are half-open, like every interval here: the second is
+        # where it stops, not the last unit it includes.
+        start, stop = first.start, first.end_excl
+        if len(args) == 2:
+            stop = self._time(clause, args[1]).start
+            if stop is not None and start is not None and stop <= start:
+                raise _fault(clause, "the end is not after the start")
+        a, b = self.params.bind(start), (self.params.bind(stop) if stop is not None else None)
+        if op == "overlaps":
+            tests = [f"({row}.end_excl IS NULL OR {row}.end_excl > {a})"]
+            if b:
+                tests.append(f"({row}.start_at IS NULL OR {row}.start_at < {b})")
+        else:
+            tests = [f"{row}.start_at >= {a}"]
+            tests.append(f"{row}.end_excl <= {b}" if b else f"{row}.start_at IS NOT NULL")
+        return " AND ".join([role, *tests])
+
+    def _location(self, clause: dict[str, Any], row: str) -> str:
+        op, args = clause["op"], clause.get("args", [])
+        if clause.get("named"):
+            raise _fault(clause, f"`{op}` takes no named argument")
+        if op == "in":
+            if not args:
+                raise _fault(clause, "`in` takes a jurisdiction")
+            codes = ", ".join(self.params.bind(normal_name(a)) for a in args)
+            return f"{row}.kind = 'jurisdiction' AND {row}.code IN ({codes})"
+        if op == "within":
+            box = parse_box(args)
+            if box is None:
+                raise _fault(clause, "`within` takes south, west, north, east in degrees")
+            return self._within(box, row)
+        point = parse_point(args[:2]) if len(args) == 3 else None
+        km = parse_number(args[2].lower().removesuffix("km")) if len(args) == 3 else None
+        if point is None or km is None or km < 0:
+            raise _fault(clause, "`near` takes a latitude, a longitude and a distance in km")
+        return self._near(point, float(km), row)
+
+    def _within(self, box: tuple[float, float, float, float], row: str) -> str:
+        """Wholly inside, edges included. A box whose west is east of its east
+        crosses the 180th meridian: it is the two strips either side of it."""
+        south, west, north, east = (self.params.bind(v) for v in box)
+        lat = f"{row}.south >= {south} AND {row}.north <= {north}"
+        whole = f"{row}.west <= {row}.east AND {row}.west >= {west} AND {row}.east <= {east}"
+        if box[1] > box[3]:
+            whole = (
+                f"(({row}.west <= {row}.east AND ({row}.west >= {west} OR {row}.east <= {east})) OR "
+                f"({row}.west > {row}.east AND {row}.west >= {west} AND {row}.east <= {east}))"
+            )
+        test = f"{row}.south IS NOT NULL AND {lat} AND {whole}"
+        return f"{self._narrow(box, row)}{test}"
+
+    def _narrow(self, box: tuple[float, float, float, float], row: str) -> str:
+        """The spatial index's part: rows whose box meets this one, never fewer."""
+        if box[1] > box[3]:
+            return ""
+        south, west, north, east = (self.params.bind(v) for v in box)
+        if self.postgres:
+            return (
+                f"box(point({row}.west, {row}.south), point({row}.east, {row}.north)) && "
+                f"box(point({west}, {south}), point({east}, {north})) AND "
+            )
+        if not self.context.rtree:
+            return ""
+        return (
+            f"{row}.rowid IN (SELECT id FROM proto_location_rtree WHERE north >= {south} AND "
+            f"south <= {north} AND east >= {west} AND west <= {east}) AND "
+        )
+
+    def _near(self, point: tuple[float, float], km: float, row: str) -> str:
+        import math
+
+        lat, lon = point
+        a, b = self.params.bind(lat), self.params.bind(lon)
+        half = f"(sin(radians({row}.south - {a}) / 2) * sin(radians({row}.south - {a}) / 2) + "
+        half += f"cos(radians({a})) * cos(radians({row}.south)) * "
+        half += f"sin(radians({row}.west - {b}) / 2) * sin(radians({row}.west - {b}) / 2))"
+        bound = self.params.bind(math.sin(min(km / (2 * EARTH_KM), math.pi / 2)) ** 2)
+        test = f"{row}.kind = 'point' AND {half} <= {bound}"
+        dlat = km / KM_PER_DEGREE * 1.001
+        south, north = lat - dlat, lat + dlat
+        if south > -89 and north < 89:
+            dlon = dlat / math.cos(math.radians(max(abs(south), abs(north))))
+            if lon - dlon > -180 and lon + dlon < 180:
+                test = self._narrow((south, lon - dlon, north, lon + dlon), row) + test
+        return test
+
+    def _identity(self, clause: dict[str, Any], row: str, number: int) -> str:
+        op, args, named = clause["op"], clause.get("args", []), clause.get("named", {})
+        if len(args) != 1 or set(named) - {"scheme"}:
+            raise _fault(clause, f"`{op}` takes one value, and `scheme=`")
+        if op == "resolves":
+            scheme = f" AND {row}.scheme = {self.params.bind(named['scheme'])}" if named else ""
+            return f"{row}.norm = {self.params.bind(normal_name(args[0]))}{scheme}"
+        pairs = [
+            f"({row}.scheme = {self.params.bind(a)} AND {row}.norm = {self.params.bind(b)})"
+            for a, b in sorted(self.context.identifiers.get(number, ()))
+            if not named or a == named["scheme"]
+        ]
+        if not pairs:
+            return "1 = 0"
+        itself = self._keys(self.context.itself.get(number, set()))
+        return f"{row}.kind = 'identifier' AND ({' OR '.join(pairs)}) AND NOT {itself}"
+
+    def _row_test(
+        self, clause: dict[str, Any], protocol: Protocol, rest: str, row: str, number: int = -1
+    ) -> str:
+        """One clause as a condition on the protocol's row ``row``."""
+        op = clause["op"]
+        if op in protocol.operators and not (op == "in" and rest):
+            if protocol.name == "temporal":
+                return self._temporal(clause, rest, row)
+            if rest:
+                raise _fault(
+                    clause, f"`{op}` applies to `{protocol.name}`, not to `{clause['path']}`"
+                )
+            return (
+                self._location(clause, row)
+                if protocol.name == "locatable"
+                else self._identity(clause, row, number)
+            )
+        if op in protocol.predicates and not rest:
+            if protocol.name == "statusable":
+                settled = f"{row}.settled = 1"
+                if self.context.done_keys:
+                    done = self._effective(row, "entry_id", f"{row}.status")
+                    settled = f"({settled} OR {done} = 'done')"
+                return settled if op == "settled" else f"NOT {settled}"
+        if not rest:
+            raise _fault(clause, self._unknown(protocol, op))
+        if "." in rest:
+            raise _fault(
+                clause, f"`{clause['path']}` is too deep: write `{protocol.name}.<attribute>`"
+            )
+        return self._attribute(clause, protocol, rest, row)
+
+    def _keys(self, keys: set[Key]) -> str:
+        """The entries among ``keys``, as one bound JSON value: a reach can be
+        larger than a database's limit on parameters."""
+        import json
+
+        e = self.context.alias
+        bound = self.params.bind(json.dumps(sorted(keys)))
+        if self.postgres:
+            return (
+                f"EXISTS (SELECT 1 FROM jsonb_array_elements(CAST({bound} AS jsonb)) k "
+                f"WHERE k ->> 0 = {e}.id AND k ->> 1 = {e}.kb_name)"
+            )
+        return (
+            f"({e}.id, {e}.kb_name) IN (SELECT json_extract(value, '$[0]'), "
+            f"json_extract(value, '$[1]') FROM json_each({bound}))"
+        )
+
+    def _waiting(self, clause: dict[str, Any], number: int) -> str:
+        """``blocked``: it depends on something that is not settled."""
+        e, relations = self.context.alias, self.context.relations.dags()
+        if (named := clause.get("named", {})).keys() - {"relation"} or clause.get("args"):
+            raise _fault(clause, f"`{clause['op']}` takes only `relation=`")
+        if "relation" in named:
+            relations = [self.context.relations.get(named["relation"])]
+        if number in self.context.reach:
+            blocked = self._keys(self.context.reach[number])
+        else:
+            blocked = f"({e}.id, {e}.kb_name) IN ({self.waiting(relations)})"
+        if clause["op"] == "blocked":
+            return blocked
+        mine = f"SELECT 1 FROM proto_status m WHERE m.entry_id = {e}.id AND m.kb_name = {e}.kb_name"
+        return f"(NOT {blocked} AND EXISTS ({mine} AND m.settled = 0))"
+
+    def waiting(self, relations: list[Relation]) -> str:
+        """``SELECT`` the keys that depend on an unsettled entry in view."""
+        names = ", ".join(self.params.bind(r.name) for r in relations) or "NULL"
+        backs = ", ".join(self.params.bind(r.inverse) for r in relations if r.inverse) or "NULL"
+        view = ""
+        if self.context.kbs is not None:
+            kbs = ", ".join(self.params.bind(k) for k in self.context.kbs) or "NULL"
+            view = f" AND s.kb_name IN ({kbs}) AND v.kb_name IN ({kbs})"
+        settled = "s.settled = 0"
+        if self.context.done_keys:
+            settled += f" AND {self._effective('s', 'entry_id', 's.status')} <> 'done'"
+        return (
+            f"SELECT v.source_id, v.source_kb FROM {EDGES} v JOIN proto_status s "
+            "ON s.entry_id = v.target_id AND s.kb_name = v.target_kb "
+            f"WHERE v.relation IN ({names}) AND {settled}{view} UNION "
+            f"SELECT v.target_id, v.target_kb FROM {EDGES} v JOIN proto_status s "
+            "ON s.entry_id = v.source_id AND s.kb_name = v.source_kb "
+            f"WHERE v.relation IN ({backs}) AND {settled}{view}"
+        )
+
+    # -- what an aggregate groups by and reads -------------------------------
+
+    def scalar(self, clause: dict[str, Any], path: str) -> str:
+        """A plain field as one value."""
+        name = path.removeprefix("metadata.")
+        if "." in name:
+            raise _fault(clause, f"`{path}` is not a field")
+        e, column = self.context.alias, _COLUMN_ALIASES.get(name, name)
+        if column == "status" and self.context.done_keys:
+            return self._effective(e, "id", f"{e}.status")
+        if column in COLUMNS or column == "entry_type":
+            return f"{e}.{column}"
+        if self.postgres:
+            return f"(NULLIF({e}.metadata, '')::jsonb ->> {self.params.bind(name)})"
+        return f"json_extract({e}.metadata, {self.params.bind(f'$.{chr(34)}{name}{chr(34)}')})"
+
+    def group(
+        self, clause: dict[str, Any], path: str, number: int, joined: Protocol | None
+    ) -> tuple[list[str], str]:
+        """``(joins, key)`` for one ``by`` path. An entry with several values
+        (tags, a list, two dates) is counted once in each of their groups."""
+        e, g = self.context.alias, f"g{number}"
+        protocol, rest = protocol_of(path)
+        if protocol is not None:
+            attribute = protocol.attributes.get(rest)
+            if attribute is None or (protocol.name == "quantifiable" and rest == "value"):
+                raise _fault(clause, self._unknown(protocol, rest))
+            row = "a" if joined is protocol else "p"
+            key = f"{row}.{attribute.column}"
+            if protocol.name == "temporal" and rest in ("year", "month"):
+                key = f"substr({row}.start_at, 1, {4 if rest == 'year' else 7})"
+            if joined is protocol:
+                return [], key
+            table = EDGES if protocol.name == "connective" else protocol.table
+            only = " WHERE p.role = 'span'" if protocol.name == "temporal" else ""
+            rows = f"(SELECT DISTINCT p.entry_id, p.kb_name, {key} AS k FROM {table} p{only})"
+            return [
+                f"LEFT JOIN {rows} {g} ON {g}.entry_id = {e}.id AND {g}.kb_name = {e}.kb_name"
+            ], f"{g}.k"
+        name = path.removeprefix("metadata.")
+        if name == "tags":
+            return [
+                f"LEFT JOIN entry_tag {g} ON {g}.entry_id = {e}.id AND {g}.kb_name = {e}.kb_name "
+                f"LEFT JOIN tag {g}t ON {g}t.id = {g}.tag_id"
+            ], f"{g}t.name"
+        if "." in name or name in COLUMNS or name in _COLUMN_ALIASES:
+            return [], self.scalar(clause, path)
+        source = "aliases" if name == "aliases" else "metadata"
+        if self.postgres:
+            return [
+                f"LEFT JOIN LATERAL {self._elements(source, name, alias=g)} ON true"
+            ], f"{g}.txt"
+        where = "$" if source == "aliases" else f'$."{name}"'
+        return [f"LEFT JOIN json_each({e}.{source}, {self.params.bind(where)}) {g}"], (
+            f"CAST({g}.value AS TEXT)"
+        )
+
+    # -- the whole ----------------------------------------------------------
+
+    def where(
+        self, tree: list[dict[str, Any]], joined: str | None = None
+    ) -> tuple[list[str], list[str]]:
+        """``(conditions on the entry, conditions on the joined protocol's row)``.
+
+        ``joined`` names the protocol an aggregate already reads as ``a``: its
+        clauses then choose which of an entry's rows are counted.
+        """
+        tests: list[str] = []
+        rows: dict[str, list[str]] = {}
+        for number, clause in enumerate(tree):
+            protocol, rest = protocol_of(clause["path"])
+            if protocol is None:
+                tests.append(self._field(clause))
+            elif protocol.name == "connective" and not rest and clause["op"] in protocol.predicates:
+                tests.append(self._waiting(clause, number))
+            elif protocol.name == "assignable" and clause["op"] == "unassigned" and not rest:
+                tests.append(f"NOT {self._exists(protocol, [])}")
+            elif number in self.context.reach:
+                tests.append(self._keys(self.context.reach[number]))
+            else:
+                if protocol.shares:
+                    raise _fault(
+                        clause,
+                        f"`{protocol.name}` has no operators of its own: use `{protocol.shares}`",
+                    )
+                row = "a" if protocol.name == joined else f"p_{protocol.name}"
+                # A due date and a span are two facts about an entry, and so
+                # are two different anchors for the same operator.
+                part = "due" if rest == "due" and protocol.name == "temporal" else ""
+                rows.setdefault(f"{protocol.name}:{part}", []).append(
+                    self._row_test(clause, protocol, rest, row, number)
+                )
+        if self.context.exclude:
+            tests.append(f"NOT {self._keys(self.context.exclude)}")
+        mine: list[str] = []
+        for key, conditions in rows.items():
+            name = key.partition(":")[0]
+            if name == joined and key.endswith(":"):
+                mine.extend(conditions)
+            else:
+                tests.append(self._exists(PROTOCOLS[name], conditions))
+        return tests, mine
+
+    def _exists(self, protocol: Protocol, conditions: list[str]) -> str:
+        e, row = self.context.alias, f"p_{protocol.name}"
+        table = EDGES if protocol.name == "connective" else protocol.table
+        own = (
+            f"{row}.source_id = {e}.id AND {row}.source_kb = {e}.kb_name"
+            if protocol.name == "connective"
+            else f"{row}.entry_id = {e}.id AND {row}.kb_name = {e}.kb_name"
+        )
+        extra = "".join(f" AND ({c})" for c in conditions)
+        return f"EXISTS (SELECT 1 FROM {table} {row} WHERE {own}{extra})"
+
+
+def positional(sql: str, params: dict[str, Any], prefix: str) -> tuple[str, list[Any]]:
+    """``:q0`` names to ``?`` marks, in order, for a statement that uses them."""
+    import re
+
+    values: list[Any] = []
+
+    def one(found: re.Match[str]) -> str:
+        values.append(params[found.group(1)])
+        return "?"
+
+    return re.sub(rf":({prefix}\d+)\b", one, sql), values
+
+
+def predicate(tree: list[dict[str, Any]], context: Context) -> tuple[str, dict[str, Any]]:
+    """``tree`` as one SQL condition on the entry ``context.alias``."""
+    compiler = Compiler(context)
+    tests, _ = compiler.where(tree)
+    return " AND ".join(f"({t})" for t in tests) or "1 = 1", dict(compiler.params)
+
+
+# -- aggregates -------------------------------------------------------------
+
+MAX_GROUPS = 1000
+#: A 64-bit sum of 64-bit values overflows; the sums of their halves do not,
+#: and are put together again in Python (`merge_groups`).
+_LOW = 4294967295
+
+
+@dataclass
+class Grouping:
+    """What an aggregate's columns mean, for :func:`merge_groups`."""
+
+    fn: str
+    path: str
+    by: list[str]
+    #: The amount's own keys come first: no total crosses a unit or a kind.
+    amounts: bool
+    number: bool
+
+
+def grouping(agg: dict[str, Any]) -> Grouping:
+    protocol, rest = protocol_of(agg["path"])
+    amounts = protocol is not None and protocol.name == "quantifiable"
+    number = amounts or agg["path"] == "importance"
+    if agg["path"] == "*":
+        return Grouping("count", "*", list(agg["by"]), False, False)
+    if amounts and rest != "value":
+        raise _fault(agg, "an aggregate over `quantifiable` reads `quantifiable.value`")
+    if agg["fn"] in ("sum", "avg") and not number:
+        raise _fault(
+            agg,
+            f"`{agg['fn']}` needs an amount with a unit: bind the field to `quantifiable` and "
+            "use `quantifiable.value`",
+        )
+    if (
+        protocol is not None
+        and not amounts
+        and (protocol.name != "temporal" or rest not in ("start", "end"))
+    ):
+        raise _fault(
+            agg,
+            "an aggregate reads `*`, `quantifiable.value`, `temporal.start`, `temporal.end` or a field",
+        )
+    return Grouping(agg["fn"], agg["path"], list(agg["by"]), amounts, number)
+
+
+def aggregate_sql(
+    agg: dict[str, Any],
+    tree: list[dict[str, Any]],
+    context: Context,
+    base: str,
+    limit: int | None = MAX_GROUPS + 1,
+) -> tuple[str, dict[str, Any], Grouping]:
+    """One grouped statement over the entries ``base`` and ``tree`` choose.
+
+    ``base`` is the listing's own filter on ``e``. The columns are the group
+    keys ``k0..``, then ``n``, ``hi``, ``lo``, ``low`` and ``high``.
+    """
+    compiler = Compiler(context)
+    shape = grouping(agg)
+    protocol, rest = protocol_of(shape.path)
+    joins: list[str] = []
+    keys: list[str] = []
+    if protocol is not None:
+        joins.append(f"JOIN {protocol.table} a ON a.entry_id = e.id AND a.kb_name = e.kb_name")
+    if shape.amounts:
+        keys += ["a.unit", "a.kind", "a.scale", "a.summable"]
+    for number, path in enumerate(shape.by):
+        join, key = compiler.group(agg, path, number, protocol)
+        joins += join
+        keys.append(key)
+    tests, mine = compiler.where(tree, joined=protocol.name if protocol else None)
+    if protocol is not None and protocol.name == "temporal":
+        mine.append("a.role = 'span'")
+    if shape.amounts:
+        value = "a.minor"
+    elif protocol is not None:
+        value = "a.start_at" if rest == "start" else "a.end_excl"
+    elif shape.path == "*":
+        value = "1"
+    else:
+        value = compiler.scalar(agg, shape.path)
+    halves = "NULL AS hi, NULL AS lo"
+    if shape.fn in ("sum", "avg"):
+        halves = f"SUM({value} >> 32) AS hi, SUM({value} & {_LOW}) AS lo"
+    named = "".join(f"{k} AS k{i}, " for i, k in enumerate(keys))
+    conditions = " AND ".join(["1 = 1", *(f"({t})" for t in [*tests, *mine])])
+    sql = (
+        f"SELECT {named}COUNT({value}) AS n, {halves}, MIN({value}) AS low, MAX({value}) AS high "
+        f"FROM entry e {' '.join(joins)} WHERE {conditions}{base}"
+    )
+    if keys:
+        order = ", ".join(str(i + 1) for i in range(len(keys)))
+        sql += f" GROUP BY {order} ORDER BY {order}"
+    if limit is not None:
+        sql += f" LIMIT {int(limit)}"
+    return sql, dict(compiler.params), shape
+
+
+def merge_groups(halves: list[list[dict[str, Any]]], shape: Grouping) -> dict[str, Any]:
+    """The answer from one database's groups, or a change set's two halves'."""
+    fixed = 4 if shape.amounts else 0
+    width = fixed + len(shape.by)
+    merged: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for rows in halves:
+        for row in rows:
+            key = tuple(row[f"k{i}"] for i in range(width))
+            total = int(row["hi"] or 0) * (_LOW + 1) + int(row["lo"] or 0)
+            old = merged.get(key)
+            if old is None:
+                merged[key] = {
+                    "n": int(row["n"]),
+                    "sum": total,
+                    "low": row["low"],
+                    "high": row["high"],
+                }
+                continue
+            old["n"] += int(row["n"])
+            old["sum"] += total
+            for name, pick in (("low", min), ("high", max)):
+                found = [v for v in (old[name], row[name]) if v is not None]
+                old[name] = pick(found) if found else None
+    ordered = sorted(merged.items(), key=lambda kv: [(v is None, str(v)) for v in kv[0]])
+    groups = [g for key, one in ordered if (g := _group(key, one, shape, fixed)) is not None]
+    return {
+        "fn": shape.fn,
+        "path": shape.path,
+        "by": shape.by,
+        "groups": groups[:MAX_GROUPS],
+        "truncated": len(groups) > MAX_GROUPS,
+    }
+
+
+def _group(
+    key: tuple[Any, ...], one: dict[str, Any], shape: Grouping, fixed: int
+) -> dict[str, Any] | None:
+    from .values import from_minor
+
+    out: dict[str, Any] = {"key": dict(zip(shape.by, key[fixed:], strict=True))}
+    scale = 0
+    if shape.amounts:
+        unit, kind, scale, summable = key[:4]
+        out |= {"unit": unit, "kind": kind}
+        if shape.fn == "sum" and not summable:
+            why = f"`{kind}` is not summable"
+            return {**out, "count": one["n"], "value": None, "refused": why}
+    out["count"] = one["n"]
+    if shape.fn == "count":
+        out["value"] = one["n"]
+    elif not one["n"]:
+        out["value"] = None
+    elif shape.fn == "avg":
+        exact = Decimal(one["sum"]).scaleb(-int(scale)) / one["n"]
+        out["value"] = format(exact.quantize(Decimal(1).scaleb(-int(scale) - 4)), "f")
+    else:
+        value = one["sum"] if shape.fn == "sum" else one["low" if shape.fn == "min" else "high"]
+        out["value"] = from_minor(int(value), int(scale)) if shape.number else value
+    return out

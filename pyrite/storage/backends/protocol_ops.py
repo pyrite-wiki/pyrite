@@ -1,0 +1,278 @@
+"""A backend's side of the protocol tables: writing an entry's rows and
+answering a ``ProtocolQuery`` (ADR-0056). Shared by SQLite and Postgres; the
+SQL that differs is the compiler's (``pyrite/protocols/compile.py``)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from dataclasses import replace
+from typing import Any
+
+from sqlalchemy import text
+
+from ...protocols import tables
+from ...protocols.compile import MAX_GROUPS, Compiler, Context, merge_groups
+from ...protocols.graph import Key
+from ...protocols.query import ProtocolQuery
+from ...protocols.relations import Relation
+
+
+class ProtocolOps:
+    """Mixed into ``BaseBackend``: uses its ``_session``, ``_exec`` and filters."""
+
+    _session: Any
+    _exec: Any
+
+    #: Whether ``proto_location_rtree`` exists; asked once per backend.
+    _rtree: bool | None = None
+
+    @property
+    def protocol_dialect(self) -> str:
+        return self._session.get_bind().dialect.name
+
+    @property
+    def protocol_rtree(self) -> bool:
+        if self._rtree is None:
+            self._rtree = self.protocol_dialect == "sqlite" and bool(
+                self._exec("SELECT 1 FROM sqlite_master WHERE name = 'proto_location_rtree'")
+            )
+        return self._rtree
+
+    # -- writes ---------------------------------------------------------------
+
+    def _sync_protocol_rows(self, entry_id: str, kb_name: str, rows: dict[str, list[dict]]) -> None:
+        """Replace the entry's row in every protocol table, in the write's transaction."""
+        key = {"entry_id": entry_id, "kb_name": kb_name}
+        for statement in tables.DELETES:
+            self._session.execute(text(statement), key)
+        for statement, params in tables.rows_for(entry_id, kb_name, rows):
+            self._session.execute(text(statement), params)
+
+    def protocol_stamp(self, kb_name: str) -> dict[str, str]:
+        """``{type: fingerprint}`` the KB's rows were derived under."""
+        rows = self._exec(
+            f"SELECT bindings FROM {tables.STAMP} WHERE kb_name = :kb", {"kb": kb_name}
+        )
+        return json.loads(rows[0]["bindings"] or "{}") if rows else {}
+
+    def set_protocol_stamp(self, kb_name: str, bindings: dict[str, str]) -> None:
+        params = {
+            "kb": kb_name,
+            "layout": tables.LAYOUT,
+            "bindings": json.dumps(bindings, sort_keys=True),
+        }
+        self._session.execute(
+            text(
+                f"INSERT INTO {tables.STAMP} (kb_name, layout, bindings) VALUES (:kb, :layout, :bindings) "
+                "ON CONFLICT (kb_name) DO UPDATE SET layout = :layout, bindings = :bindings"
+            ),
+            params,
+        )
+        self._session.commit()
+
+    # -- the reads a query needs before it is one statement -------------------
+
+    def _keys_from(self, keys: Iterable[Key]) -> tuple[str, dict[str, Any]]:
+        """``keys`` as a derived table ``k(id, kb)`` from one bound JSON value."""
+        params = {"keys": json.dumps(sorted(keys))}
+        if self.protocol_dialect == "postgresql":
+            return (
+                "(SELECT x ->> 0 AS id, x ->> 1 AS kb FROM jsonb_array_elements(CAST(:keys AS jsonb)) x) k",
+                params,
+            )
+        return (
+            "(SELECT json_extract(value, '$[0]') AS id, json_extract(value, '$[1]') AS kb "
+            "FROM json_each(:keys)) k",
+            params,
+        )
+
+    @staticmethod
+    def _in(column: str, name: str, values: list[str] | None, params: dict[str, Any]) -> str:
+        if values is None:
+            return ""
+        if not values:
+            return " AND 1 = 0"
+        params.update({f"{name}{i}": v for i, v in enumerate(values)})
+        return f" AND {column} IN ({', '.join(f':{name}{i}' for i in range(len(values)))})"
+
+    def protocol_step(
+        self,
+        keys: Iterable[Key],
+        *,
+        forward: bool,
+        relations: list[str] | None,
+        origins: list[str] | None,
+        kbs: list[str] | None,
+        exclude: set[Key] | None = None,
+    ) -> set[Key]:
+        """One level of a walk: what ``keys`` point at, or what points at them.
+
+        ``exclude`` drops the edges those entries assert (a change set answers
+        for them)."""
+        source, params = self._keys_from(keys)
+        near, far = ("source", "target") if forward else ("target", "source")
+        parts = []
+        for table, owner_id, owner_kb, origin in (
+            ("link", "source_id", "source_kb", "'wikilink'"),
+            ("proto_edge", "entry_id", "kb_name", "v.origin"),
+        ):
+            where = self._in("v.relation", "rel", relations, params)
+            where += self._in(origin, "org", origins, params)
+            where += self._in(f"v.{owner_kb}", "kb", kbs, params)
+            if table == "link":
+                where += " AND COALESCE(v.target_resolved, 1) = 1"
+            parts.append(
+                f"SELECT v.{far}_id AS id, v.{far}_kb AS kb, v.{owner_id} AS oid, v.{owner_kb} AS okb "
+                f"FROM {source} JOIN {table} v ON v.{near}_id = k.id AND v.{near}_kb = k.kb "
+                f"WHERE 1 = 1{where}"
+            )
+        rows = self._exec(" UNION ".join(parts), params)
+        dead = exclude or set()
+        return {(r["id"], r["kb"]) for r in rows if (r["oid"], r["okb"]) not in dead}
+
+    def protocol_keys(self, entry_id: str, kbs: list[str] | None) -> set[Key]:
+        params: dict[str, Any] = {"id": entry_id}
+        where = self._in("kb_name", "kb", kbs, params)
+        rows = self._exec(f"SELECT id, kb_name FROM entry WHERE id = :id{where}", params)
+        return {(r["id"], r["kb_name"]) for r in rows}
+
+    def protocol_identifiers(self, keys: Iterable[Key]) -> set[tuple[str, str]]:
+        source, params = self._keys_from(keys)
+        rows = self._exec(
+            f"SELECT v.scheme, v.norm FROM {source} JOIN proto_identifier v ON v.entry_id = k.id "
+            "AND v.kb_name = k.kb WHERE v.kind = 'identifier'",
+            params,
+        )
+        return {(r["scheme"], r["norm"]) for r in rows}
+
+    def protocol_waiting(self, relations: list[Relation], context: Context) -> set[Key]:
+        compiler = Compiler(replace(context, prefix="w"))
+        rows = self._exec(compiler.waiting(relations), dict(compiler.params))
+        return {tuple(r.values()) for r in rows}  # type: ignore[misc]
+
+    def protocol_unsettled(self, kbs: list[str] | None) -> set[Key]:
+        params: dict[str, Any] = {}
+        where = self._in("kb_name", "kb", kbs, params)
+        rows = self._exec(
+            f"SELECT entry_id, kb_name FROM proto_status WHERE settled = 0{where}", params
+        )
+        return {(r["entry_id"], r["kb_name"]) for r in rows}
+
+    def protocol_edges(
+        self, relations: list[str], kbs: list[str] | None
+    ) -> list[tuple[Key, Key, Key, str]]:
+        """``(asserting entry, source, target, relation)`` of every such edge."""
+        params: dict[str, Any] = {}
+        where = self._in("relation", "rel", relations, params) + self._in(
+            "kb_name", "kb", kbs, params
+        )
+        rows = self._exec(f"SELECT * FROM {tables.EDGES} v WHERE 1 = 1{where}", params)
+        return [
+            (
+                (r["entry_id"], r["kb_name"]),
+                (r["source_id"], r["source_kb"]),
+                (r["target_id"], r["target_kb"]),
+                r["relation"],
+            )
+            for r in rows
+        ]
+
+    def protocol_kb_names(self) -> set[str]:
+        return {r["name"] for r in self._exec("SELECT name FROM kb")}
+
+    # -- one condition, wherever a filter goes --------------------------------
+
+    def resolve_protocols(
+        self, query: ProtocolQuery, kb_name: str | None, kb_names: Iterable[str] | None
+    ) -> ProtocolQuery:
+        """The query with its walks done, limited to the KBs this read may see."""
+        if query.context is not None:
+            return query
+        from .. import effective_status
+
+        kbs = scope(kb_name, kb_names)
+        resolved, notes = query.resolve(
+            self,
+            dialect=self.protocol_dialect,
+            kbs=kbs,
+            done_keys=lambda: effective_status.derived_done_keys(self._session, None, kbs),
+            rtree=self.protocol_rtree,
+        )
+        query.notes.extend(n for n in notes if n not in query.notes)
+        return resolved
+
+    def protocol_condition(
+        self,
+        query: ProtocolQuery | None,
+        kb_name: str | None,
+        kb_names: Iterable[str] | None,
+        *,
+        alias: str = "e",
+    ) -> tuple[str, dict[str, Any]]:
+        """``(" AND ...", params)`` for a listing or a search; empty without a query."""
+        if query is None or not (query.tree or query.context):
+            return "", {}
+        sql, params = self.resolve_protocols(query, kb_name, kb_names).condition(alias)
+        return f" AND {sql}", params
+
+    def aggregate_groups(
+        self, query: ProtocolQuery, base: str, params: dict[str, Any], *, limit: int | None
+    ) -> tuple[list[dict[str, Any]], Any]:
+        sql, bound, shape = query.aggregate(base, limit=limit)
+        return self._exec(sql, {**bound, **params}), shape
+
+    def aggregate(self, query: ProtocolQuery, **filters: Any) -> dict[str, Any]:
+        """The aggregate over the entries ``list_entries(**filters)`` would give."""
+        resolved = self.resolve_protocols(query, filters.get("kb_name"), filters.get("kb_names"))
+        rows, shape = self.aggregate_rows(resolved, limit=MAX_GROUPS + 1, **filters)
+        return merge_groups([rows], shape)
+
+    def aggregate_rows(
+        self, query: ProtocolQuery, *, limit: int | None, **filters: Any
+    ) -> tuple[list[dict[str, Any]], Any]:
+        base, params = self._listing_sql(**filters)
+        return self.aggregate_groups(query, base, params, limit=limit)
+
+    def _listing_sql(
+        self,
+        kb_name: str | None = None,
+        kb_names: Iterable[str] | None = None,
+        entry_type: str | None = None,
+        tag: str | None = None,
+        include_archived: bool = False,
+        status: str | None = None,
+        min_importance: int | None = None,
+    ) -> tuple[str, dict[str, Any]]:
+        """``list_entries``'s filters on ``e``, for a statement that is not a listing."""
+        params: dict[str, Any] = {}
+        sql = self._in("e.kb_name", "lkb", scope(kb_name, kb_names), params)
+        if not include_archived:
+            sql += " AND COALESCE(e.lifecycle, 'active') != 'archived'"
+        if entry_type:
+            sql += " AND e.entry_type = :l_type"
+            params["l_type"] = entry_type
+        if tag:
+            sql += (
+                " AND EXISTS (SELECT 1 FROM entry_tag let JOIN tag lt ON lt.id = let.tag_id WHERE "
+                "let.entry_id = e.id AND let.kb_name = e.kb_name AND lt.name = :l_tag)"
+            )
+            params["l_tag"] = tag
+        if status:
+            from .. import effective_status
+
+            keys = effective_status.derived_done_keys(self._session, kb_name, kb_names)
+            sql += f" AND {effective_status.status_sql('e.', keys, params)} = :l_status"
+            params["l_status"] = status
+        if min_importance is not None:
+            sql += " AND e.importance >= :l_importance"
+            params["l_importance"] = min_importance
+        return sql, params
+
+
+def scope(kb_name: str | None, kb_names: Iterable[str] | None) -> list[str] | None:
+    """The KBs a read covers: one, a set, or None for all."""
+    if kb_names is None:
+        return [kb_name] if kb_name else None
+    names = sorted(kb_names)
+    return [n for n in names if n == kb_name] if kb_name else names

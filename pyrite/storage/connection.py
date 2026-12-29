@@ -652,7 +652,17 @@ class ConnectionMixin:
             create_vec_table(self._raw_conn)
         self._run_migrations()
         self._repair_schema()
+        self._create_protocol_tables()
         self._create_plugin_tables()
+
+    def _create_protocol_tables(self) -> None:
+        """The protocol tables (ADR-0056): derived, so made or remade here and
+        never migrated. A new layout empties the stamps, and each KB's next
+        sync derives its rows again (``IndexManager._protocol_stale_paths``)."""
+        from ..protocols import tables
+
+        tables.ensure(lambda sql: self._raw_conn.execute(sql).fetchall(), "sqlite")
+        self._raw_conn.commit()
 
     def _run_migrations(self):
         """Run any pending database migrations using legacy MigrationManager.
