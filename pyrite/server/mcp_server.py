@@ -1121,6 +1121,11 @@ class PyriteMCPServer:
 
         return self._per_target("link", LinkDiscoveryService)
 
+    def _svc_within(self, readable_kbs: set[str] | None) -> Any:
+        """The service for a call that takes no ``readable_kbs``: the tool has
+        checked it, and on the engine interface the session is told as well."""
+        return self.svc if self._on_engine is None else self._on_engine.within(readable_kbs)
+
     @property
     def search_svc(self):
         from ..services.search_service import SearchService
@@ -1683,7 +1688,8 @@ class PyriteMCPServer:
         # there, or that the caller may not read, stays a plain miss in
         # not_found, as before.
         ids, unreadable = self.svc.split_gone_kb_pairs(ids, readable_kbs=readable_kbs)
-        results = self.svc.get_entries(ids, include_warnings=True, unreadable=unreadable)
+        svc = self._svc_within(readable_kbs)
+        results = svc.get_entries(ids, include_warnings=True, unreadable=unreadable)
 
         # The per-body ceiling does not bound a response: 50 entries at the
         # ceiling is a megabyte. fill_budget spends PYRITE_BODY_RESPONSE_BUDGET
@@ -1797,7 +1803,8 @@ class PyriteMCPServer:
                     limit=args.get("limit", 50),
                     offset=args.get("offset", 0),
                 )
-            return self.svc.orient(kb_name, recent_limit=args.get("recent_limit", 5), detail=detail)
+            svc = self._svc_within(readable_kbs)
+            return svc.orient(kb_name, recent_limit=args.get("recent_limit", 5), detail=detail)
         except PyriteError as e:
             # A name the resolver refuses never reaches this handler: the
             # dispatcher answers it, with `did_you_mean` and the suggestion,

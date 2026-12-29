@@ -17,7 +17,9 @@ from ..services.on_engine import ServiceOnEngine
 class ServiceForEach:
     """A server says who may read what on each call, with ``readable_kbs=`` or
     ``kb_names=``. Here that becomes the call's session, so the engine decides
-    (ADR-0059) and a method that ignores the argument leaks nothing."""
+    (ADR-0059) and a method that ignores the argument leaks nothing. ``None`` is
+    a caller who may read all; a call that says neither is a fault of the
+    server's, never one of those."""
 
     def __init__(self, engine: Any, config: Any):
         self.config, self.engine = config, engine
@@ -30,6 +32,10 @@ class ServiceForEach:
         """Which KB a name means is the surface's own question, of its config."""
         return resolve_kb(self.config, name, db=None, **asked)
 
+    def require_kb(self, name: str, **asked: Any) -> Any:
+        """The configuration of a KB the server has resolved: the same question."""
+        return self.config.require_kb(name, **asked)
+
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__"):
             raise AttributeError(name)
@@ -38,12 +44,19 @@ class ServiceForEach:
 
         def call(*args: Any, **named: Any) -> Any:
             # A listing and a search call the same set `kb_names`.
-            sets = [named.pop("readable_kbs", None), named.pop("kb_names", None)]
-            held = [set(s) for s in sets if isinstance(s, set | frozenset | list | tuple)]
-            grants = None
-            if held:
-                grants = {kb: frozenset(["read"]) for kb in set.intersection(*held)}
-            who = Caller(reach="local" if is_local_process() else "network", grants=grants)
-            return getattr(ServiceOnEngine(self.engine, self.config, who), name)(*args, **named)
+            sets = [named.pop(k) for k in ("readable_kbs", "kb_names") if k in named]
+            if not sets:
+                raise TypeError(f"`{name}` was asked without saying who may read what")
+            return getattr(self.within(*sets), name)(*args, **named)
 
         return call
+
+    def within(self, *sets: Any) -> ServiceOnEngine:
+        """The service of a caller who may read what every one of ``sets`` has."""
+        said = [s for s in sets if s is not None]
+        if not all(isinstance(s, set | frozenset | list | tuple) for s in said):
+            raise TypeError("what a caller may read is a set of KB names, or None for all")
+        readable = set.intersection(*map(set, said)) if said else None
+        grants = None if readable is None else {kb: frozenset(["read"]) for kb in readable}
+        who = Caller(reach="local" if is_local_process() else "network", grants=grants)
+        return ServiceOnEngine(self.engine, self.config, who)

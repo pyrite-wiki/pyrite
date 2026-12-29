@@ -24,11 +24,6 @@ types:
       pages: {type: number, required: true}
 """
 
-#: What a command prints on the services and not on the line, and why.
-UNSAID = {
-    "locked": "whether a git lock was held: nothing in the contract says it",
-    "links_left": "symbolic links to the removed file: the same",
-}
 #: A link row says one thing more on the line: the word the source wrote.
 MORE = {"forward_relation"}
 
@@ -61,6 +56,17 @@ SCRIPT = [
     "update one -k k --append tags=new",
     "update one -k k --unset stage",
     "link one two -k k -r related_to",
+    "link one two -k k -r related_to",
+    "link one two -k k -r related",
+    "link one two -k k -r cites_nothing_declared",
+    "link one two -k k -r cites_nothing_declared",
+    "link one nowhere -k k -r related_to",
+    "link one nowhere -k k -r related_to --allow-dangling",
+    "link one nowhere -k k -r related_to",
+    "link two one -k k --target-kb j -r related_to",
+    "create -k j -t paper --title One -b see_[[k:one]]_ -f pages=1",
+    "link two one -k k -r wikilink",
+    "rename two deux -k k --format json",
     "delete one -k k --force --format json",
     "delete one -k k --force --format json",
 ]
@@ -68,7 +74,7 @@ SCRIPT = [
 
 def plain(value, root):
     if isinstance(value, dict):
-        return {k: plain(v, root) for k, v in value.items() if k not in UNSAID and k not in MORE}
+        return {k: plain(v, root) for k, v in value.items() if k not in MORE}
     if isinstance(value, list):
         return [plain(v, root) for v in value]
     if isinstance(value, str):
@@ -79,10 +85,12 @@ def plain(value, root):
 
 def played(tmp_path, monkeypatch, engine):
     base = tmp_path / (engine or "services")
-    root = base / "k"
-    root.mkdir(parents=True)
-    (root / "kb.yaml").write_text(KB)
-    kbs = [KBConfig(name="k", path=root, kb_type="generic")]
+    root, other = base / "k", base / "j"
+    for at in (root, other):
+        at.mkdir(parents=True)
+        (at / "kb.yaml").write_text(KB.replace("name: k", f"name: {at.name}"))
+    (root / "also.md").symlink_to("one.md")
+    kbs = [KBConfig(name=at.name, path=at, kb_type="generic") for at in (root, other)]
     world = build_world(base, kbs=kbs, settings={"auto_embed": False}, rest=False)
     if engine:
         monkeypatch.setenv(VARIABLE, engine)
@@ -97,8 +105,8 @@ def played(tmp_path, monkeypatch, engine):
             said.append((line, done.exit_code, plain(printed, root)))
     finally:
         world.close()
-    files = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*.md")}
-    return said, files
+    left = [p for p in base.rglob("*.md") if p.is_file()]
+    return said, {p.relative_to(base).as_posix(): p.read_bytes() for p in left}
 
 
 def test_every_core_command_says_the_same_and_writes_the_same_bytes(tmp_path, monkeypatch):
@@ -108,6 +116,10 @@ def test_every_core_command_says_the_same_and_writes_the_same_bytes(tmp_path, mo
         assert one == two
     assert files == line_files
     assert {code for _, code, _ in services} == {0, 1}
+    said = json.dumps(services)
+    for word in ('"locked": false', "UNDECLARED_RELATION", '"links_left": [{', '"created": false'):
+        assert word in said, word
+    assert {"id": "one", "kb_name": "j", "relation": "wikilink"} in services[-2][2]["inbound_links"]
 
 
 @pytest.mark.parametrize("args", [["tags", "-k", "k", "--prefix", "a"]])

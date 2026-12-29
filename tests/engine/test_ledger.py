@@ -202,6 +202,17 @@ def test_a_rename_cut_before_the_old_ledger_goes_leaves_both(operator, root, mon
     assert ledger(root, "o1").read_bytes() == ledger(root, "acme").read_bytes()
 
 
+def test_a_rename_says_when_the_old_ledger_would_not_go(operator, root, monkeypatch):
+    def denied(*args, **more):
+        raise PermissionError(13, "Permission denied", str(root))
+
+    monkeypatch.setattr(native, "drop_ledger", denied)
+    said = operator.call("entry.rename", kb="open", id="o1", to="acme")
+    assert said["changed"] and shown(operator, "acme") == ["one", "two"]
+    for told in (said["warnings"], said["native"]["warnings"]):
+        assert "ledger of 'o1'" in str(told) and str(root) not in str(told)
+
+
 def test_health_names_a_ledger_that_no_entry_has(operator, root):
     opt_in(root)
     operator.call("meta.append", kb="open", id="o2", record=said("three"))

@@ -119,3 +119,26 @@ def test_a_tool_answers_the_same(world, tool, args, readable):
     if readable is not None:
         said = json.dumps(two)
         assert "covert" not in said and "Secret" not in said
+
+
+@pytest.mark.parametrize(
+    "said",
+    [{}, {"kb_names": "open"}, {"readable_kbs": {"open": 1}}, {"readable_kbs": True}],
+    ids=["nothing", "text", "map", "true"],
+)
+def test_a_call_that_does_not_say_who_may_read_what_is_a_fault(world, said):
+    """`None` is said out loud: a caller who may read all."""
+    svc = world[2].svc
+    with pytest.raises(TypeError):
+        svc.list_entries(**said)
+    assert {row["kb_name"] for row in svc.list_entries(readable_kbs=None)} == {"open", "hidden"}
+
+
+def test_what_both_names_say_holds_together(world):
+    svc = world[2].svc
+    assert len(svc.list_entries(readable_kbs={"open", "hidden"}, kb_names=["open"])) == 3
+    assert len(svc.list_entries(readable_kbs=None, kb_names=["open"])) == 3
+    assert svc.list_entries(readable_kbs={"open"}, kb_names=["hidden"]) == []
+    assert (
+        svc.within({"open"}).get_entries([("one", "open"), ("secret", "hidden")])[0]["id"] == "one"
+    )

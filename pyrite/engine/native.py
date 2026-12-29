@@ -338,9 +338,8 @@ class NativeEngine:
         try:
             self._append(config, entry_id, deleted_record(acting_account() or "pyrite", note))
         except (PyriteError, OSError) as exc:
-            return [
-                f"The ledger of '{entry_id}' does not say that it was deleted: {public_text(exc)}"
-            ]
+            why = public_text(exc, local=False)
+            return [f"The ledger of '{entry_id}' does not say that it was deleted: {why}"]
         return []
 
     def _entry_rename(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
@@ -362,15 +361,18 @@ class NativeEngine:
             f"{f['path']} still names the old id: {f['reason']}"
             for f in [*result.get("files_skipped", []), *result.get("files_partial", [])]
         ]
+        warned = result.pop("warnings", [])
         if carries:
             try:
                 drop_ledger(config.path, old, copied_to=new)
             except (PyriteError, OSError) as exc:
-                skipped.append(f"The ledger of '{old}' is still there: {public_text(exc)}")
+                why = public_text(exc, local=False)
+                warned.append(f"The ledger of '{old}' is still there: {why}")
+        result |= {"warnings": warned} if warned else {}
         return {
             "id": new,
             "changed": bool(result["renamed"]),
-            "warnings": skipped,
+            "warnings": [*warned, *skipped],
             "native": result,
         }
 

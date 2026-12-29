@@ -27,7 +27,7 @@ from ..exceptions import (
     public_text,
 )
 from ..plugins import get_registry
-from ..schema.provenance import known_inverse_relation
+from ..schema.provenance import known_inverse_relation, relation_warning
 from .contract import Caller
 from .host import Host, model
 from .records import to_row
@@ -431,10 +431,10 @@ class EngineService:
             entry=model(answer["entry"]),
             warnings=answer["warnings"],
             changed=answer["changed"],
-            locked=True,
-            not_moved=None,
-            removed=None,
-            not_found=None,
+            locked=answer.get("locked", True),
+            not_moved=answer.get("not_moved"),
+            removed=answer.get("removed"),
+            not_found=answer.get("not_found"),
         )
 
     def delete_entry(self, entry_id: str, kb_name: str, **_: Any) -> Any:
@@ -443,14 +443,16 @@ class EngineService:
         left = [
             {"id": link["id"], "kb_name": link["kb"], "relation": link["relation"]}
             for link in inbound
-            if link["id"] != entry_id
+            if (link["kb"], link["id"]) != (kb_name, entry_id)
         ]
-        return _Deleted(left, answer["warnings"])
+        return _Deleted(left, answer.get("links_left") or [], answer["warnings"])
 
     def rename_entry(self, old_id: str, new_id: str, kb_name: str, **asked: Any) -> dict[str, Any]:
         if asked.get("dry_run") or not asked.get("update_links", True):
             raise absent("a rename that is a dry run or leaves the links")
-        return dict(self.session.call("entry.rename", kb=kb_name, id=old_id, to=new_id))
+        answer = self.session.call("entry.rename", kb=kb_name, id=old_id, to=new_id)
+        said = {"renamed": answer["changed"], "old_id": old_id, "new_id": answer["id"]}
+        return said | (answer.get("native") or {"warnings": answer["warnings"]})
 
     def add_link(
         self,
@@ -462,24 +464,39 @@ class EngineService:
         note: str = "",
         allow_dangling: bool = False,
     ) -> dict[str, Any]:
-        """A link is an item appended to ``links``: one write, no operation of its own."""
+        """A link is an item appended to ``links``: one write, no operation of its
+        own. One the entry has (``KBService.add_link``'s key) is not a second."""
+        from ..services.kb_service import _norm_relation, _same_target, check_link_spec
+
+        target_id, relation, note = check_link_spec(
+            target_id, relation, note=note, target_kb=target_kb
+        )
         kb = target_kb or source_kb
-        there = True
-        if not allow_dangling:
-            self.session.call("entry.get", kb=kb, id=target_id)
-        else:
-            there = self.get_entry(target_id, kb) is not None
-        link = {"target": target_id, "relation": relation}
-        link |= {"kb": kb}
-        link |= {"note": note} if note else {}
+        said = relation_warning(
+            relation, self.config.require_kb(source_kb).kb_schema.relationship_types
+        )
+        warnings = [said] if said else []
+        source = model(self.session.call("entry.get", kb=source_kb, id=source_id)["entry"])
+        there = self.get_entry(target_id, kb) is not None
+        for link in source.links:
+            same = self.config.link_kb(link.kb, source_kb) == kb
+            same = same and _same_target(link.target, target_id)
+            if same and _norm_relation(link.relation) == _norm_relation(relation):
+                out = {"created": False, "relation": link.relation, "resolved": there}
+                return out | ({"warnings": warnings} if warnings else {})
+        if not there and not allow_dangling:
+            raise EntryNotFoundError(f"Entry not found: {target_id}")
+        item = {"target": target_id, "relation": relation, "kb": kb}
+        item |= {"note": note} if note else {}
         answer = self.session.call(
             "entry.edit",
             kb=source_kb,
             id=source_id,
-            ops=[{"op": "append", "field": "links", "value": link}],
+            ops=[{"op": "append", "field": "links", "value": item}],
         )
+        warnings += answer["warnings"]
         out = {"created": answer["changed"], "relation": relation, "resolved": there}
-        return out | ({"warnings": answer["warnings"]} if answer["warnings"] else {})
+        return out | ({"warnings": warnings} if warnings else {})
 
     # -- the index ------------------------------------------------------------
 
@@ -488,15 +505,17 @@ class EngineService:
 
 
 class _Deleted:
-    def __init__(self, inbound: list[dict[str, Any]], warnings: list[Any]):
-        self.inbound_links, self.links_left, self._warnings = inbound, [], warnings
+    def __init__(self, inbound: list[dict[str, Any]], left: list[Any], warnings: list[Any]):
+        self.inbound_links, self.links_left, self._warnings = inbound, left, warnings
 
     def as_dict(self) -> dict[str, Any]:
-        out: dict[str, Any] = {"deleted": True}
-        if self.inbound_links:
-            count = {"inbound_link_count": len(self.inbound_links)}
-            out |= {"inbound_links": self.inbound_links, "warnings": self._warnings, **count}
-        return out
+        return {
+            "deleted": True,
+            "inbound_links": self.inbound_links,
+            "inbound_link_count": len(self.inbound_links),
+            "links_left": self.links_left,
+            "warnings": self._warnings,
+        }
 
 
 def _link_row(link: Mapping[str, Any]) -> dict[str, Any]:
