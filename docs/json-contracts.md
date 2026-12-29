@@ -2988,6 +2988,9 @@ answer, with `--dry-run` or not:
 }
 ```
 
+- A run longer than 10 seconds prints a progress line on stderr every 10
+  seconds (`kb meta move: planned 1200 of 3500 files`); stdout holds the answer
+  alone. The lines are for a person: their wording is not part of the contract.
 - `fields`: per declaration (`kb.yaml`'s spelling), the entries and values
   converted. `entries[].fields`: the paths converted in that entry.
   `entries[].records`: under `move`, the ids appended (on a dry run, how many

@@ -152,6 +152,12 @@ REGIMES: dict[str, tuple[str, list[tuple], bool]] = {
     ),
     "an_item_left_empty": (ITEMS, [(C, 1, "id"), (C, 1, "outcome")], False),
     "flow_style": ("claims: [{id: a, read: x}, {id: b, read: y}]\n", [(C, 0, "read")], False),
+    "flow_style_over_lines": (
+        "claims:\n  - {\n    id: a,\n    read: x,\n    text: y}\n",
+        [(C, 0, "read")],
+        False,
+    ),
+    "a_list_on_a_list_items_line": ("m:\n  - - a: 1\n      b: 2\n", [("m", 0, 0, "a")], False),
     "comments_and_blank_lines": (
         "a: 1  # why\n\n# about b\nb: 2\n\n  # deep\nc: 3\nd: 4\n",
         [("a",), ("b",), ("d",)],
@@ -168,7 +174,11 @@ REGIMES: dict[str, tuple[str, list[tuple], bool]] = {
         [("b",), ("a",)],
         False,
     ),
-    "a_block_scalar_that_keeps_blank_lines": ("a: |+\n  x\nb: 1\n\nc: 3\n", [("b",)], False),
+    "a_block_scalar_that_keeps_blank_lines": (
+        "a: |+\n  x\nb: 1\n\nc: 3\n",
+        [("b",), ("a",)],  # the first is refused; the text after both would pass
+        False,
+    ),
     "a_comment_lookalike_ends_the_value": (
         "p:\n  q:\n    r: |\n      x\n      # y\n  s: 1\n  t: 2\n",
         [("p", "q"), ("p", "s")],
@@ -178,7 +188,16 @@ REGIMES: dict[str, tuple[str, list[tuple], bool]] = {
     "an_anchor_in_a_field_unset": ("a: &x 1\nb: *x\nc: 3\n", [("c",), ("a",)], False),
     "non_ascii": ("é: ☃\nü:\n  ñ: ça\n  o: 日本\nz: ß\n", [("é",), ("ü", "ñ"), ("z",)], True),
     "keys_that_share_letters": ("s: 1\nstate: 2\nstatus: 3\nsta: 4\n", [("s",), ("state",)], True),
-    "a_value_and_then_a_key_inside_it": (ITEMS + "z: 1\n", [(C, 0, "read"), (C,)], False),
+    "a_key_inside_a_value_and_then_the_value": (
+        ITEMS + "# abcdefghij# # the last field\nz: 1\n",
+        [(C, 0, "read"), (C,)],
+        False,
+    ),
+    "a_key_that_is_not_a_string_after_it": ("a: 1\nb: 2\ntrue: 3\n", [("b",)], False),
+    "an_explicit_key": ("a: 1\n? b\n: 2\nc: 3\n", [("b",)], False),
+    "a_tab_on_the_line_after": ("a: 1\nb: 2\n\t\nc: 3\n", [("b",)], False),
+    "a_line_break_only_yaml_reads": ("a: 'x\x85y'\nb: 2\nc: 3\n", [("b",)], False),
+    "a_lone_carriage_return": ("a: 'x\ry'\nb: 2\nc: 3\n", [("b",)], False),
     "a_key_the_file_lacks": (ITEMS, [(C, 0, "read"), (C, 0, "read")], False),
 }
 
@@ -237,11 +256,13 @@ def test_put_back_at_once_gives_the_text_back(regime, form):
         {"text": "    'read': 'x'  # as edited\n"},
         {"text": "    read: [x\n"},
         {"text": "---\n"},
+        {"text": "----\n"},
         {"text": "    # c\n    read: x\n"},
         {"before": "id"},
         {"before": None},
         {"before": "absent"},
         {"between": "  "},
+        {"between": "xxxx"},
         {"between": "x" * 500},
     ],
     ids=str,
@@ -271,3 +292,12 @@ def test_a_hint_describes_the_text_after_the_removals_before_it():
         {"text": "outcome: held\n    ", "before": "checked", "between": ""},
         {"text": "checked: true\n    ", "before": "id", "between": ""},
     ]
+
+
+def test_a_step_misjudged_is_caught_by_the_check_of_the_last_text(monkeypatch):
+    """The rule for the lines after a cut switched off: the comment becomes
+    the block scalar's, and the values say so."""
+    frontmatter, _paths, _answered = REGIMES["a_block_scalar_that_would_take_the_comment"]
+    text = _document(frontmatter, "lf")
+    monkeypatch.setattr(fo._Cutter, "_lines_after_are_nobodys", lambda *_a: True)
+    assert fo.unset_in_turn(text, [("b",)], convert._span(text)) is None
