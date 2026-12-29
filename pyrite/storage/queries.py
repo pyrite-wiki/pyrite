@@ -6,16 +6,55 @@ Delegates knowledge-index queries to ``self._backend``.
 Settings methods use ORM directly (app-state, not in SearchBackend).
 """
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
+
+from sqlalchemy import text
+from sqlalchemy.engine import RowMapping
+from sqlalchemy.orm import Session
 
 from . import effective_status
 from .backends.base_backend import escape_like, kb_names_clause, shape_entry_rows
 from .models import Setting
 
 
+def _scoped_entries(
+    session: Session,
+    sql: str,
+    params: dict[str, Any],
+    *,
+    kb_name: str | None,
+    kb_names: set[str] | list[str] | None,
+    limit: int,
+    offset: int,
+    order_by: Literal["updated_at DESC", "due_date ASC"] = "updated_at DESC",
+) -> Sequence[RowMapping]:
+    """Scope the finders in SQL before pagination (#223).
+
+    Filtering after LIMIT would drop unreadable rows from an already
+    sliced page. Bind all caller values in params, including the scope.
+    """
+    if kb_name:
+        sql += " AND kb_name = :kb_name"
+        params["kb_name"] = kb_name
+    scope = kb_names_clause("kb_name", kb_names, params)
+    if scope:
+        sql += f" AND {scope}"
+    sql += f" ORDER BY {order_by} LIMIT :limit OFFSET :offset"
+    params["limit"] = limit
+    params["offset"] = offset
+
+    return session.execute(text(sql), params).mappings().all()
+
+
 class QueryMixin:
     """Search, graph traversal, analytics, and timeline queries — delegates to backend."""
+
+    if TYPE_CHECKING:
+        # ConnectionMixin supplies the session on PyriteDB.
+        @property
+        def session(self) -> Session: ...
 
     # =========================================================================
     # Full-text and filtered search
@@ -368,35 +407,23 @@ class QueryMixin:
         offset: int = 0,
         kb_names: set[str] | list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        """Find entries assigned to a specific agent/user, across all entry types.
-
-        `kb_names` narrows in SQL (#223): filtering after ``LIMIT`` would
-        drop unreadable rows and hand a scoped caller a short page.
-        """
-        from sqlalchemy import text
-
+        """Find entries assigned to a specific agent/user, across all entry types."""
         sql = "SELECT * FROM entry WHERE assignee = :assignee"
         params: dict[str, Any] = {"assignee": assignee}
-        if kb_name:
-            sql += " AND kb_name = :kb_name"
-            params["kb_name"] = kb_name
-        scope = kb_names_clause("kb_name", kb_names, params)
-        if scope:
-            sql += f" AND {scope}"
         if status:
             keys = effective_status.derived_done_keys(self.session, kb_name, kb_names)
             sql += f" AND {effective_status.status_sql('', keys, params)} = :status"
             params["status"] = status
-        sql += " ORDER BY updated_at DESC LIMIT :limit OFFSET :offset"
-        params["limit"] = limit
-        params["offset"] = offset
-
-        session = self.session
-        result = session.execute(text(sql), params)
-        cols = result.keys()
-        return shape_entry_rows(
-            (dict(zip(cols, row, strict=False)) for row in result.fetchall()), session
+        rows = _scoped_entries(
+            self.session,
+            sql,
+            params,
+            kb_name=kb_name,
+            kb_names=kb_names,
+            limit=limit,
+            offset=offset,
         )
+        return shape_entry_rows(rows, self.session)
 
     def find_overdue(
         self,
@@ -409,12 +436,7 @@ class QueryMixin:
         """Find entries with due_date before a given date (default: now).
 
         Only returns entries that are not yet done or failed.
-
-        `kb_names` narrows in SQL (#223): filtering after ``LIMIT`` would
-        drop unreadable rows and hand a scoped caller a short page.
         """
-        from sqlalchemy import text
-
         if not as_of:
             as_of = datetime.now(UTC).strftime("%Y-%m-%d")
 
@@ -427,22 +449,17 @@ class QueryMixin:
             "AND due_date < :as_of "
             f"AND ({eff} IS NULL OR {eff} NOT IN ('done', 'failed'))"
         )
-        if kb_name:
-            sql += " AND kb_name = :kb_name"
-            params["kb_name"] = kb_name
-        scope = kb_names_clause("kb_name", kb_names, params)
-        if scope:
-            sql += f" AND {scope}"
-        sql += " ORDER BY due_date ASC LIMIT :limit OFFSET :offset"
-        params["limit"] = limit
-        params["offset"] = offset
-
-        session = self.session
-        result = session.execute(text(sql), params)
-        cols = result.keys()
-        return shape_entry_rows(
-            (dict(zip(cols, row, strict=False)) for row in result.fetchall()), session
+        rows = _scoped_entries(
+            self.session,
+            sql,
+            params,
+            kb_name=kb_name,
+            kb_names=kb_names,
+            limit=limit,
+            offset=offset,
+            order_by="due_date ASC",
         )
+        return shape_entry_rows(rows, self.session)
 
     def find_by_status(
         self,
@@ -453,37 +470,25 @@ class QueryMixin:
         offset: int = 0,
         kb_names: set[str] | list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        """Find entries by status, across all entry types.
-
-        `kb_names` narrows in SQL (#223): filtering after ``LIMIT`` would
-        drop unreadable rows and hand a scoped caller a short page.
-        """
-        from sqlalchemy import text
-
+        """Find entries by status, across all entry types."""
         params: dict[str, Any] = {"status": status}
         # The effective status (a task done by its children is `done`), not
         # the column: kb_find_by_status answers what task list answers.
         keys = effective_status.derived_done_keys(self.session, kb_name, kb_names)
         sql = f"SELECT * FROM entry WHERE {effective_status.status_sql('', keys, params)} = :status"
-        if kb_name:
-            sql += " AND kb_name = :kb_name"
-            params["kb_name"] = kb_name
-        scope = kb_names_clause("kb_name", kb_names, params)
-        if scope:
-            sql += f" AND {scope}"
         if entry_type:
             sql += " AND entry_type = :entry_type"
             params["entry_type"] = entry_type
-        sql += " ORDER BY updated_at DESC LIMIT :limit OFFSET :offset"
-        params["limit"] = limit
-        params["offset"] = offset
-
-        session = self.session
-        result = session.execute(text(sql), params)
-        cols = result.keys()
-        return shape_entry_rows(
-            (dict(zip(cols, row, strict=False)) for row in result.fetchall()), session
+        rows = _scoped_entries(
+            self.session,
+            sql,
+            params,
+            kb_name=kb_name,
+            kb_names=kb_names,
+            limit=limit,
+            offset=offset,
         )
+        return shape_entry_rows(rows, self.session)
 
     def find_by_location(
         self,
@@ -493,28 +498,16 @@ class QueryMixin:
         offset: int = 0,
         kb_names: set[str] | list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        """Find entries by location (substring match), across all entry types.
-
-        `kb_names` narrows in SQL (#223): filtering after ``LIMIT`` would
-        drop unreadable rows and hand a scoped caller a short page.
-        """
-        from sqlalchemy import text
-
+        """Find entries by location (substring match), across all entry types."""
         sql = "SELECT * FROM entry WHERE location LIKE :location ESCAPE '\\'"
         params: dict[str, Any] = {"location": f"%{escape_like(location)}%"}
-        if kb_name:
-            sql += " AND kb_name = :kb_name"
-            params["kb_name"] = kb_name
-        scope = kb_names_clause("kb_name", kb_names, params)
-        if scope:
-            sql += f" AND {scope}"
-        sql += " ORDER BY updated_at DESC LIMIT :limit OFFSET :offset"
-        params["limit"] = limit
-        params["offset"] = offset
-
-        session = self.session
-        result = session.execute(text(sql), params)
-        cols = result.keys()
-        return shape_entry_rows(
-            (dict(zip(cols, row, strict=False)) for row in result.fetchall()), session
+        rows = _scoped_entries(
+            self.session,
+            sql,
+            params,
+            kb_name=kb_name,
+            kb_names=kb_names,
+            limit=limit,
+            offset=offset,
         )
+        return shape_entry_rows(rows, self.session)
