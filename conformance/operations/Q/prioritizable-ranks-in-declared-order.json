@@ -1,0 +1,21 @@
+{
+  "why": "`critical, high, low` rank in the order the field declares, not in that of the alphabet.",
+  "fixture": "work",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "prioritizable.priority = high"},
+      "expect": {"result": {"hits": {"$unordered": ["survey", "permit"], "$by": "id"}, "total": 2}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "prioritizable.rank < 1"},
+      "expect": {"result": {"hits": {"$unordered": ["draft"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "prioritizable.rank <= 1"},
+      "expect": {"result": {"hits": {"$unordered": ["draft", "survey", "permit"], "$by": "id"}, "total": 3}}
+    }
+  ]
+}

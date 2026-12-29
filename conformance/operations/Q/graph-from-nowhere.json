@@ -1,0 +1,11 @@
+{
+  "why": "An id no entry has reaches nothing: an empty answer, not an error.",
+  "fixture": "graph",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable(nobody, relation=feeds)"},
+      "expect": {"result": {"hits": {"$unordered": [], "$by": "id"}, "total": 0}}
+    }
+  ]
+}

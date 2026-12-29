@@ -844,12 +844,23 @@ class SoftwareKBPlugin:
         return []
 
     def get_type_metadata(self) -> dict[str, dict]:
-        """Which statuses end a type's live work (read by `qa duplicates`, #934), and
-        the system rubric items a type retires (#2363)."""
+        """Which statuses end a type's live work (read by `qa duplicates`, #934),
+        the system rubric items a type retires (#2363), and the slots its fields
+        fill (ADR-0056 section 4), which until declared only the classes know."""
+        status = {"statusable": {"status": "status"}}
+        dates = {"at": "date", "start": "start_date", "end": "end_date", "due": "due_date"}
         return {
-            "backlog_item": {"settled_statuses": list(BACKLOG_SETTLED_STATUSES)},
+            "backlog_item": {
+                "settled_statuses": list(BACKLOG_SETTLED_STATUSES),
+                "slots": {
+                    **status,
+                    "prioritizable": {"priority": "priority"},
+                    "assignable": {"assignee": "assignee", "assigned_at": "assigned_at"},
+                },
+            },
             "adr": {
                 "settled_statuses": list(ADR_SETTLED_STATUSES),
+                "slots": {**status, "temporal": dates},
                 "evaluation_rubric": [
                     {
                         "text": "Entry links to at least one related entry (unless a stub)",
@@ -858,6 +869,7 @@ class SoftwareKBPlugin:
                 ],
             },
             "work_log": {
+                "slots": {"temporal": dates, "parentable": {"parent": "item_id"}},
                 "evaluation_rubric": [
                     {
                         "text": "Entry has at least one tag",
@@ -865,8 +877,14 @@ class SoftwareKBPlugin:
                     }
                 ],
             },
-            "milestone": {"settled_statuses": list(MILESTONE_SETTLED_STATUSES)},
-            "design_doc": {"settled_statuses": list(DESIGN_DOC_SETTLED_STATUSES)},
+            "milestone": {
+                "settled_statuses": list(MILESTONE_SETTLED_STATUSES),
+                "slots": status,
+            },
+            "design_doc": {
+                "settled_statuses": list(DESIGN_DOC_SETTLED_STATUSES),
+                "slots": status,
+            },
         }
 
     def get_workflows(self) -> dict[str, dict]:

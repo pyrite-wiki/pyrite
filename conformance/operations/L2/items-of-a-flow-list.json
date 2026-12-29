@@ -1,0 +1,57 @@
+{
+  "why": "A list written on one line stays on one line, its odd spacing kept; a removed item takes one comma with it.",
+  "fixture": "writes",
+  "files": {
+    "notes/items-of-a-flow-list.md": [
+      "---\n",
+      "id: items-of-a-flow-list\n",
+      "type: note\n",
+      "title: Flow\n",
+      "tags: [alpha,  beta] # one line\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "items-of-a-flow-list",
+        "ops": [{"op": "append", "field": "tags", "value": "gamma"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "items-of-a-flow-list"}}},
+      "after": {
+        "notes/items-of-a-flow-list.md": [
+          "---\n",
+          "id: items-of-a-flow-list\n",
+          "type: note\n",
+          "title: Flow\n",
+          "tags: [alpha,  beta, gamma] # one line\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "items-of-a-flow-list",
+        "ops": [{"op": "remove", "field": "tags", "value": "gamma"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "items-of-a-flow-list"}}},
+      "after": {
+        "notes/items-of-a-flow-list.md": [
+          "---\n",
+          "id: items-of-a-flow-list\n",
+          "type: note\n",
+          "title: Flow\n",
+          "tags: [alpha,  beta] # one line\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

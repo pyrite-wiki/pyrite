@@ -1,0 +1,35 @@
+{
+  "why": "Settled is what the type says it is; an entry with no status is neither open nor settled.",
+  "fixture": "work",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "statusable.settled"},
+      "expect": {"result": {"hits": {"$unordered": ["permit"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "statusable.open"},
+      "expect": {
+        "result": {"hits": {"$unordered": ["survey", "draft", "print", "sweep"], "$by": "id"}, "total": 4}
+      }
+    },
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "count() by statusable.status", "where": "statusable.status != none"},
+      "expect": {
+        "result": {
+          "groups": {
+            "$unordered": [
+              {"key": {"statusable.status": "todo"}, "value": 2},
+              {"key": {"statusable.status": "doing"}, "value": 1},
+              {"key": {"statusable.status": "shipped"}, "value": 1},
+              {"key": {"statusable.status": "open"}, "value": 1}
+            ]
+          },
+          "truncated": false
+        }
+      }
+    }
+  ]
+}

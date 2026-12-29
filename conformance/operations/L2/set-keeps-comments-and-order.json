@@ -1,0 +1,49 @@
+{
+  "why": "Setting one field changes that value alone: comments, key order, blank lines and an indented body stay (ADR-0042 decision 1).",
+  "fixture": "writes",
+  "files": {
+    "notes/set-keeps-comments-and-order.md": [
+      "---\n",
+      "# reviewed by hand, do not reorder\n",
+      "title: Field notes   # working title\n",
+      "id: set-keeps-comments-and-order\n",
+      "type: note\n",
+      "\n",
+      "summary: first draft # short\n",
+      "stage: draft\n",
+      "---\n",
+      "\n",
+      "    an indented first line\n",
+      "\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "set-keeps-comments-and-order",
+        "ops": [{"op": "set", "field": "summary", "value": "third draft"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "set-keeps-comments-and-order"}}},
+      "after": {
+        "notes/set-keeps-comments-and-order.md": [
+          "---\n",
+          "# reviewed by hand, do not reorder\n",
+          "title: Field notes   # working title\n",
+          "id: set-keeps-comments-and-order\n",
+          "type: note\n",
+          "\n",
+          "summary: third draft # short\n",
+          "stage: draft\n",
+          "---\n",
+          "\n",
+          "    an indented first line\n",
+          "\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

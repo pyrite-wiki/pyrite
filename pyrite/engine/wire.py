@@ -10,10 +10,15 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Mapping
 from typing import Any
 
-from ..exceptions import PyriteError, public_attribute, public_text, refusal_fields
+from ..exceptions import (
+    InvalidParameterError,
+    PyriteError,
+    public_attribute,
+    public_text,
+    refusal_fields,
+)
 from .contract import Caller, Engine
 from .session import Session
 
@@ -45,10 +50,16 @@ def refusal(exc: PyriteError) -> dict[str, Any]:
     return body
 
 
-def answer(engine: Engine, request: Mapping[str, Any]) -> dict[str, Any]:
+def answer(engine: Engine, request: Any) -> dict[str, Any]:
     try:
-        caller = Caller.from_json(request.get("caller"))
-        result = Session(engine, caller).call(str(request.get("op")), request.get("params") or {})
+        if not isinstance(request, dict):
+            raise InvalidParameterError("A request is a JSON object")
+        params, caller = request.get("params"), request.get("caller")
+        for name, value in (("params", params), ("caller", caller)):
+            if value is not None and not isinstance(value, dict):
+                raise InvalidParameterError(f"`{name}` is a JSON object")
+        held = Caller.from_json(caller)
+        result = Session(engine, held).call(str(request.get("op")), params or {})
     except PyriteError as exc:
         return refusal(exc)
     # The rule that keeps an engine replaceable: what crosses is JSON.

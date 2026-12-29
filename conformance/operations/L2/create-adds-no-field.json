@@ -1,0 +1,17 @@
+{
+  "why": "A create writes the fields it was sent: a default the tool fills in would read, from then on, as something a person wrote.",
+  "fixture": "writes",
+  "requests": [
+    {
+      "op": "entry.create",
+      "params": {"kb": "notes", "type": "note", "id": "create-adds-no-field", "fields": {"title": "Bare", "mark": "x"}},
+      "expect": {"result": {"changed": true}},
+      "creates": "notes"
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "create-adds-no-field"},
+      "expect": {"result": {"entry": {"title": "Bare", "fields": {"$exactly": {"mark": "x"}}}}}
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "why": "0.10 + 0.20 - 3.50 is -3.20, never a sum of doubles; with no `by`, a total is still one per unit and kind, each with its currency's own decimals.",
+  "fixture": "money",
+  "requests": [
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "sum(quantifiable.value)", "where": "quantifiable.kind = loan"},
+      "expect": {
+        "result": {
+          "groups": {
+            "$unordered": [
+              {"unit": "JPY", "kind": "loan", "count": 1, "value": {"$decimal": "5000"}},
+              {"unit": "KWD", "kind": "loan", "count": 1, "value": {"$decimal": "12.345"}}
+            ]
+          },
+          "truncated": false
+        }
+      }
+    },
+    {
+      "op": "index.aggregate",
+      "params": {
+        "agg": "sum(quantifiable.value)",
+        "where": "quantifiable.kind = fee and quantifiable.unit = USD"
+      },
+      "expect": {
+        "result": {
+          "groups": {
+            "$unordered": [{"unit": "USD", "kind": "fee", "count": 3, "value": {"$decimal": "-3.20"}}]
+          },
+          "truncated": false
+        }
+      }
+    }
+  ]
+}

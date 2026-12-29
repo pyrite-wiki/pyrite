@@ -1,0 +1,47 @@
+{
+  "why": "An amount with no unit, and one with a fraction of a cent, make no row: never guessed, never rounded in, and still found by the plain field.",
+  "fixture": "money",
+  "files": {
+    "money/too-fine.md": [
+      "---\n",
+      "id: too-fine\n",
+      "type: payment\n",
+      "title: too-fine\n",
+      "amount: 1.005\n",
+      "currency: EUR\n",
+      "purpose: fee\n",
+      "---\n",
+      "Half a cent is not kept.\n"
+    ]
+  },
+  "alone": true,
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "quantifiable.value = 77"},
+      "expect": {"result": {"hits": {"$unordered": [], "$by": "id"}, "total": 0}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "amount = 77"},
+      "expect": {"result": {"hits": {"$unordered": ["no-unit"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "quantifiable.unit = EUR and quantifiable.kind = fee"},
+      "expect": {"result": {"hits": {"$unordered": [], "$by": "id"}, "total": 0}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "quantifiable.value > 1 and quantifiable.value < 1.01"},
+      "expect": {"result": {"hits": {"$unordered": [], "$by": "id"}, "total": 0}}
+    },
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "count(quantifiable.value) by quantifiable.unit", "where": "quantifiable.kind = fee"},
+      "expect": {
+        "result": {"groups": {"$unordered": [{"unit": "USD", "kind": "fee", "value": 3}]}, "truncated": false}
+      }
+    }
+  ]
+}

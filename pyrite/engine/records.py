@@ -56,8 +56,14 @@ _NOT_FIELDS = {
 }
 
 
-def to_record(row: Mapping[str, Any], *, root: str | None = None) -> dict[str, Any]:
-    """``row`` as a record; ``root`` is the KB folder its path is under."""
+def to_record(
+    row: Mapping[str, Any], *, root: str | None = None, written: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """``row`` as a record; ``root`` is the KB folder its path is under.
+
+    ``written``: the file's own frontmatter, when it is at hand. A row from the
+    index does not know which of its values the file has (#2402), so without it
+    ``fields`` is the row's, less what is empty."""
     derived = row.get("derived") or {}
     bag = row.get("metadata")
     fields: dict[str, Any] = {}
@@ -78,7 +84,7 @@ def to_record(row: Mapping[str, Any], *, root: str | None = None) -> dict[str, A
         "type": row["entry_type"],
         "title": row.get("title"),
         "path": _relative(row.get("file_path"), root),
-        "fields": fields,
+        "fields": fields if written is None else dict(written),
     }
     for key in ("body", "content_hash"):
         if key in row:

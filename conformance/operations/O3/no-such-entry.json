@@ -1,0 +1,45 @@
+{
+  "why": "Every operation on an entry says the same of an id nothing has.",
+  "fixture": "writes",
+  "requests": [
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "nobody"},
+      "expect": {"refused": "ENTRY_NOT_FOUND", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "notes", "id": "nobody", "ops": [{"op": "set", "field": "title", "value": "x"}]},
+      "expect": {"refused": "ENTRY_NOT_FOUND", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "entry.delete",
+      "params": {"kb": "notes", "id": "nobody"},
+      "expect": {"refused": "ENTRY_NOT_FOUND", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "entry.rename",
+      "params": {"kb": "notes", "id": "nobody", "to": "somebody"},
+      "expect": {"refused": "ENTRY_NOT_FOUND", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "index.links",
+      "params": {"kb": "notes", "id": "nobody"},
+      "expect": {"refused": "ENTRY_NOT_FOUND", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "meta.read",
+      "params": {"kb": "notes", "id": "nobody"},
+      "expect": {"refused": "ENTRY_NOT_FOUND", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "meta.append",
+      "params": {
+        "kb": "notes",
+        "id": "nobody",
+        "record": {"author": "ann", "kind": "work_log", "target": "entry", "note": "x"}
+      },
+      "expect": {"refused": "ENTRY_NOT_FOUND", "exit": 1, "retryable": false}
+    }
+  ]
+}

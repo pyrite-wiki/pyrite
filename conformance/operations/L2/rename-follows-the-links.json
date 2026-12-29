@@ -1,0 +1,90 @@
+{
+  "why": "A rename changes the `id:` value, and in other files only the links that name the entry: not prose, not code, not a longer id, and no line ending.",
+  "fixture": "writes",
+  "files": {
+    "notes/old-name.md": [
+      "---\n",
+      "title: Named   # stays\n",
+      "id: old-name  # the pin\n",
+      "type: note\n",
+      "---\n",
+      "I am old-name.\n"
+    ],
+    "notes/rename-body-links.md": [
+      "---\n",
+      "id: rename-body-links\n",
+      "type: note\n",
+      "title: Body links\n",
+      "---\n",
+      "See [[old-name]], [[old-name|a label]], [[old-name#part]] and ![[old-name]].\n",
+      "The word old-name, [[old-name-2]] and `[[old-name]]` stay.\n"
+    ],
+    "notes/rename-typed-links.md": [
+      "---\r\n",
+      "id: rename-typed-links\r\n",
+      "type: note\r\n",
+      "title: 'Typed links'\r\n",
+      "links:\r\n",
+      "- target: old-name    # by hand\r\n",
+      "  relation: related\r\n",
+      "- target: old-name-2\r\n",
+      "  relation: related\r\n",
+      "---\r\n",
+      "Text.\r\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.rename",
+      "params": {"kb": "notes", "id": "old-name", "to": "new-name"},
+      "expect": {"result": {"id": "new-name", "changed": true}},
+      "after": {
+        "notes/old-name.md": [
+          "---\n",
+          "title: Named   # stays\n",
+          "id: new-name  # the pin\n",
+          "type: note\n",
+          "---\n",
+          "I am old-name.\n"
+        ],
+        "notes/rename-body-links.md": [
+          "---\n",
+          "id: rename-body-links\n",
+          "type: note\n",
+          "title: Body links\n",
+          "---\n",
+          "See [[new-name]], [[new-name|a label]], [[new-name#part]] and ![[new-name]].\n",
+          "The word old-name, [[old-name-2]] and `[[old-name]]` stay.\n"
+        ],
+        "notes/rename-typed-links.md": [
+          "---\r\n",
+          "id: rename-typed-links\r\n",
+          "type: note\r\n",
+          "title: 'Typed links'\r\n",
+          "links:\r\n",
+          "- target: new-name    # by hand\r\n",
+          "  relation: related\r\n",
+          "- target: old-name-2\r\n",
+          "  relation: related\r\n",
+          "---\r\n",
+          "Text.\r\n"
+        ]
+      }
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "new-name"},
+      "expect": {"result": {"entry": {"id": "new-name", "title": "Named"}}}
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "old-name"},
+      "expect": {"refused": "ENTRY_NOT_FOUND", "exit": 1}
+    },
+    {
+      "op": "index.links",
+      "params": {"kb": "notes", "id": "new-name", "direction": "in"},
+      "expect": {"result": {"in": {"$contains": ["rename-body-links", "rename-typed-links"], "$by": "id"}}}
+    }
+  ]
+}

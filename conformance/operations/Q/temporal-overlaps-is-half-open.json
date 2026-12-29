@@ -1,0 +1,16 @@
+{
+  "why": "Two arguments are `[start, end)`: February ends where March starts, so what starts on 1 March or ended in January is outside.",
+  "fixture": "times",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(2024-02, 2024-03)"},
+      "expect": {"result": {"hits": {"$unordered": ["leap-day"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(2024-03-01, 2024-03-02)"},
+      "expect": {"result": {"hits": {"$unordered": ["first-of-march", "spring"], "$by": "id"}, "total": 2}}
+    }
+  ]
+}

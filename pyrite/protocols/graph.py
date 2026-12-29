@@ -54,15 +54,17 @@ class EdgeReader(Interface):
 
 
 def named_key(text: str, reader: EdgeReader, kbs: list[str] | None) -> set[Key]:
-    """The entries ``acme`` or ``kb:acme`` names. A prefix is a KB only when
-    one has that name, because a colon is legal in an id. An id nothing has is
-    kept as written in every KB in view: links to a missing entry are links."""
+    """The entries ``acme`` or ``kb:acme`` names. A colon is legal in an id, so
+    a prefix is a KB when one in view has that name. One that is not in view is
+    read both ways, whether or not there is such a KB: the caller is not told.
+    An id nothing has is kept as written in every KB in view: links to a
+    missing entry are links."""
+    view = kbs if kbs is not None else reader.protocol_kb_names()
     prefix, colon, rest = text.partition(":")
-    if colon and rest and prefix in reader.protocol_kb_names():
+    if colon and rest and prefix in view:
         return {(rest, prefix)}
-    return reader.protocol_keys(text, kbs) or {
-        (text, kb) for kb in (kbs if kbs is not None else reader.protocol_kb_names())
-    }
+    beyond = {(rest, prefix)} if colon and rest and kbs is not None else set()
+    return beyond | (reader.protocol_keys(text, kbs) or {(text, kb) for kb in view})
 
 
 def _hops(clause: dict[str, Any], fault: Any) -> int:

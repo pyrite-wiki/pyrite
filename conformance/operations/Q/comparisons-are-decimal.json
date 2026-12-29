@@ -1,0 +1,26 @@
+{
+  "why": "`0.10` equals 0.1 and is not above it; a bound with more decimals than the unit falls between two amounts.",
+  "fixture": "money",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "quantifiable.value = 0.1"},
+      "expect": {"result": {"hits": {"$unordered": ["fee-a"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "quantifiable.value > 0.1 and quantifiable.value <= 0.2"},
+      "expect": {"result": {"hits": {"$unordered": ["fee-b"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "quantifiable.value > 0.104 and quantifiable.value < 0.204"},
+      "expect": {"result": {"hits": {"$unordered": ["fee-b"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "quantifiable.value < 0"},
+      "expect": {"result": {"hits": {"$unordered": ["refund"], "$by": "id"}, "total": 1}}
+    }
+  ]
+}

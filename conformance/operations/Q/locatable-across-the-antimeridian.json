@@ -1,0 +1,21 @@
+{
+  "why": "A box whose west is east of its east crosses 180 degrees: both sides of the date line are inside it.",
+  "fixture": "places",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "locatable.within(-20, 175, -10, -170)"},
+      "expect": {"result": {"hits": {"$unordered": ["suva", "apia", "date-line"], "$by": "id"}, "total": 3}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "locatable.within(-20, 179, -10, -170)"},
+      "expect": {"result": {"hits": {"$unordered": ["apia"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "locatable.within(-20, -175, -10, 175)"},
+      "expect": {"result": {"hits": {"$unordered": ["apia"], "$by": "id"}, "total": 1}}
+    }
+  ]
+}

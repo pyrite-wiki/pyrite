@@ -1,0 +1,66 @@
+{
+  "why": "A query made after a write sees it: values, tags, text and links.",
+  "fixture": "writes",
+  "files": {
+    "notes/the-index-follows-a-write.md": [
+      "---\n",
+      "id: the-index-follows-a-write\n",
+      "type: note\n",
+      "title: Follows\n",
+      "tags:\n",
+      "- horse\n",
+      "owner: ann\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "the-index-follows-a-write",
+        "ops": [
+          {"op": "set", "field": "owner", "value": "zebedee"},
+          {"op": "append", "field": "tags", "value": "zebra"},
+          {"op": "body", "value": "A quagga, see [[bystander]]."}
+        ]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "the-index-follows-a-write"}}},
+      "after": {
+        "notes/the-index-follows-a-write.md": [
+          "---\n",
+          "id: the-index-follows-a-write\n",
+          "type: note\n",
+          "title: Follows\n",
+          "tags:\n",
+          "- horse\n",
+          "- zebra\n",
+          "owner: zebedee\n",
+          "---\n",
+          "A quagga, see [[bystander]].\n"
+        ]
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {"kb": "notes", "where": "owner = zebedee"},
+      "expect": {"result": {"hits": {"$unordered": ["the-index-follows-a-write"], "$by": "id"}}}
+    },
+    {
+      "op": "index.query",
+      "params": {"kb": "notes", "tags": ["zebra"]},
+      "expect": {"result": {"hits": {"$unordered": ["the-index-follows-a-write"], "$by": "id"}}}
+    },
+    {
+      "op": "index.query",
+      "params": {"kb": "notes", "text": "quagga"},
+      "expect": {"result": {"hits": {"$unordered": ["the-index-follows-a-write"], "$by": "id"}}}
+    },
+    {
+      "op": "index.links",
+      "params": {"kb": "notes", "id": "the-index-follows-a-write", "direction": "out"},
+      "expect": {"result": {"out": {"$unordered": ["bystander"], "$by": "id"}}}
+    }
+  ]
+}

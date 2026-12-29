@@ -1,0 +1,41 @@
+{
+  "why": "An edit with an unknown `op`, no field or no value is a parameter of the wrong shape: a wrong request (exit 2), not a refused value.",
+  "fixture": "writes",
+  "files": {
+    "notes/a-malformed-edit.md": [
+      "---\n",
+      "id: a-malformed-edit\n",
+      "type: note\n",
+      "title: Target\n",
+      "summary: one\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "a-malformed-edit",
+        "ops": [{"op": "twist", "field": "title", "value": "x"}]
+      },
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false}
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "notes", "id": "a-malformed-edit", "ops": [{"op": "set", "field": "title"}]},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false}
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "notes", "id": "a-malformed-edit", "ops": [{"op": "set", "value": "x"}]},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false}
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "notes", "id": "a-malformed-edit", "ops": ["title"]},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false}
+    }
+  ]
+}

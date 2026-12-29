@@ -1,0 +1,49 @@
+{
+  "why": "hidden:secret-stake says that twin feeds far, both readable: the edge is a fact of the entry that asserts it, so only who may read that one sees it. `connective.relation` and `connective.origin` are about the edges an entry asserts itself.",
+  "fixture": "access",
+  "requests": [
+    {
+      "op": "index.links",
+      "params": {"kb": "open", "id": "twin", "direction": "out", "origin": "all"},
+      "as": "reader",
+      "expect": {"result": {"out": {"$exactly": []}}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.linked_from('open:twin')"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$exactly": []}, "total": 0}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.linked_from('open:twin')"},
+      "expect": {"result": {"hits": {"$unordered": ["far"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.relation = feeds"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$unordered": ["start"], "$by": "id"}, "total": 1}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.relation = feeds"},
+      "expect": {"result": {"hits": {"$unordered": ["bridge", "secret-stake", "start"], "$by": "id"}, "total": 3}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.origin = relationship"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$exactly": []}, "total": 0}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.origin = relationship"},
+      "expect": {"result": {"hits": {"$unordered": ["secret-stake"], "$by": "id"}, "total": 1}}
+    }
+  ]
+}

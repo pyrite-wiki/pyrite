@@ -393,7 +393,7 @@
         "required": true
       },
       {
-        "kind": "text",
+        "kind": "parse",
         "name": "origin",
         "opts": [
           "--origin"
@@ -630,7 +630,7 @@
       },
       {
         "kind": "integer",
-        "max": 1000,
+        "max": 9223372036854775807,
         "min": 1,
         "name": "limit",
         "opts": [
@@ -640,6 +640,7 @@
       },
       {
         "kind": "integer",
+        "max": 9223372036854775807,
         "min": 0,
         "name": "offset",
         "opts": [

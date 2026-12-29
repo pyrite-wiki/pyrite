@@ -1,0 +1,43 @@
+{
+  "why": "Replacing the body changes no byte above it; the blank line under the fence and the last newline are not the body's text (ADAPTER.md, `body`).",
+  "fixture": "writes",
+  "files": {
+    "notes/body-leaves-the-frontmatter.md": [
+      "---\n",
+      "title: 'Body'   # comment\n",
+      "id: body-leaves-the-frontmatter\n",
+      "type: note\n",
+      "tags: [a,  b]\n",
+      "---\n",
+      "\n",
+      "Old text.\n",
+      "\n",
+      "More of it.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "body-leaves-the-frontmatter",
+        "ops": [{"op": "body", "value": "New text.\n\n- with a list"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "body-leaves-the-frontmatter"}}},
+      "after": {
+        "notes/body-leaves-the-frontmatter.md": [
+          "---\n",
+          "title: 'Body'   # comment\n",
+          "id: body-leaves-the-frontmatter\n",
+          "type: note\n",
+          "tags: [a,  b]\n",
+          "---\n",
+          "\n",
+          "New text.\n",
+          "\n",
+          "- with a list\n"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "why": "A contract with a 500 dollar fee and a 20000 euro ceiling has two amounts, and none that is both over 10000 and in dollars.",
+  "fixture": "money",
+  "files": {
+    "deals/kb.yaml": [
+      "name: deals\n",
+      "kb_type: generic\n",
+      "types:\n",
+      "  contract:\n",
+      "    protocols: [quantifiable]\n",
+      "    fields:\n",
+      "      fee: {type: number}\n",
+      "      fee_currency: {type: text}\n",
+      "      ceiling: {type: number}\n",
+      "      ceiling_currency: {type: text}\n",
+      "    slots:\n",
+      "      quantifiable:\n",
+      "        - {value: fee, unit: fee_currency, kind: {const: contract-fee}}\n",
+      "        - {value: ceiling, unit: ceiling_currency, kind: {const: contract-ceiling}}\n"
+    ],
+    "deals/two-amounts.md": [
+      "---\n",
+      "id: two-amounts\n",
+      "type: contract\n",
+      "title: two-amounts\n",
+      "fee: 500\n",
+      "fee_currency: USD\n",
+      "ceiling: 20000\n",
+      "ceiling_currency: EUR\n",
+      "---\n"
+    ]
+  },
+  "alone": true,
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"kb": "deals", "where": "quantifiable.value >= 10000 and quantifiable.unit = EUR"},
+      "expect": {"result": {"hits": {"$unordered": ["two-amounts"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"kb": "deals", "where": "quantifiable.value >= 10000 and quantifiable.unit = USD"},
+      "expect": {"result": {"hits": {"$unordered": [], "$by": "id"}, "total": 0}}
+    },
+    {
+      "op": "index.query",
+      "params": {"kb": "deals", "where": "quantifiable.kind = contract-fee and quantifiable.unit = USD"},
+      "expect": {"result": {"hits": {"$unordered": ["two-amounts"], "$by": "id"}, "total": 1}}
+    }
+  ]
+}

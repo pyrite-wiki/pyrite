@@ -1,0 +1,39 @@
+{
+  "why": "Text outside ASCII is written as itself, never as an escape, and what was there stays.",
+  "fixture": "writes",
+  "files": {
+    "notes/set-non-ascii-text.md": [
+      "---\n",
+      "id: set-non-ascii-text\n",
+      "type: note\n",
+      "title: Åse møtte José\n",
+      "summary: 日本語のメモ  # コメント\n",
+      "---\n",
+      "\n",
+      "Naïve café — “quotes”.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "set-non-ascii-text",
+        "ops": [{"op": "set", "field": "title", "value": "Zoë à Kraków 東京"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "set-non-ascii-text"}}},
+      "after": {
+        "notes/set-non-ascii-text.md": [
+          "---\n",
+          "id: set-non-ascii-text\n",
+          "type: note\n",
+          "title: Zoë à Kraków 東京\n",
+          "summary: 日本語のメモ  # コメント\n",
+          "---\n",
+          "\n",
+          "Naïve café — “quotes”.\n"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "why": "Params that are a list or a text get an answer like any other wrong request, and the engine goes on.",
+  "fixture": "writes",
+  "requests": [
+    {
+      "op": "entry.get",
+      "params": ["notes", "bystander"],
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false}
+    },
+    {
+      "op": "entry.get",
+      "params": "bystander",
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false}
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "bystander"},
+      "expect": {"result": {"entry": {"id": "bystander"}}}
+    }
+  ]
+}

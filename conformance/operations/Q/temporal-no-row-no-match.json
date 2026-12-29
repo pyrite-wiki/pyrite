@@ -1,0 +1,32 @@
+{
+  "why": "A date that names no time matches no time clause, and its entry stays an ordinary one.",
+  "fixture": "times",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(0001, 9999)"},
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              "year-2023",
+              "january",
+              "leap-day",
+              "first-of-march",
+              "noon-in-oslo",
+              "spring",
+              "still-running"
+            ],
+            "$by": "id"
+          },
+          "total": 7
+        }
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "title = sometime"},
+      "expect": {"result": {"hits": {"$unordered": ["sometime"], "$by": "id"}, "total": 1}}
+    }
+  ]
+}

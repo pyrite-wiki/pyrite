@@ -1,0 +1,152 @@
+{
+  "why": "Every operation, asked by every caller of a KB they may read, one they may not and one that is not there: the last two answer alike to the byte but for the name (ADR-0059 decision 3, #587).",
+  "fixture": "access",
+  "files": {
+    "open/o4-{op}-{caller}.md": [
+      "---\n",
+      "id: o4-{op}-{caller}\n",
+      "type: task\n",
+      "title: Target\n",
+      "status: open\n",
+      "---\n",
+      "Text of open.\n"
+    ],
+    "hidden/o4-{op}-{caller}.md": [
+      "---\n",
+      "id: o4-{op}-{caller}\n",
+      "type: task\n",
+      "title: Target\n",
+      "status: open\n",
+      "---\n",
+      "Text of hidden.\n"
+    ]
+  },
+  "kbs": {"readable": "open", "unreadable": "hidden", "missing": "nowhere"},
+  "callers": ["operator", "reader", "writer", "stranger", "narrowed"],
+  "unreadable": {"ok": ["operator"], "not_found": ["reader", "writer", "stranger", "narrowed"]},
+  "missing": {"not_found": ["operator", "reader", "writer", "stranger", "narrowed"]},
+  "rows": {
+    "kb.schema": {
+      "params": {},
+      "keys": ["types", "relations"],
+      "ok": ["operator", "reader", "writer", "narrowed"],
+      "not_found": ["stranger"]
+    },
+    "entry.get": {
+      "params": {"id": "thing"},
+      "keys": ["entry"],
+      "ok": ["operator", "reader", "writer", "narrowed"],
+      "not_found": ["stranger"]
+    },
+    "entry.scan": {
+      "params": {},
+      "keys": ["entries", "unreadable", "next"],
+      "ok": ["operator", "reader", "writer", "narrowed"],
+      "not_found": ["stranger"]
+    },
+    "index.query": {
+      "params": {"text": "falcon"},
+      "keys": ["hits", "total", "more", "notes"],
+      "ok": ["operator", "reader", "writer", "narrowed"],
+      "not_found": ["stranger"]
+    },
+    "index.aggregate": {
+      "params": {"agg": "sum(quantifiable.value)"},
+      "keys": ["fn", "path", "by", "groups", "truncated", "notes"],
+      "ok": ["operator", "reader", "writer", "narrowed"],
+      "not_found": ["stranger"]
+    },
+    "index.links": {
+      "params": {"id": "thing"},
+      "keys": ["out", "in"],
+      "ok": ["operator", "reader", "writer", "narrowed"],
+      "not_found": ["stranger"]
+    },
+    "index.tags": {
+      "params": {},
+      "keys": ["tags"],
+      "ok": ["operator", "reader", "writer", "narrowed"],
+      "not_found": ["stranger"]
+    },
+    "index.sync": {
+      "params": {},
+      "keys": ["added", "updated", "removed"],
+      "ok": ["operator", "reader", "writer", "narrowed"],
+      "not_found": ["stranger"]
+    },
+    "index.health": {
+      "params": {},
+      "keys": ["ok", "unreadable", "stale"],
+      "ok": ["operator", "reader", "writer", "narrowed"],
+      "not_found": ["stranger"]
+    },
+    "kb.list": {
+      "params": {},
+      "keys": ["kbs"],
+      "ok": ["operator", "reader", "writer", "narrowed"],
+      "not_found": ["stranger"]
+    },
+    "meta.read": {
+      "params": {"id": "thing"},
+      "keys": ["records", "meta"],
+      "ok": ["operator", "reader", "writer", "narrowed"],
+      "not_found": ["stranger"]
+    },
+    "entry.create": {
+      "params": {"type": "firm", "id": "new-{caller}", "fields": {"title": "New"}},
+      "keys": ["entry", "changed", "warnings"],
+      "ok": ["operator", "writer"],
+      "forbidden": ["reader", "narrowed"],
+      "not_found": ["stranger"],
+      "writes": true
+    },
+    "entry.edit": {
+      "params": {"id": "o4-{op}-{caller}", "ops": [{"op": "set", "field": "title", "value": "Changed"}]},
+      "keys": ["entry", "changed", "warnings"],
+      "ok": ["operator", "writer"],
+      "forbidden": ["reader", "narrowed"],
+      "not_found": ["stranger"],
+      "writes": true,
+      "files": true
+    },
+    "entry.rename": {
+      "params": {"id": "o4-{op}-{caller}", "to": "o4-{op}-{caller}-2"},
+      "keys": ["id", "changed", "warnings"],
+      "ok": ["operator", "writer"],
+      "forbidden": ["reader", "narrowed"],
+      "not_found": ["stranger"],
+      "writes": true,
+      "files": true
+    },
+    "entry.delete": {
+      "params": {"id": "o4-{op}-{caller}"},
+      "keys": ["id", "changed", "warnings"],
+      "ok": ["operator", "writer"],
+      "forbidden": ["reader", "narrowed"],
+      "not_found": ["stranger"],
+      "writes": true,
+      "files": true
+    },
+    "entry.claim": {
+      "params": {"id": "o4-{op}-{caller}", "holder": "ann", "from_status": "open", "to_status": "claimed"},
+      "keys": ["entry", "changed", "warnings"],
+      "ok": ["operator", "writer"],
+      "forbidden": ["reader", "narrowed"],
+      "not_found": ["stranger"],
+      "writes": true,
+      "files": true
+    },
+    "meta.append": {
+      "params": {
+        "id": "o4-{op}-{caller}",
+        "record": {"author": "ann", "kind": "work_log", "target": "entry", "note": "x"}
+      },
+      "keys": ["record", "warnings"],
+      "ok": ["operator", "writer"],
+      "forbidden": ["reader", "narrowed"],
+      "not_found": ["stranger"],
+      "writes": true,
+      "files": true
+    }
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "why": "Someone edits the file after it was indexed: an edit of another key keeps their change, and a read shows it (ADR-0042 decisions 9 and 10).",
+  "fixture": "writes",
+  "files": {
+    "notes/a-hand-edit-in-between.md": [
+      "---\n",
+      "id: a-hand-edit-in-between\n",
+      "type: note\n",
+      "title: Shared\n",
+      "summary: first\n",
+      "owner: ann\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "by_hand": {
+        "notes/a-hand-edit-in-between.md": [
+          "---\n",
+          "id: a-hand-edit-in-between\n",
+          "type: note\n",
+          "title: Shared\n",
+          "summary: by hand   # mine\n",
+          "owner: ann\n",
+          "---\n",
+          "Text, changed by hand.\n"
+        ]
+      }
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "a-hand-edit-in-between"},
+      "expect": {"result": {"entry": {"fields": {"summary": "by hand"}, "body": "Text, changed by hand."}}}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "a-hand-edit-in-between",
+        "ops": [{"op": "set", "field": "owner", "value": "bob"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "a-hand-edit-in-between"}}},
+      "after": {
+        "notes/a-hand-edit-in-between.md": [
+          "---\n",
+          "id: a-hand-edit-in-between\n",
+          "type: note\n",
+          "title: Shared\n",
+          "summary: by hand   # mine\n",
+          "owner: bob\n",
+          "---\n",
+          "Text, changed by hand.\n"
+        ]
+      }
+    }
+  ]
+}

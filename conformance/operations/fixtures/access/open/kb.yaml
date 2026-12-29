@@ -1,0 +1,20 @@
+name: open
+kb_type: generic
+types:
+  payment:
+    protocols: [quantifiable]
+    fields:
+      amount: {type: number}
+      currency: {type: text}
+    slots:
+      quantifiable: {value: amount, unit: currency}
+  firm:
+    protocols: [identifiable]
+    fields:
+      ein: {type: text}
+    slots:
+      identifiable: {identifiers: {ein: ein}}
+  task:
+    fields:
+      status: {type: text}
+      assignee: {type: text}

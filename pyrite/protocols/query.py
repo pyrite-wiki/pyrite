@@ -89,7 +89,12 @@ class ProtocolQuery:
                 chosen = [self.relations.get(named)] if named else self.relations.dags()
                 context.reach[number] = reader.protocol_waiting(chosen, context)
             elif clause["op"] == "shares_identifier_with" and clause.get("args"):
-                keys = graph.named_key(clause["args"][0], reader, kbs)
+                # What an entry *has* is asked of it, so it must be in view.
+                keys = {
+                    key
+                    for key in graph.named_key(clause["args"][0], reader, kbs)
+                    if kbs is None or key[1] in kbs
+                }
                 context.itself[number] = keys
                 context.identifiers[number] = reader.protocol_identifiers(keys)
         return replace(self, context=context), notes

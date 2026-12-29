@@ -1,0 +1,42 @@
+{
+  "why": "Balances do not add up: the group says it is refused and gives no number, while the largest of them is a fair question.",
+  "fixture": "money",
+  "files": {
+    "money/account.md": [
+      "---\n",
+      "id: account\n",
+      "type: payment\n",
+      "title: account\n",
+      "amount: 900\n",
+      "currency: USD\n",
+      "purpose: balance\n",
+      "---\n",
+      "What the account held.\n"
+    ]
+  },
+  "alone": true,
+  "requests": [
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "sum(quantifiable.value)", "where": "quantifiable.kind = balance"},
+      "expect": {
+        "result": {
+          "groups": {
+            "$unordered": [{"unit": "USD", "kind": "balance", "value": null, "refused": {"$nonempty": true}}]
+          },
+          "truncated": false
+        }
+      }
+    },
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "max(quantifiable.value)", "where": "quantifiable.kind = balance"},
+      "expect": {
+        "result": {
+          "groups": {"$unordered": [{"unit": "USD", "kind": "balance", "value": {"$decimal": "900"}}]},
+          "truncated": false
+        }
+      }
+    }
+  ]
+}

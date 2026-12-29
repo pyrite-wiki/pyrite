@@ -1,0 +1,55 @@
+{
+  "why": "The first claim sets the holder and the status and nothing else a reader can see; the second is a conflict and writes nothing.",
+  "fixture": "writes",
+  "files": {
+    "notes/a-claim-has-one-winner.md": [
+      "---\n",
+      "id: a-claim-has-one-winner\n",
+      "type: task\n",
+      "title: Claim me\n",
+      "status: open\n",
+      "custom: {deep: 1}\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.claim",
+      "params": {
+        "kb": "notes",
+        "id": "a-claim-has-one-winner",
+        "holder": "ann",
+        "from_status": "open",
+        "to_status": "claimed"
+      },
+      "expect": {
+        "result": {
+          "changed": true,
+          "entry": {
+            "title": "Claim me",
+            "body": "Text.",
+            "fields": {"status": "claimed", "assignee": "ann", "custom": {"$exactly": {"deep": 1}}}
+          }
+        }
+      },
+      "after": {"notes/a-claim-has-one-winner.md": {"$changed": true}}
+    },
+    {
+      "op": "entry.claim",
+      "params": {
+        "kb": "notes",
+        "id": "a-claim-has-one-winner",
+        "holder": "bob",
+        "from_status": "open",
+        "to_status": "claimed"
+      },
+      "expect": {"refused": "CONFLICT", "exit": 1}
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "a-claim-has-one-winner"},
+      "expect": {"result": {"entry": {"fields": {"assignee": "ann"}}}}
+    }
+  ]
+}

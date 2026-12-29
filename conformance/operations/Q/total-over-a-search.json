@@ -1,0 +1,20 @@
+{
+  "why": "An aggregate over a search counts what the search finds.",
+  "fixture": "money",
+  "requests": [
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "sum(quantifiable.value)", "text": "harbour"},
+      "expect": {
+        "result": {
+          "groups": {
+            "$unordered": [
+              {"unit": "USD", "kind": "fee", "count": 2, "value": {"$decimal": "-3.40"}},
+              {"unit": "JPY", "kind": "loan", "count": 1, "value": {"$decimal": "5000"}}
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

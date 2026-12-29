@@ -1,0 +1,53 @@
+{
+  "why": "With `if_hash` an edit lands on the file that was read and is refused on any other, with no byte changed.",
+  "fixture": "writes",
+  "files": {
+    "notes/a-guarded-edit.md": [
+      "---\n",
+      "id: a-guarded-edit\n",
+      "type: note\n",
+      "title: Guarded\n",
+      "summary: one\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "a-guarded-edit"},
+      "expect": {"result": {"entry": {"id": "a-guarded-edit"}}}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "a-guarded-edit",
+        "ops": [{"op": "set", "field": "summary", "value": "two"}],
+        "if_hash": {"$answer": [0, "entry", "content_hash"]}
+      },
+      "expect": {"result": {"changed": true}},
+      "after": {
+        "notes/a-guarded-edit.md": [
+          "---\n",
+          "id: a-guarded-edit\n",
+          "type: note\n",
+          "title: Guarded\n",
+          "summary: two\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "a-guarded-edit",
+        "ops": [{"op": "set", "field": "summary", "value": "three"}],
+        "if_hash": {"$answer": [0, "entry", "content_hash"]}
+      },
+      "expect": {"refused": "CONFLICT", "exit": 1}
+    }
+  ]
+}

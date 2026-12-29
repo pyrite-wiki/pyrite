@@ -1,0 +1,36 @@
+{
+  "why": "`before` is wholly before and `after` wholly after: touching at the edge counts. A span with no end has not ended.",
+  "fixture": "times",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.before(2024-01)"},
+      "expect": {"result": {"hits": {"$unordered": ["year-2023"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.after(2024-02)"},
+      "expect": {
+        "result": {
+          "hits": {"$unordered": ["first-of-march", "noon-in-oslo", "spring", "still-running"], "$by": "id"},
+          "total": 4
+        }
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.after(2024-05)"},
+      "expect": {"result": {"hits": {"$unordered": [], "$by": "id"}, "total": 0}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(2300)"},
+      "expect": {"result": {"hits": {"$unordered": ["still-running"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(1900)"},
+      "expect": {"result": {"hits": {"$unordered": [], "$by": "id"}, "total": 0}}
+    }
+  ]
+}

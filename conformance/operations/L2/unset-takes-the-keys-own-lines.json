@@ -1,0 +1,45 @@
+{
+  "why": "Unset removes a key with every line of its value and leaves the keys around it alone.",
+  "fixture": "writes",
+  "files": {
+    "notes/unset-takes-the-keys-own-lines.md": [
+      "---\n",
+      "id: unset-takes-the-keys-own-lines\n",
+      "type: note\n",
+      "title: History\n",
+      "owner: ann  # before\n",
+      "history:\n",
+      "  - year: 2020\n",
+      "    what: |\n",
+      "      several\n",
+      "      lines\n",
+      "  - year: 2021\n",
+      "summary: after\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "unset-takes-the-keys-own-lines",
+        "ops": [{"op": "unset", "field": "history"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "unset-takes-the-keys-own-lines"}}},
+      "after": {
+        "notes/unset-takes-the-keys-own-lines.md": [
+          "---\n",
+          "id: unset-takes-the-keys-own-lines\n",
+          "type: note\n",
+          "title: History\n",
+          "owner: ann  # before\n",
+          "summary: after\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

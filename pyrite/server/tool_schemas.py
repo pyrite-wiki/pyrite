@@ -16,7 +16,7 @@ deployment whose ceiling is 20,000 has been misled by its own tool schema.
 import copy
 from typing import Any
 
-from ..arguments import QA_SEVERITY, SEARCH_LIMIT, SEARCH_OFFSET
+from ..arguments import LINK_ORIGIN, QA_SEVERITY, SEARCH_LIMIT, SEARCH_OFFSET
 from ..models.task import TASK_STATUSES
 from ..services.body_bounds import MARKER_SCHEMAS
 from ..services.search_service import HOW_TO_READ_MATCH
@@ -253,7 +253,7 @@ READ_TOOLS = {
                 "kb_name": {"type": "string", "description": "KB name"},
                 "origin": {
                     "type": "string",
-                    "enum": ["wikilink", "all"],
+                    **LINK_ORIGIN.json_schema("mcp"),
                     "description": "Which edges count: wikilink (written links, the default) or all, which adds reference fields, parents and relationship entries, each with its `origin`.",
                 },
                 "limit": {

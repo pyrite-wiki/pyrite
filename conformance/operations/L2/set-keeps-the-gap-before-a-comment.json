@@ -1,0 +1,42 @@
+{
+  "why": "The spaces between a value and its comment are bytes nobody asked about: they stay as many, whether the new value is longer or shorter.",
+  "fixture": "writes",
+  "files": {
+    "notes/set-keeps-the-gap-before-a-comment.md": [
+      "---\n",
+      "id: set-keeps-the-gap-before-a-comment\n",
+      "type: note\n",
+      "title: Gap\n",
+      "summary: short     # five spaces\n",
+      "owner: somebody  # two spaces\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "set-keeps-the-gap-before-a-comment",
+        "ops": [
+          {"op": "set", "field": "summary", "value": "a longer value"},
+          {"op": "set", "field": "owner", "value": "ann"}
+        ]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "set-keeps-the-gap-before-a-comment"}}},
+      "after": {
+        "notes/set-keeps-the-gap-before-a-comment.md": [
+          "---\n",
+          "id: set-keeps-the-gap-before-a-comment\n",
+          "type: note\n",
+          "title: Gap\n",
+          "summary: a longer value     # five spaces\n",
+          "owner: ann  # two spaces\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

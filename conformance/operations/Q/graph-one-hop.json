@@ -1,0 +1,16 @@
+{
+  "why": "`linked_from` is what an entry points at and `links_to` what points at it.",
+  "fixture": "graph",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "connective.linked_from(holding, relation=feeds)"},
+      "expect": {"result": {"hits": {"$unordered": ["middle"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.links_to(holding, relation=feeds)"},
+      "expect": {"result": {"hits": {"$unordered": ["base"], "$by": "id"}, "total": 1}}
+    }
+  ]
+}

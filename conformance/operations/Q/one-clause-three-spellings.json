@@ -1,0 +1,31 @@
+{
+  "why": "Text, a list of texts and a clause object are one clause tree (ADR-0056 section 5).",
+  "fixture": "money",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {
+        "where": "quantifiable.unit = USD and quantifiable.value >= 0.15 and quantifiable.value < 1000"
+      },
+      "expect": {"result": {"hits": {"$unordered": ["fee-b"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "where": ["quantifiable.unit = USD", "quantifiable.value >= 0.15 and quantifiable.value < 1000"]
+      },
+      "expect": {"result": {"hits": {"$unordered": ["fee-b"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "where": [
+          {"path": "quantifiable.unit", "op": "=", "value": "USD"},
+          {"path": "quantifiable.value", "op": ">=", "value": "0.15"},
+          {"path": "quantifiable.value", "op": "<", "value": 1000}
+        ]
+      },
+      "expect": {"result": {"hits": {"$unordered": ["fee-b"], "$by": "id"}, "total": 1}}
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+name: left
+kb_type: generic
+types:
+  org:
+    fields:
+      parent: {type: object-ref}

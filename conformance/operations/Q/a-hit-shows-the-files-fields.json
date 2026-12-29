@@ -1,0 +1,31 @@
+{
+  "why": "A hit's `fields` are the entry's frontmatter, the same a read gives: no default of the engine's own among them.",
+  "fixture": "money",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "amount = 77"},
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              {
+                "kb": "money",
+                "id": "no-unit",
+                "type": "payment",
+                "title": "no-unit",
+                "path": "no-unit.md",
+                "fields": {"$exactly": {"amount": 77, "purpose": "fee"}}
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "money", "id": "no-unit"},
+      "expect": {"result": {"entry": {"fields": {"$exactly": {"amount": 77, "purpose": "fee"}}}}}
+    }
+  ]
+}

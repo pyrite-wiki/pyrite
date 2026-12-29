@@ -1,0 +1,37 @@
+{
+  "why": "An unreadable entry that has the same tax number is not among the entries that share it, nor among those the number resolves to.",
+  "fixture": "access",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "identifiable.shares_identifier_with('open:twin')"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$exactly": []}, "total": 0}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "identifiable.resolves(99-1, scheme=ein)"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$unordered": ["twin"], "$by": "id"}, "total": 1}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "identifiable.shares_identifier_with('open:twin')"},
+      "expect": {"result": {"hits": {"$unordered": ["twin-too"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "identifiable.shares_identifier_with('hidden:twin-too')"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$exactly": []}, "total": 0}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "identifiable.shares_identifier_with('hidden:twin-too')"},
+      "expect": {"result": {"hits": {"$unordered": ["twin"], "$by": "id"}, "total": 1}}
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "why": "With no relation named, every kind of link counts, one written in a body too.",
+  "fixture": "graph",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "connective.linked_from(lone)"},
+      "expect": {"result": {"hits": {"$unordered": ["holding"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.links_to(holding)"},
+      "expect": {"result": {"hits": {"$unordered": ["base", "lone"], "$by": "id"}, "total": 2}}
+    }
+  ]
+}

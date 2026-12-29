@@ -1,0 +1,66 @@
+{
+  "why": "A file with CRLF line endings keeps every one, and each new line has one: a new key's and a new body's (ADR-0042 decision 6).",
+  "fixture": "writes",
+  "files": {
+    "notes/windows-line-endings.md": [
+      "---\r\n",
+      "id: windows-line-endings\r\n",
+      "type: note\r\n",
+      "title: Windows\r\n",
+      "summary: old\r\n",
+      "---\r\n",
+      "\r\n",
+      "First.\r\n",
+      "\r\n",
+      "Second.\r\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "windows-line-endings",
+        "ops": [
+          {"op": "set", "field": "summary", "value": "new"},
+          {"op": "set", "field": "owner", "value": "ann"}
+        ]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "windows-line-endings"}}},
+      "after": {
+        "notes/windows-line-endings.md": [
+          "---\r\n",
+          "id: windows-line-endings\r\n",
+          "type: note\r\n",
+          "title: Windows\r\n",
+          "summary: new\r\n",
+          "owner: ann\r\n",
+          "---\r\n",
+          "\r\n",
+          "First.\r\n",
+          "\r\n",
+          "Second.\r\n"
+        ]
+      }
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "notes", "id": "windows-line-endings", "ops": [{"op": "body", "value": "One.\nTwo."}]},
+      "expect": {"result": {"changed": true, "entry": {"id": "windows-line-endings"}}},
+      "after": {
+        "notes/windows-line-endings.md": [
+          "---\r\n",
+          "id: windows-line-endings\r\n",
+          "type: note\r\n",
+          "title: Windows\r\n",
+          "summary: new\r\n",
+          "owner: ann\r\n",
+          "---\r\n",
+          "\r\n",
+          "One.\r\n",
+          "Two.\r\n"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "why": "Someone changed the file after it was read: a guarded edit and a guarded delete are refused and their change stays.",
+  "fixture": "writes",
+  "files": {
+    "notes/stale-hash.md": [
+      "---\n",
+      "id: stale-hash\n",
+      "type: note\n",
+      "title: Target\n",
+      "summary: one\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {"op": "entry.get", "params": {"kb": "notes", "id": "stale-hash"}, "expect": {"result": {}}},
+    {
+      "by_hand": {
+        "notes/stale-hash.md": [
+          "---\n",
+          "id: stale-hash\n",
+          "type: note\n",
+          "title: Target\n",
+          "summary: by hand\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "stale-hash",
+        "ops": [{"op": "set", "field": "summary", "value": "mine"}],
+        "if_hash": {"$answer": [0, "entry", "content_hash"]}
+      },
+      "expect": {"refused": "CONFLICT", "exit": 1}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "stale-hash",
+        "ops": [{"op": "set", "field": "summary", "value": "by hand"}],
+        "if_hash": {"$answer": [0, "entry", "content_hash"]}
+      },
+      "expect": {"refused": "CONFLICT", "exit": 1}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "stale-hash",
+        "ops": [{"op": "set", "field": "summary", "value": "mine"}],
+        "if_hash": {"$answer": [0, "entry", "content_hash"]},
+        "dry_run": true
+      },
+      "expect": {"refused": "CONFLICT", "exit": 1}
+    },
+    {
+      "op": "entry.delete",
+      "params": {"kb": "notes", "id": "stale-hash", "if_hash": {"$answer": [0, "entry", "content_hash"]}},
+      "expect": {"refused": "CONFLICT", "exit": 1}
+    }
+  ]
+}

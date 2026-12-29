@@ -1,0 +1,29 @@
+{
+  "why": "One bad file does not end a scan: the good entries come, and the bad file is named with the code a read of it gives.",
+  "fixture": "writes",
+  "files": {
+    "notes/broken.md": [
+      "---\n",
+      "id: broken\n",
+      "type: note\n",
+      "title: \"Never closed\n",
+      "summary: [a, b\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "alone": true,
+  "requests": [
+    {
+      "op": "entry.scan",
+      "params": {"kb": "notes"},
+      "expect": {
+        "result": {
+          "entries": {"$ordered": ["bystander"], "$by": "id"},
+          "unreadable": {"$ordered": [{"path": "broken.md", "error_code": "ENTRY_UNREADABLE"}]},
+          "next": null
+        }
+      }
+    }
+  ]
+}

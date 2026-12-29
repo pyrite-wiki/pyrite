@@ -49,7 +49,7 @@ def protocol_list():
 def protocol_show(
     name: str = typer.Argument(..., help="Protocol name"),
     output_format: str = OUTPUT_FORMAT,
-):
+) -> Outcome:
     """Show one protocol: its slots, the fields they bind by default, and what a clause may ask."""
     from ..protocols.registry import PROTOCOLS
 

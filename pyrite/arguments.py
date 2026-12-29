@@ -45,6 +45,7 @@ __all__ = [
     "ROW_COUNT_MAX",
     "SEARCH_LIMIT",
     "SEARCH_OFFSET",
+    "LINK_ORIGIN",
     "SURFACES",
     "EXPORT_BUNDLE",
     "EXPORT_SOURCES",
@@ -265,6 +266,10 @@ SEARCH_OFFSET = Arg(
         "stops at the index's integer maximum, as the CLI's limit does."
     ),
 )
+
+#: Which edges a read of links counts (ADR-0056 D19): CLI ``backlinks --origin``,
+#: MCP ``kb_backlinks``, REST ``GET /graph``.
+LINK_ORIGIN = Arg("link origin", choices=("wikilink", "all"))
 
 #: ``sort`` of the software backlog: CLI ``pyrite sw backlog --sort``, MCP
 #: ``sw_backlog``.

@@ -1,0 +1,36 @@
+{
+  "why": "A link to an entry the caller may not read looks like a link to an entry nobody wrote.",
+  "fixture": "access",
+  "requests": [
+    {
+      "op": "index.links",
+      "params": {"kb": "open", "id": "to-hidden", "direction": "out"},
+      "as": "reader",
+      "expect": {
+        "result": {
+          "out": {"$unordered": [{"kb": "hidden", "id": "blocker", "resolved": false, "title": null}]}
+        }
+      },
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.links",
+      "params": {"kb": "open", "id": "to-missing", "direction": "out"},
+      "as": "reader",
+      "expect": {
+        "result": {
+          "out": {"$unordered": [{"kb": "hidden", "id": "blucker", "resolved": false, "title": null}]}
+        }
+      },
+      "never": ["Covert", "covert"],
+      "alike": {"request": 0, "but_for": ["blocker", "blucker"]}
+    },
+    {
+      "op": "index.links",
+      "params": {"kb": "open", "id": "to-hidden", "direction": "out"},
+      "expect": {
+        "result": {"out": {"$unordered": [{"id": "blocker", "resolved": true, "title": "Covert blocker"}]}}
+      }
+    }
+  ]
+}

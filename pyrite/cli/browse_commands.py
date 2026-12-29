@@ -10,6 +10,7 @@ import typer
 from rich.table import Table
 from rich.text import Text
 
+from ..arguments import LINK_ORIGIN
 from ..exceptions import PyriteError, ValidationError
 from ..schema import parse_since
 from ..services.access_policy import UNSCOPED
@@ -19,6 +20,7 @@ from ..services.read_shaping import (
     project_fields,
     unmatched_fields,
 )
+from .arguments import typer_bounds
 from .clauses import (
     AGG_OPTION,
     WHERE_OPTION,
@@ -716,6 +718,7 @@ def register_browse_commands(app: typer.Typer) -> None:
         origin: str = typer.Option(
             "wikilink",
             "--origin",
+            **typer_bounds(LINK_ORIGIN),
             help=(
                 "Which edges count: 'wikilink' (written links, the default) or 'all', which "
                 "adds reference fields, parents and relationship entries and says each one's origin"

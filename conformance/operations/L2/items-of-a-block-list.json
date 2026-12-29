@@ -1,0 +1,70 @@
+{
+  "why": "A new item takes its neighbours' indent; a removed one takes its own line and comment; no other line changes.",
+  "fixture": "writes",
+  "files": {
+    "notes/items-of-a-block-list.md": [
+      "---\n",
+      "id: items-of-a-block-list\n",
+      "type: note\n",
+      "title: Block\n",
+      "tags:\n",
+      "  # the first two came from the survey\n",
+      "  - alpha   # keep\n",
+      "  - beta    # second\n",
+      "summary: tail\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "items-of-a-block-list",
+        "ops": [{"op": "append", "field": "tags", "value": "gamma"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "items-of-a-block-list"}}},
+      "after": {
+        "notes/items-of-a-block-list.md": [
+          "---\n",
+          "id: items-of-a-block-list\n",
+          "type: note\n",
+          "title: Block\n",
+          "tags:\n",
+          "  # the first two came from the survey\n",
+          "  - alpha   # keep\n",
+          "  - beta    # second\n",
+          "  - gamma\n",
+          "summary: tail\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "items-of-a-block-list",
+        "ops": [{"op": "remove", "field": "tags", "value": "beta"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "items-of-a-block-list"}}},
+      "after": {
+        "notes/items-of-a-block-list.md": [
+          "---\n",
+          "id: items-of-a-block-list\n",
+          "type: note\n",
+          "title: Block\n",
+          "tags:\n",
+          "  # the first two came from the survey\n",
+          "  - alpha   # keep\n",
+          "  - gamma\n",
+          "summary: tail\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

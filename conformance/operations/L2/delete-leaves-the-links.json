@@ -1,0 +1,45 @@
+{
+  "why": "Deleting an entry removes its file, touches no file that links to it, and leaves nothing a query or a read finds.",
+  "fixture": "writes",
+  "files": {
+    "notes/delete-me.md": [
+      "---\n",
+      "id: delete-me\n",
+      "type: note\n",
+      "title: Going\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "notes/delete-names-it.md": [
+      "---\n",
+      "id: delete-names-it\n",
+      "type: note\n",
+      "title: Staying\n",
+      "---\n",
+      "See [[delete-me]].\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.delete",
+      "params": {"kb": "notes", "id": "delete-me"},
+      "expect": {"result": {"id": "delete-me", "changed": true}},
+      "after": {"notes/delete-me.md": null}
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "delete-me"},
+      "expect": {"refused": "ENTRY_NOT_FOUND", "exit": 1}
+    },
+    {
+      "op": "index.query",
+      "params": {"kb": "notes", "where": "title = Going"},
+      "expect": {"result": {"hits": {"$exactly": []}, "total": 0}}
+    },
+    {
+      "op": "index.links",
+      "params": {"kb": "notes", "id": "delete-names-it", "direction": "out"},
+      "expect": {"result": {"out": {"$unordered": [{"id": "delete-me", "resolved": false}]}}}
+    }
+  ]
+}

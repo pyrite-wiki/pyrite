@@ -1,0 +1,16 @@
+{
+  "why": "Who holds it, whatever the field is called, and what nobody holds.",
+  "fixture": "work",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "assignable.assignee = ann"},
+      "expect": {"result": {"hits": {"$unordered": ["survey", "permit", "sweep"], "$by": "id"}, "total": 3}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "assignable.unassigned"},
+      "expect": {"result": {"hits": {"$unordered": ["print", "idea"], "$by": "id"}, "total": 2}}
+    }
+  ]
+}

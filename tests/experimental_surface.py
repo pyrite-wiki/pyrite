@@ -302,6 +302,7 @@ NEVER_EXPERIMENTAL: dict[str, str] = {
     "extensions/journalism-investigation/tests/test_mcp_tools.py::*read_tier_tools_registered*": AUTHZ,
     # The social extension's author-only edit rule.
     "extensions/social/tests/test_social.py::*blocks_non_author*": AUTHZ,
+    "extensions/*/tests/test_on_engine.py::*": AUTHZ,
     "extensions/social/tests/test_social.py::*abort_on_permission_error*": AUTHZ,
     # A refusal keeps its status when the error class is not listed.
     "tests/test_rest_api.py::*falls_back_to_the_base_status*": AUTHZ,

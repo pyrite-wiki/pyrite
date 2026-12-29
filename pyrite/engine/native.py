@@ -17,10 +17,11 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ..exceptions import (
     ConflictError,
+    EngineUnsupportedError,
+    EntryExistsError,
     EntryNotFoundError,
     EntryUnreadableError,
     PyriteError,
-    ValidationError,
 )
 from ..schema.kb_schema import plugin_validators
 from ..services import protocol_queries
@@ -155,8 +156,20 @@ class NativeEngine:
     def _root(self, kb: str) -> str:
         return str(self._config.require_kb(kb).path)
 
-    def _record(self, row: Mapping[str, Any]) -> dict[str, Any]:
-        return to_record(row, root=self._root(row["kb_name"]))
+    def _record(
+        self, row: Mapping[str, Any], written: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        return to_record(row, root=self._root(row["kb_name"]), written=written)
+
+    def _read(self, entry_id: str, kb: str) -> dict[str, Any]:
+        """The entry's record with the fields its file has, no more and no less."""
+        row = self._get(entry_id, kb)
+        path = Path(row["file_path"])
+        raw = KBFiles(Path(self._root(kb))).read_bytes(path)
+        if content_hash(raw) != row["content_hash"]:  # written between the two reads
+            row = self._get(entry_id, kb)
+            raw = KBFiles(Path(self._root(kb))).read_bytes(path)
+        return self._record(row, _written_fields(raw.decode("utf-8")))
 
     def _get(self, entry_id: str, kb: str) -> dict[str, Any]:
         row = self._svc._read_entry(entry_id, kb)
@@ -165,8 +178,7 @@ class NativeEngine:
         return row
 
     def _entry_get(self, p: dict[str, Any], readable: Any) -> dict[str, Any]:
-        record = self._record(self._get(p["id"], p["kb"]))
-        out: dict[str, Any] = {"entry": record}
+        out: dict[str, Any] = {"entry": self._read(p["id"], p["kb"])}
         if p["links"]:
             out["links"] = self._index_links(
                 {**p, "direction": "both", "origin": "wikilink"}, readable
@@ -190,10 +202,10 @@ class NativeEngine:
                 row = self._svc._index_mgr.read_fields(
                     entry, kb.name, file, content_hash=content_hash(raw), row=None, refused=[]
                 )
-                entries.append(without_native(self._record(row)))
-            except (PyriteError, OSError, ValueError, TypeError) as e:
-                code = e.error_code if isinstance(e, PyriteError) else "ENTRY_UNREADABLE"
-                unreadable.append({"path": path, "error_code": code})
+                record = self._record(row, _written_fields(raw.decode("utf-8")))
+                entries.append(without_native(record))
+            except (PyriteError, OSError, ValueError, TypeError):
+                unreadable.append({"path": path, "error_code": EntryUnreadableError.error_code})
         more = len(paths) > len(page)
         return {
             "entries": entries,
@@ -207,7 +219,7 @@ class NativeEngine:
             out["entry"] = _record_of_text(kb, result.preview)
             out["text"] = result.preview
         else:
-            out["entry"] = self._record(self._get(result.entry.id, kb))
+            out["entry"] = self._read(result.entry.id, kb)
         for key in ("not_moved", "removed", "not_found"):
             if (value := getattr(result, key, None)) is not None:
                 out[key] = value
@@ -252,6 +264,9 @@ class NativeEngine:
         return {"id": p["id"], "changed": result.deleted, **result.as_dict()}
 
     def _entry_rename(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
+        self._get(p["id"], p["kb"])
+        if p["to"] != p["id"] and self._svc._read_entry(p["to"], p["kb"]) is not None:
+            raise EntryExistsError(f"Entry '{p['to']}' already exists in KB '{p['kb']}'")
         result = self._svc.rename_entry(p["id"], p["to"], p["kb"])
         skipped = [
             f"{f['path']} still names the old id: {f['reason']}"
@@ -265,12 +280,13 @@ class NativeEngine:
         }
 
     def _entry_claim(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
+        self._get(p["id"], p["kb"])
         result = self._svc.claim_entry(
             p["id"], p["kb"], p["holder"], from_status=p["from_status"], to_status=p["to_status"]
         )
         if not result.get("claimed"):
             raise ConflictError(str(result.get("error") or f"'{p['id']}' could not be claimed"))
-        entry = self._record(self._get(p["id"], p["kb"]))
+        entry = self._read(p["id"], p["kb"])
         return {"entry": entry, "changed": True, "warnings": []}
 
     # -- index ------------------------------------------------------------
@@ -293,9 +309,9 @@ class NativeEngine:
                 **view,
             }
             if p["exclude_types"]:
-                raise ValidationError("A listing takes `types`, not `exclude_types`")
+                raise EngineUnsupportedError("A listing takes `types`, not `exclude_types`")
             if p["archived"]:
-                raise ValidationError("A listing does not take `archived`")
+                raise EngineUnsupportedError("A listing does not take `archived`")
             rows = self._svc.list_entries(
                 sort_by=_SORT.get(p["sort"] or "updated", p["sort"]),
                 sort_order=p["order"],
@@ -362,7 +378,8 @@ class NativeEngine:
         return {**answer, "notes": self._svc.protocol_notices(query, **view)}
 
     def _index_links(self, p: dict[str, Any], readable: Any) -> dict[str, Any]:
-        self._get(p["id"], p["kb"])
+        if self._db.get_entry(p["id"], p["kb"]) is None:  # its file is not needed
+            self._get(p["id"], p["kb"])
         out: dict[str, Any] = {"out": [], "in": []}
         scope = {"readable_kbs": readable, "link_origin": p["origin"]}
         if p["direction"] in ("out", "both"):
@@ -390,7 +407,7 @@ class NativeEngine:
         for kb in p["kb"]:
             root = self._root(kb).rstrip("/") + "/"
             health = self._svc.check_index_health(kb)
-            for file in health["unreadable_files"]:
+            for file in [*health["unreadable_files"], *health["malformed_frontmatter"]]:
                 path = str(file["path"]).removeprefix(root)
                 unreadable.append({"kb": kb, "path": path})
             for key in ("missing_files", "unindexed_files", "stale_entries", "content_changed"):
@@ -428,20 +445,34 @@ def _kind_of(root: Path) -> str:
     return str(given.get("kb_type") or "generic")
 
 
+def _frontmatter(text: str) -> tuple[dict[str, Any], str]:
+    split = split_frontmatter(text)
+    if not isinstance(split, Frontmatter):
+        return {}, text
+    return json.loads(json.dumps(load_yaml(split.text) or {}, cls=SafeEncoder)), split.body
+
+
+def _written_fields(text: str) -> dict[str, Any]:
+    """``metadata.k`` in a file is a second spelling of ``k`` (ADR-0051)."""
+    fields, _ = _frontmatter(text)
+    nested = fields.get("metadata")
+    if isinstance(nested, dict):
+        fields = {k: v for k, v in fields.items() if k != "metadata"}
+        fields = {**{k: v for k, v in nested.items() if k not in fields}, **fields}
+    return {k: v for k, v in fields.items() if k not in ("id", "type", "title")}
+
+
 def _record_of_text(kb: str, text: str) -> dict[str, Any]:
     """The record a file holding ``text`` would read as."""
-    split = split_frontmatter(text)
-    given = load_yaml(split.text) if isinstance(split, Frontmatter) else {}
-    fields = json.loads(json.dumps(given, cls=SafeEncoder))
-    entry_id, kind = fields.pop("id", None), fields.pop("type", "note")
+    fields, body = _frontmatter(text)
     return {
         "kb": kb,
-        "id": entry_id,
-        "type": kind,
-        "title": fields.pop("title", None),
+        "id": fields.get("id"),
+        "type": fields.get("type", "note"),
+        "title": fields.get("title"),
         "path": None,
-        "fields": fields,
-        "body": split.body.strip() if isinstance(split, Frontmatter) else text,
+        "fields": _written_fields(text),
+        "body": body.strip(),
         "content_hash": content_hash(text.encode()),
     }
 
@@ -449,27 +480,13 @@ def _record_of_text(kb: str, text: str) -> dict[str, Any]:
 def _only(p: Mapping[str, Any], name: str) -> str | None:
     values = p[name]
     if values and len(values) > 1:
-        raise ValidationError(f"A listing takes one of `{name}`; use `where` for more")
+        raise EngineUnsupportedError(f"A listing takes one of `{name}`; use `where` for more")
     return values[0] if values else None
 
 
-def _operation(op: Any) -> Any:
-    """One JSON edit as the file operation it means."""
-    if not isinstance(op, dict) or "op" not in op:
-        raise ValidationError(f"Not an edit: {op!r}. An edit is an object with `op`")
+def _operation(op: dict[str, Any]) -> Any:
+    """One edit, its shape checked by the contract, as the file operation it means."""
     kind = op["op"]
     if kind == "body":
-        return ReplaceBody(str(op.get("value", "")))
-    field = op.get("field")
-    if not isinstance(field, str) or not field:
-        raise ValidationError(f"The edit `{kind}` needs `field`")
-    if kind == "unset":
-        return Unset(field)
-    if kind not in _OPS:
-        raise ValidationError(f"No edit `{kind}`; there is set, append, remove, unset and body")
-    if "value" not in op:
-        raise ValidationError(f"The edit `{kind}` of `{field}` needs `value`")
-    return _OPS[kind](field, op["value"])
-
-
-__all__ = ["EntryUnreadableError", "NativeEngine"]
+        return ReplaceBody(str(op["value"]))
+    return Unset(op["field"]) if kind == "unset" else _OPS[kind](op["field"], op["value"])

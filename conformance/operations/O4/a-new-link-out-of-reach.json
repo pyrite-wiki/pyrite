@@ -1,0 +1,34 @@
+{
+  "why": "A write that links to an unreadable entry is answered as one that links to a missing one.",
+  "fixture": "access",
+  "requests": [
+    {
+      "op": "entry.create",
+      "params": {
+        "kb": "open",
+        "type": "firm",
+        "id": "new-link-a",
+        "fields": {"title": "New"},
+        "body": "[[hidden:blocker]]"
+      },
+      "as": "writer",
+      "expect": {"result": {"changed": true, "warnings": {"$exactly": []}}},
+      "never": ["Covert", "covert"],
+      "creates": "open"
+    },
+    {
+      "op": "entry.create",
+      "params": {
+        "kb": "open",
+        "type": "firm",
+        "id": "new-link-b",
+        "fields": {"title": "New"},
+        "body": "[[hidden:blucker]]"
+      },
+      "as": "writer",
+      "expect": {"result": {"changed": true, "warnings": {"$exactly": []}}},
+      "never": ["Covert", "covert"],
+      "creates": "open"
+    }
+  ]
+}

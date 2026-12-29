@@ -1,0 +1,16 @@
+{
+  "why": "A box is south, west, north, east; a point off the map makes no row.",
+  "fixture": "places",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "locatable.within(55, 5, 65, 15)"},
+      "expect": {"result": {"hits": {"$unordered": ["oslo"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "locatable.within(-90, -180, 90, 180) and locatable.kind = point"},
+      "expect": {"result": {"hits": {"$unordered": ["oslo", "suva", "apia"], "$by": "id"}, "total": 3}}
+    }
+  ]
+}

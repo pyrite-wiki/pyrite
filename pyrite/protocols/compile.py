@@ -605,11 +605,8 @@ class Compiler:
     def _exists(self, protocol: Protocol, conditions: list[str]) -> str:
         e, row = self.context.alias, f"p_{protocol.name}"
         table = EDGES if protocol.name == "connective" else protocol.table
-        own = (
-            f"{row}.source_id = {e}.id AND {row}.source_kb = {e}.kb_name"
-            if protocol.name == "connective"
-            else f"{row}.entry_id = {e}.id AND {row}.kb_name = {e}.kb_name"
-        )
+        # Its own rows: for an edge, those the entry asserts, not those that name it.
+        own = f"{row}.entry_id = {e}.id AND {row}.kb_name = {e}.kb_name"
         extra = "".join(f" AND ({c})" for c in conditions)
         return f"EXISTS (SELECT 1 FROM {table} {row} WHERE {own}{extra})"
 

@@ -1,0 +1,23 @@
+{
+  "why": "Order is part of the answer only when asked for: pages of a sorted listing join up, and `more` says whether there is another.",
+  "fixture": "money",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "purpose = fee", "sort": "title", "order": "asc", "limit": 2},
+      "expect": {"result": {"hits": {"$ordered": ["fee-a", "fee-b"], "$by": "id"}, "total": 4, "more": true}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "purpose = fee", "sort": "title", "order": "asc", "limit": 2, "offset": 2},
+      "expect": {
+        "result": {"hits": {"$ordered": ["no-unit", "refund"], "$by": "id"}, "total": 4, "more": false}
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "purpose = fee", "sort": "title", "order": "asc", "limit": 2, "offset": 3},
+      "expect": {"result": {"hits": {"$ordered": ["refund"], "$by": "id"}, "total": 4, "more": false}}
+    }
+  ]
+}

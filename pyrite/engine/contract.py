@@ -23,11 +23,15 @@ VERSION = "0"
 
 #: What a caller may do to a KB (ADR-0059 decision 3).
 VERBS = ("read", "write", "claim", "meta-append", "admin")
+#: Where a caller is: on this machine as its user, or anywhere else.
+REACHES = ("local", "network")
+#: What an edit may be (ADR-0042). All but ``body`` name a field.
+EDITS = ("set", "append", "remove", "unset", "body")
 
 
 @dataclass(frozen=True)
 class Param:
-    kind: str  # "text" | "int" | "bool" | "map" | "list" | "texts" | "any"
+    kind: str  # "text" | "int" | "bool" | "map" | "edits" | "texts" | "any"
     required: bool = False
     default: Any = None
     choices: tuple[str, ...] = ()
@@ -122,7 +126,7 @@ OPERATIONS: dict[str, Operation] = _ops(
         {
             "id": _ID,
             "ops": Param(
-                "list",
+                "edits",
                 required=True,
                 doc='{"op": "set"|"append"|"remove"|"unset", "field", "value"}, or '
                 '{"op": "body", "value"}: applied in order to the file\'s own bytes',
@@ -168,11 +172,13 @@ OPERATIONS: dict[str, Operation] = _ops(
         {
             **_TEXT,
             **_FILTERS,
-            "sort": Param("text", doc="title, type, created, updated, importance, date"),
+            "sort": Param(
+                "text", choices=("title", "type", "created", "updated", "importance", "date")
+            ),
             "order": Param("text", default="desc", choices=("asc", "desc")),
             "limit": Param("int", default=50),
             "offset": Param("int", default=0),
-            "include": Param("texts", doc="of: fields, body, snippet, native"),
+            "include": Param("texts", choices=("fields", "body", "snippet", "native")),
         },
         ("hits", "total", "more", "notes"),
     ),
@@ -269,12 +275,21 @@ class Caller:
         # as the operator, it would be the widest hole there is.
         if data is None or "grants" not in data:
             raise InvalidParameterError("A request names its `caller`, with its `grants`")
-        grants = data["grants"]
-        return cls(
-            acting=data.get("acting"),
-            reach=data.get("reach", "network"),
-            grants=None if grants is None else {k: frozenset(v) for k, v in grants.items()},
-        )
+        grants, reach = data["grants"], data.get("reach", "network")
+        if reach not in REACHES:
+            raise InvalidParameterError(f"`reach` is one of {', '.join(REACHES)}")
+        if grants is None:
+            return cls(data.get("acting"), reach, None)
+        # A verb nobody has heard of, or `"read"` for `["read"]`, would grant
+        # nothing and say nothing.
+        if not isinstance(grants, dict) or not all(
+            isinstance(verbs, list) and set(map(str, verbs)) <= set(VERBS)
+            for verbs in grants.values()
+        ):
+            raise InvalidParameterError(
+                f"`grants` is null, or verbs by KB: {{kb: [some of {', '.join(VERBS)}]}}"
+            )
+        return cls(data.get("acting"), reach, {k: frozenset(v) for k, v in grants.items()})
 
 
 class Engine(Protocol):
@@ -300,9 +315,19 @@ _KINDS: dict[str, tuple[type, ...]] = {
     "int": (int,),
     "bool": (bool,),
     "map": (dict,),
-    "list": (list,),
+    "edits": (list,),
     "texts": (list, str),
 }
+
+
+def _edit_fault(edit: Any) -> str | None:
+    if not isinstance(edit, dict) or edit.get("op") not in EDITS:
+        return f"an edit is an object whose `op` is one of {', '.join(EDITS)}"
+    if edit["op"] != "body" and not (isinstance(edit.get("field"), str) and edit["field"]):
+        return f"the edit `{edit['op']}` needs `field`"
+    if edit["op"] != "unset" and "value" not in edit:
+        return f"the edit `{edit['op']}` needs `value`"
+    return None
 
 
 def checked(operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -316,8 +341,12 @@ def checked(operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
                 f"`{operation.name}` has no parameter `{name}`; it takes {', '.join(sorted(known))}"
             )
     out: dict[str, Any] = {}
-    if params.get("kb") is not None:
-        out["kb"] = params["kb"]
+    if (kb := params.get("kb")) is not None:
+        if operation.kb == "many" and not (
+            isinstance(kb, str) or (isinstance(kb, list) and all(isinstance(k, str) for k in kb))
+        ):
+            raise InvalidParameterError(f"`kb` of `{operation.name}` is a KB's name, or a list")
+        out["kb"] = kb
     for name, param in operation.params.items():
         value = params.get(name)
         if value is None:
@@ -334,9 +363,13 @@ def checked(operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
             value = [value] if isinstance(value, str) else value
             if not all(isinstance(v, str) for v in value):
                 raise InvalidParameterError(f"`{name}` of `{operation.name}` must hold text")
+        if param.kind == "edits" and (why := next(filter(None, map(_edit_fault, value)), None)):
+            raise InvalidParameterError(f"`{name}` of `{operation.name}`: {why}")
         if param.kind == "int" and value < 0:
             raise InvalidParameterError(f"`{name}` of `{operation.name}` must not be negative")
-        if param.choices and value not in param.choices:
+        if param.choices and not set(value if isinstance(value, list) else [value]) <= set(
+            param.choices
+        ):
             raise InvalidParameterError(
                 f"`{name}` of `{operation.name}` must be one of {', '.join(param.choices)}"
             )

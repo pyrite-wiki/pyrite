@@ -1,0 +1,26 @@
+{
+  "why": "Full text and clauses narrow each other in one answer (ADR-0056 section 5).",
+  "fixture": "money",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"text": "harbour"},
+      "expect": {"result": {"hits": {"$unordered": ["fee-a", "refund", "loan-yen"], "$by": "id"}}}
+    },
+    {
+      "op": "index.query",
+      "params": {"text": "harbour", "where": "quantifiable.unit = USD"},
+      "expect": {"result": {"hits": {"$unordered": ["fee-a", "refund"], "$by": "id"}}}
+    },
+    {
+      "op": "index.query",
+      "params": {"text": "harbour", "where": "quantifiable.unit = USD and temporal.before(2025)"},
+      "expect": {"result": {"hits": {"$unordered": ["fee-a"], "$by": "id"}}}
+    },
+    {
+      "op": "index.query",
+      "params": {"text": "harbour", "where": "quantifiable.unit = KWD"},
+      "expect": {"result": {"hits": {"$unordered": [], "$by": "id"}}}
+    }
+  ]
+}

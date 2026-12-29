@@ -210,3 +210,57 @@ from above the line today). `PYRITE_ENGINE=fes`: 171 passed at first; six more o
 listed links as a read does. What stays is 34 `meta` cases (fes2 rebuilds declared meta in a shape
 of its own, and the adapter says so rather than translate), the same three, and one title. fes2
 passes three id cases that Pyrite has on its gaps list (#2579).
+
+## L24. Writing vectors found more in an hour than my tests had
+
+145 cases at four new levels (`conformance/operations/`: L2 writes, Q protocol queries, O3 refusals,
+O4 authorization), written by an agent that had read the ADRs and not my reasoning. First run on
+the native engine: 18 failures, in code with 150 passing tests. Among them: a request whose
+`params` was a list ended the process; an unknown `sort` was ignored; health said `ok` over a
+file nobody could read; a claim on a missing entry said "try again"; a clause about an edge looked
+at edges the entry does not assert. Nine were one afternoon's fixes in the shared contract code,
+so both engines got them. **One rule per vector**: an entry one engine could not bind had hidden a
+whole level.
+
+Scoreboard after the fixes (`conformance/side_by_side.py`):
+
+| | L2 writes | Q queries | O3 refusals | O4 access |
+|---|---|---|---|---|
+| native | 36 of 40 | 45 of 48 | 22 of 23 | 34 of 34 |
+| fes2 | 28 (5 not supported) | 18 (28) | 17 (4) | 25 (9) |
+
+What native still fails is real and mostly old: a create fills in defaults nobody asked for, a
+rename leaves `[[kb:id]]` in other KBs dangling, a nested link field cannot be set, a money
+amount goes through a double. "Not supported" is never a pass; it is counted beside the gaps.
+
+## L25. software-kb's reads are mostly data
+
+All 15 read tools run on the engine interface with the same answers on two synthetic KBs and on a
+copy of this repo's KB (`extensions/software-kb/.../on_engine.py`, 453 cases). 913 lines against
+1,807, of which 148 lines are pure data (a view: a clause, columns, an order). Three tools are
+only a view; eight are a view and one more read; four are code because they decide something
+(`pull-next`, the gates, the context walk).
+
+The comparison found three bugs in today's tools: `sw_adrs` answers an empty `date` for every ADR;
+`sw_epic_detail` says every subtask is `medium`; `sw_milestones` always counts 0 completed.
+
+What the interface lacks for it, most costly first: links of many entries in one call (a grouped
+backlog takes 877 ms against 62); columns on a query; more than one sort key, and a sort by a
+protocol's attribute; archived entries in a listing. And one difference of meaning: naming a KB in
+a query narrows the graph as well as the rows, so a blocker in another readable KB is not seen.
+
+## L26. The Rust engine fits behind the contract, and the contract had holes only a second engine shows
+
+`pyrite/engine/fes.py` (1,661 lines) speaks to `fes serve` over a Unix socket: 16 of 17 operations,
+`entry.rename` not at all. The first transport to come to mind, one process per call, costs 16 ms
+for a read; a kept connection 0.6. fes2 has no notion of a caller, so each set of readable KBs gets
+its own daemon that mounts only those.
+
+Most of the 1,661 lines are not translation but **refusals**: places where fes2 has the same word
+with another meaning (`!=` on a missing field, a span with no start, an amount under a cent). An
+adapter that passed them on would be 500 lines and wrong.
+
+Holes in the contract that native could not show, being its own definition: which hash; which
+counts may be null; who applies `validation:` rules, `subdirectory` and the id made from a title
+(only native knew, and the second engine ignored all three at first); what files an engine may
+leave in a KB; what a dry run returns. The last is the most expensive thing to ask of fes2.

@@ -1,0 +1,32 @@
+{
+  "why": "A link that comes from an unreadable entry is not shown, and nothing counts it.",
+  "fixture": "access",
+  "requests": [
+    {
+      "op": "index.links",
+      "params": {"kb": "open", "id": "thing", "direction": "in"},
+      "as": "reader",
+      "expect": {"result": {"in": {"$exactly": []}}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.linked_from('hidden:thing')"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$exactly": []}, "total": 0}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.links",
+      "params": {"kb": "open", "id": "far", "direction": "in", "origin": "all"},
+      "as": "reader",
+      "expect": {"result": {"in": {"$exactly": []}}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.links",
+      "params": {"kb": "open", "id": "thing", "direction": "in"},
+      "expect": {"result": {"in": {"$unordered": [{"kb": "hidden", "id": "thing"}]}}}
+    }
+  ]
+}

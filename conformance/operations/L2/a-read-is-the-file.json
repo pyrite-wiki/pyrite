@@ -1,0 +1,52 @@
+{
+  "why": "A read's `fields` are the frontmatter as written, no default and no body link among them, so sending them back asks for nothing (ADR-0042 decision 9).",
+  "fixture": "writes",
+  "files": {
+    "notes/a-read-is-the-file.md": [
+      "---\n",
+      "id: a-read-is-the-file\n",
+      "type: note\n",
+      "title: Read\n",
+      "flag: no\n",
+      "when: 2024-03-01\n",
+      "count: 3\n",
+      "ratio: 1.50\n",
+      "gone: null\n",
+      "tags: [a]\n",
+      "links:\n",
+      "- target: elsewhere\n",
+      "  relation: related\n",
+      "  since: 2020\n",
+      "---\n",
+      "\n",
+      "See [[bystander]].\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "a-read-is-the-file"},
+      "expect": {
+        "result": {
+          "entry": {
+            "type": "note",
+            "title": "Read",
+            "path": "a-read-is-the-file.md",
+            "body": "See [[bystander]].",
+            "fields": {
+              "$exactly": {
+                "flag": "no",
+                "when": "2024-03-01",
+                "count": 3,
+                "ratio": 1.5,
+                "gone": null,
+                "tags": ["a"],
+                "links": [{"target": "elsewhere", "relation": "related", "since": 2020}]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

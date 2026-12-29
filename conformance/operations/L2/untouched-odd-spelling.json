@@ -1,0 +1,57 @@
+{
+  "why": "Unknown keys, odd spacing, YAML 1.1 words, null spellings and unusual indents survive an edit of another key.",
+  "fixture": "writes",
+  "files": {
+    "notes/untouched-odd-spelling.md": [
+      "---\n",
+      "id:   untouched-odd-spelling\n",
+      "type: note\n",
+      "title: Odd\n",
+      "flag: no\n",
+      "nothing: ~\n",
+      "empty:\n",
+      "custom: {deep: [1, 2,   3],b: \"x\"}\n",
+      "octal: 0o17\n",
+      "version: 1.10\n",
+      "list:\n",
+      "    -   four spaces\n",
+      "    -   and three more\n",
+      "stage: draft\n",
+      "\"quoted key\": yes\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "untouched-odd-spelling",
+        "ops": [{"op": "set", "field": "stage", "value": "review"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "untouched-odd-spelling"}}},
+      "after": {
+        "notes/untouched-odd-spelling.md": [
+          "---\n",
+          "id:   untouched-odd-spelling\n",
+          "type: note\n",
+          "title: Odd\n",
+          "flag: no\n",
+          "nothing: ~\n",
+          "empty:\n",
+          "custom: {deep: [1, 2,   3],b: \"x\"}\n",
+          "octal: 0o17\n",
+          "version: 1.10\n",
+          "list:\n",
+          "    -   four spaces\n",
+          "    -   and three more\n",
+          "stage: review\n",
+          "\"quoted key\": yes\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

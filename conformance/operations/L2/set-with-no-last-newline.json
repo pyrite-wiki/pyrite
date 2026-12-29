@@ -1,0 +1,37 @@
+{
+  "why": "A body that ends without a newline still does after an edit of a field.",
+  "fixture": "writes",
+  "files": {
+    "notes/set-with-no-last-newline.md": [
+      "---\n",
+      "id: set-with-no-last-newline\n",
+      "type: note\n",
+      "title: Cut short\n",
+      "---\n",
+      "\n",
+      "The last line has no end."
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "set-with-no-last-newline",
+        "ops": [{"op": "set", "field": "title", "value": "Cut shorter"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "set-with-no-last-newline"}}},
+      "after": {
+        "notes/set-with-no-last-newline.md": [
+          "---\n",
+          "id: set-with-no-last-newline\n",
+          "type: note\n",
+          "title: Cut shorter\n",
+          "---\n",
+          "\n",
+          "The last line has no end."
+        ]
+      }
+    }
+  ]
+}

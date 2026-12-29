@@ -1,0 +1,23 @@
+{
+  "why": "Clauses on different protocols are about the entry: paid in 2024 and in dollars.",
+  "fixture": "money",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(2024) and quantifiable.unit = USD"},
+      "expect": {"result": {"hits": {"$unordered": ["fee-a", "fee-b"], "$by": "id"}, "total": 2}}
+    },
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "sum(quantifiable.value) by quantifiable.unit", "where": "temporal.overlaps(2024)"},
+      "expect": {
+        "result": {
+          "groups": {
+            "$unordered": [{"unit": "USD", "key": {"quantifiable.unit": "USD"}, "value": {"$decimal": "0.30"}}]
+          },
+          "truncated": false
+        }
+      }
+    }
+  ]
+}

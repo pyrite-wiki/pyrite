@@ -1,0 +1,41 @@
+{
+  "why": "When one edit of several is refused none is made (ADR-0042 decision 11).",
+  "fixture": "writes",
+  "files": {
+    "notes/one-bad-edit-stops-them-all.md": [
+      "---\n",
+      "id: one-bad-edit-stops-them-all\n",
+      "type: note\n",
+      "title: Target\n",
+      "summary: one\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "one-bad-edit-stops-them-all",
+        "ops": [
+          {"op": "set", "field": "title", "value": "Changed"},
+          {"op": "set", "field": "stage", "value": "lost"}
+        ]
+      },
+      "expect": {"refused": "SCHEMA_VIOLATION", "exit": 1}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "one-bad-edit-stops-them-all",
+        "ops": [
+          {"op": "set", "field": "title", "value": "Changed"},
+          {"op": "append", "field": "summary", "value": "x"}
+        ]
+      },
+      "expect": {"refused": "VALIDATION_FAILED", "exit": 1}
+    }
+  ]
+}

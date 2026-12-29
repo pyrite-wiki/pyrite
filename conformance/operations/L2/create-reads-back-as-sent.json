@@ -1,0 +1,64 @@
+{
+  "why": "How a new file is spelled is the tool's choice (ADR-0042 decision 13); every value reads back as it was sent, kind and all, and nothing else is written.",
+  "fixture": "writes",
+  "requests": [
+    {
+      "op": "entry.create",
+      "params": {
+        "kb": "notes",
+        "type": "note",
+        "id": "create-reads-back-as-sent",
+        "fields": {
+          "title": "Notes: week #1",
+          "summary": "no",
+          "code": "012",
+          "day": "2024-01-01",
+          "blank": "",
+          "count": 3,
+          "ratio": 1.5,
+          "flag": true,
+          "tags": ["a b", "- c", "d: e"],
+          "nested": {"k": [1, {"z": "yes"}]},
+          "text": "two\nlines\n",
+          "word": "naïve 東京"
+        },
+        "body": "Body with [[bystander]].\n\n---\nand a rule"
+      },
+      "expect": {
+        "result": {
+          "changed": true,
+          "entry": {"id": "create-reads-back-as-sent", "type": "note", "title": "Notes: week #1"}
+        }
+      },
+      "creates": "notes"
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "create-reads-back-as-sent"},
+      "expect": {
+        "result": {
+          "entry": {
+            "kb": "notes",
+            "id": "create-reads-back-as-sent",
+            "type": "note",
+            "title": "Notes: week #1",
+            "body": "Body with [[bystander]].\n\n---\nand a rule",
+            "fields": {
+              "summary": "no",
+              "code": "012",
+              "day": "2024-01-01",
+              "blank": "",
+              "count": 3,
+              "ratio": 1.5,
+              "flag": true,
+              "tags": {"$exactly": ["a b", "- c", "d: e"]},
+              "nested": {"$exactly": {"k": [1, {"z": "yes"}]}},
+              "text": "two\nlines\n",
+              "word": "naïve 東京"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

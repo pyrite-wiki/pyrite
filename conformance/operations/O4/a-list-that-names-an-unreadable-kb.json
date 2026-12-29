@@ -1,0 +1,19 @@
+{
+  "why": "Naming a KB out of reach among others is refused as a missing one is, never answered for the rest in silence.",
+  "fixture": "access",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"kb": ["open", "hidden"], "text": "falcon"},
+      "as": "reader",
+      "expect": {"refused": "KB_NOT_FOUND", "exit": 1}
+    },
+    {
+      "op": "index.query",
+      "params": {"kb": ["open", "nowhere"], "text": "falcon"},
+      "as": "reader",
+      "expect": {"refused": "KB_NOT_FOUND", "exit": 1},
+      "alike": {"request": 0, "but_for": ["hidden", "nowhere"]}
+    }
+  ]
+}

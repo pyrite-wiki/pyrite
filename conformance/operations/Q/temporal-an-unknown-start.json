@@ -1,0 +1,37 @@
+{
+  "why": "A span with an end and no start began before any date asked: it is before what follows its end and overlaps every year up to it.",
+  "fixture": "times",
+  "files": {
+    "times/began-unknown.md": [
+      "---\n",
+      "id: began-unknown\n",
+      "type: span\n",
+      "title: began-unknown\n",
+      "ended: 2023-06\n",
+      "---\n"
+    ]
+  },
+  "alone": true,
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(1900)"},
+      "expect": {"result": {"hits": {"$unordered": ["began-unknown"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(2023-06-30)"},
+      "expect": {"result": {"hits": {"$unordered": ["began-unknown", "year-2023"], "$by": "id"}, "total": 2}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.before(2023-07)"},
+      "expect": {"result": {"hits": {"$unordered": ["began-unknown"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.during(2000, 2024)"},
+      "expect": {"result": {"hits": {"$unordered": ["year-2023"], "$by": "id"}, "total": 1}}
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "why": "A record about an entry goes to its ledger under .kb/meta/; the entry's file keeps every byte (ADR-0055 decision 3).",
+  "fixture": "writes",
+  "files": {
+    "notes/a-meta-record.md": [
+      "---\n",
+      "id: a-meta-record\n",
+      "type: note\n",
+      "title: Has a ledger\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "meta.append",
+      "params": {
+        "kb": "notes",
+        "id": "a-meta-record",
+        "record": {
+          "author": "ann",
+          "kind": "work_log",
+          "target": "entry",
+          "note": "looked at it",
+          "data": {"source_key": "log", "value": {"to": "done"}}
+        }
+      },
+      "expect": {
+        "result": {"record": {"author": "ann", "kind": "work_log", "target": "entry", "note": "looked at it"}}
+      },
+      "after": {"notes/.kb/meta/a-meta-record.jsonl": {"$changed": true}}
+    },
+    {
+      "op": "meta.read",
+      "params": {"kb": "notes", "id": "a-meta-record"},
+      "expect": {"result": {"records": {"$ordered": [{"author": "ann", "note": "looked at it"}]}}}
+    }
+  ]
+}

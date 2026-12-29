@@ -132,7 +132,7 @@ class Host:
             state = state.bound(caller.readable(), writes, change_set=self._change_set)
         return Call(session, caller.acting, kb, operation, state, facts)
 
-    def tool(self, caller: Caller, plugin: Any, name: str, **arguments: Any) -> Any:
+    def tool(self, caller: Caller, plugin: Any, name: str, /, **arguments: Any) -> Any:
         """Run one plugin tool for ``caller``; its tables commit if it returns."""
         tool = plugin.get_mcp_tools("admin")[name]
         call = self.call(caller, plugin, kb=arguments.get("kb_name") or "", operation=name)

@@ -1,0 +1,7 @@
+{
+  "operator": {"acting": null, "reach": "local", "grants": null},
+  "reader": {"acting": "user:reader", "reach": "network", "grants": {"open": ["read"]}},
+  "writer": {"acting": "user:writer", "reach": "network", "grants": {"open": ["read", "write", "claim", "meta-append"]}},
+  "stranger": {"acting": null, "reach": "network", "grants": {}},
+  "narrowed": {"acting": null, "reach": "local", "grants": {"open": ["read"], "hidden": []}}
+}

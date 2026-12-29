@@ -1,0 +1,47 @@
+{
+  "why": "`links[1].relation` is ADR-0042's own example of a nested set: a link is a value of the file like any other.",
+  "fixture": "writes",
+  "files": {
+    "notes/set-a-key-of-a-link.md": [
+      "---\n",
+      "id: set-a-key-of-a-link\n",
+      "type: note\n",
+      "title: Links\n",
+      "links:\n",
+      "- to: bystander          # legacy spelling\n",
+      "  since: 2020\n",
+      "- target: bystander\n",
+      "  relation: related      # change me\n",
+      "  note: \"kept\"\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "set-a-key-of-a-link",
+        "ops": [{"op": "set", "field": "links[1].relation", "value": "opposes"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "set-a-key-of-a-link"}}},
+      "after": {
+        "notes/set-a-key-of-a-link.md": [
+          "---\n",
+          "id: set-a-key-of-a-link\n",
+          "type: note\n",
+          "title: Links\n",
+          "links:\n",
+          "- to: bystander          # legacy spelling\n",
+          "  since: 2020\n",
+          "- target: bystander\n",
+          "  relation: opposes      # change me\n",
+          "  note: \"kept\"\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

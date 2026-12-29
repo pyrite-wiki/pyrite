@@ -1,0 +1,16 @@
+{
+  "why": "Suva and Apia are about 1150 km apart over the date line, not most of the way round the world.",
+  "fixture": "places",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "locatable.near(-18.14, 178.44, 1300)"},
+      "expect": {"result": {"hits": {"$unordered": ["suva", "apia"], "$by": "id"}, "total": 2}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "locatable.near(-18.14, 178.44, 1000)"},
+      "expect": {"result": {"hits": {"$unordered": ["suva"], "$by": "id"}, "total": 1}}
+    }
+  ]
+}

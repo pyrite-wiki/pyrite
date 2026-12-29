@@ -53,7 +53,10 @@ def main(argv: list[str] | None = None) -> int:
         try:
             for line in sys.stdin:
                 if line.strip():
-                    request: Any = json.loads(line)
+                    try:
+                        request: Any = json.loads(line)
+                    except ValueError:
+                        request = None  # answered as any other wrong request
                     print(json.dumps(answer(engine, request), sort_keys=True), flush=True)
         finally:
             engine.close()

@@ -60,6 +60,7 @@ the commit that wrote this page.
 | `pyrite/renderers` | output | Entry renderers | none |
 | `pyrite/utils` | foundation | Shared helpers (modules listed below) | none |
 | `pyrite/config.py` | foundation | Config load, registry of KBs, settings | none |
+| `pyrite/plugin_api.py` | extension seam | The names an extension may import, re-exported and nothing else (ADR-0060 decision 10) | none |
 | `pyrite/exceptions.py` | foundation | The exception hierarchy and error codes | none |
 | `pyrite/logging.py` | foundation | Logging setup | none |
 | `pyrite/migrations.py` | foundation | Frontmatter migration registry (not the SQLite one, see below) | none |

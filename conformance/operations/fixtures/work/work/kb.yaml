@@ -1,0 +1,18 @@
+name: work
+kb_type: generic
+types:
+  job:
+    fields:
+      stage: {type: select, options: [todo, doing, shipped]}
+      holder: {type: text}
+      urgency: {type: select, options: [critical, high, low]}
+    settled_statuses: [shipped]
+    slots:
+      statusable: {status: stage}
+      assignable: {assignee: holder}
+      prioritizable: {priority: urgency}
+  chore:
+    fields:
+      status: {type: text}
+      assignee: {type: text}
+      priority: {type: number}

@@ -1,0 +1,26 @@
+{
+  "why": "Health is `ok` only when every file is in the index: a file nobody can find by a query is named.",
+  "fixture": "writes",
+  "files": {
+    "notes/broken.md": [
+      "---\n",
+      "id: broken\n",
+      "type: note\n",
+      "title: \"Never closed\n",
+      "summary: [a, b\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "alone": true,
+  "requests": [
+    {"op": "index.sync", "params": {"kb": "notes"}, "expect": {"result": {}}},
+    {
+      "op": "index.health",
+      "params": {"kb": "notes"},
+      "expect": {
+        "result": {"ok": false, "unreadable": {"$unordered": [{"kb": "notes", "path": "broken.md"}]}}
+      }
+    }
+  ]
+}

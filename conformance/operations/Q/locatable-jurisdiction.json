@@ -1,0 +1,16 @@
+{
+  "why": "A jurisdiction is matched by its code, in any case; Norway's `NO` is not a boolean.",
+  "fixture": "places",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "locatable.in(NO)"},
+      "expect": {"result": {"hits": {"$unordered": ["oslo"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "locatable.in(fj, ws)"},
+      "expect": {"result": {"hits": {"$unordered": ["suva", "apia"], "$by": "id"}, "total": 2}}
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "why": "The other functions, over the two fees above zero.",
+  "fixture": "money",
+  "requests": [
+    {
+      "op": "index.aggregate",
+      "params": {
+        "agg": "min(quantifiable.value)",
+        "where": "quantifiable.kind = fee and quantifiable.unit = USD and quantifiable.value > 0"
+      },
+      "expect": {
+        "result": {
+          "groups": {"$unordered": [{"unit": "USD", "kind": "fee", "value": {"$decimal": "0.1"}}]},
+          "truncated": false
+        }
+      }
+    },
+    {
+      "op": "index.aggregate",
+      "params": {
+        "agg": "max(quantifiable.value)",
+        "where": "quantifiable.kind = fee and quantifiable.unit = USD and quantifiable.value > 0"
+      },
+      "expect": {
+        "result": {
+          "groups": {"$unordered": [{"unit": "USD", "kind": "fee", "value": {"$decimal": "0.2"}}]},
+          "truncated": false
+        }
+      }
+    },
+    {
+      "op": "index.aggregate",
+      "params": {
+        "agg": "avg(quantifiable.value)",
+        "where": "quantifiable.kind = fee and quantifiable.unit = USD and quantifiable.value > 0"
+      },
+      "expect": {
+        "result": {
+          "groups": {"$unordered": [{"unit": "USD", "kind": "fee", "value": {"$decimal": "0.15"}}]},
+          "truncated": false
+        }
+      }
+    },
+    {
+      "op": "index.aggregate",
+      "params": {
+        "agg": "count(quantifiable.value)",
+        "where": "quantifiable.kind = fee and quantifiable.unit = USD and quantifiable.value > 0"
+      },
+      "expect": {
+        "result": {"groups": {"$unordered": [{"unit": "USD", "kind": "fee", "value": 2}]}, "truncated": false}
+      }
+    }
+  ]
+}

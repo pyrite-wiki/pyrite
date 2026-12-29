@@ -1,0 +1,36 @@
+{
+  "why": "A span that ends before it starts is no span of time: it is not turned round, and its entry is still listed.",
+  "fixture": "times",
+  "files": {
+    "times/backwards.md": [
+      "---\n",
+      "id: backwards\n",
+      "type: span\n",
+      "title: backwards\n",
+      "began: 2024-05\n",
+      "ended: 2024-02\n",
+      "---\n"
+    ]
+  },
+  "alone": true,
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(2024-02, 2024-06)"},
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": ["leap-day", "first-of-march", "noon-in-oslo", "spring", "still-running"],
+            "$by": "id"
+          },
+          "total": 5
+        }
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "title = backwards"},
+      "expect": {"result": {"hits": {"$unordered": ["backwards"], "$by": "id"}, "total": 1}}
+    }
+  ]
+}

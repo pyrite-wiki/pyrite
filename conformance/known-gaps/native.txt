@@ -1,0 +1,19 @@
+# What Pyrite's native engine does not pass yet at the operation levels (ADR-0061):
+#     python3 conformance/run.py --adapter "conformance/adapters/engine --engine native" --level L2,Q,O3,O4
+# One case per line: `<case>  #<issue>`, the issue the level belongs to; what
+# follows the issue says who is wrong. The list only shrinks: conformance/run.py
+# fails when a listed case passes (remove its line).
+
+# Writes.
+L2/create-adds-no-field  #178 engine: a create fills in `importance: 5`, empty texts and nulls for the fields its type declares
+L2/rename-follows-links-from-another-kb  #2581 engine: `[[kb:id]]` in another KB is left dangling, and no warning says so
+L2/set-a-key-of-a-link  #2581 engine: `links` is refused as a field Pyrite maintains; ADR-0042 lists `links[2].relation` among the sets
+L2/set-keeps-the-gap-before-a-comment  #2581 engine or ADR: a comment keeps its column when the new value is shorter, so spaces are added
+
+# Protocol queries.
+Q/a-hit-shows-the-files-fields  #2725 engine: a hit's `fields` hold `importance: 5` and `lifecycle: active`, which the file does not
+Q/locatable-area-in-the-whole-band  #2725 engine: an area across the date line is inside no box that does not cross it, a band round the world included
+Q/sum-beyond-a-double  #2725 engine: a YAML number is read as a double before it is made exact, so a cent is lost above 2^53 hundredths
+
+# Refusals.
+O3/clause-position-of-a-wrong-name  #2725 shared code: a wrong name is always at character 0, of its own clause

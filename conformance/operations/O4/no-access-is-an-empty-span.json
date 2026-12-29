@@ -1,0 +1,48 @@
+{
+  "why": "A caller with no grant gets the answer of an instance with nothing in it, not a refusal that would say there is something.",
+  "fixture": "access",
+  "requests": [
+    {
+      "op": "kb.list",
+      "params": {},
+      "as": "stranger",
+      "expect": {"result": {"kbs": {"$exactly": []}}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"text": "falcon"},
+      "as": "stranger",
+      "expect": {"result": {"hits": {"$exactly": []}}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "quantifiable.value > 0"},
+      "as": "stranger",
+      "expect": {"result": {"hits": {"$exactly": []}, "total": 0}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "count() by type"},
+      "as": "stranger",
+      "expect": {"result": {"groups": {"$exactly": []}}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.tags",
+      "params": {},
+      "as": "stranger",
+      "expect": {"result": {"tags": {"$exactly": []}}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.sync",
+      "params": {},
+      "as": "stranger",
+      "expect": {"result": {"added": 0, "updated": 0, "removed": 0}},
+      "never": ["Covert", "covert"]
+    }
+  ]
+}
