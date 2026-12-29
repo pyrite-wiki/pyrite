@@ -1,0 +1,46 @@
+{
+  "why": "A claim by the holder of an entry that has the status already is no change: it says so and writes nothing, whatever status it names as the one before.",
+  "fixture": "writes",
+  "files": {
+    "notes/a-claim-of-what-one-holds.md": [
+      "---\n",
+      "id: a-claim-of-what-one-holds\n",
+      "type: note\n",
+      "title: Work\n",
+      "status: claimed\n",
+      "assignee: ann\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.claim",
+      "params": {
+        "kb": "notes",
+        "id": "a-claim-of-what-one-holds",
+        "holder": "ann",
+        "from_status": "open",
+        "to_status": "claimed"
+      },
+      "expect": {
+        "result": {
+          "changed": false,
+          "entry": {"id": "a-claim-of-what-one-holds", "fields": {"status": "claimed", "assignee": "ann"}}
+        }
+      }
+    },
+    {
+      "op": "entry.claim",
+      "params": {
+        "kb": "notes",
+        "id": "a-claim-of-what-one-holds",
+        "holder": "ann",
+        "from_status": "claimed",
+        "to_status": "done"
+      },
+      "expect": {"result": {"changed": true, "entry": {"fields": {"status": "done", "assignee": "ann"}}}},
+      "after": {"notes/a-claim-of-what-one-holds.md": {"$changed": true}}
+    }
+  ]
+}

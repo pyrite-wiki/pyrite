@@ -16,6 +16,11 @@
       "expect": {"result": {"hits": {"$exactly": []}, "total": 0}},
       "never": ["Covert", "covert"],
       "alike": {"request": 0, "but_for": ["bridge", "brudge"]}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable('hidden:bridge')"},
+      "expect": {"result": {"hits": {"$contains": ["far"], "$by": "id"}}}
     }
   ]
 }

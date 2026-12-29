@@ -43,6 +43,13 @@
       "as": "stranger",
       "expect": {"result": {"added": 0, "updated": 0, "removed": 0}},
       "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"text": "falcon"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$contains": ["thing"], "$by": "id"}}},
+      "never": ["Covert", "covert"]
     }
   ]
 }

@@ -48,6 +48,16 @@
       "op": "entry.edit",
       "params": {"kb": "notes", "id": "a-change-to-nothing", "ops": [{"op": "body", "value": "Text."}]},
       "expect": {"result": {"changed": false, "entry": {"id": "a-change-to-nothing"}}}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "a-change-to-nothing",
+        "ops": [{"op": "set", "field": "title", "value": "Other"}, {"op": "set", "field": "count", "value": 3}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"title": "Other"}}},
+      "after": {"notes/a-change-to-nothing.md": {"$changed": true}}
     }
   ]
 }

@@ -235,9 +235,14 @@ requests of a run go to one engine, so each sees the writes before it.
   null), `reach` (`local` or `network`) and `grants`, the verbs held on each KB
   out of `read`, `write`, `claim`, `meta-append` and `admin`. `null` grants are
   the operator: every verb on every KB. A request with no caller is refused.
-- **`exit`** is what a command line would end with: 0 answered, 1 refused, 2 the
-  request itself is wrong, 3 the tool failed. A refusal has `error`,
-  `error_code` and `retryable` and may have more; it has no `result`.
+- **`exit`** is what a command line would end with (ADR-0046): 0 answered, 2 the
+  request itself is wrong (`INVALID_PARAMETER`), 1 every other refusal and a
+  fault of the tool's own. A refusal has `error`, `error_code` and `retryable`
+  and may have more; it has no `result`.
+- **The envelope is closed.** `op`, `params` and `caller` are all a request has;
+  any other key is a wrong request, as an unknown parameter is, and so is a line
+  that is no JSON object in UTF-8. `NaN` and `Infinity` are not JSON, on the way
+  in or out. Either way there is one answer for the line, and the next is read.
 - **Not supported.** An engine that lacks an operation, a protocol or an option
   answers `error_code` `ENGINE_UNSUPPORTED`; an adapter may answer
   `{"unsupported": "<reason>"}` for it. An adapter with no `request` at all

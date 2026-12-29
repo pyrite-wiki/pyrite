@@ -1,0 +1,58 @@
+{
+  "why": "A key that an edit does not take, and a body that is no text, are a wrong request (exit 2): what is not understood is never dropped and the rest done.",
+  "fixture": "writes",
+  "files": {
+    "notes/an-edit-says-no-more-than-it-means.md": [
+      "---\n",
+      "id: an-edit-says-no-more-than-it-means\n",
+      "type: note\n",
+      "title: Target\n",
+      "summary: one\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "an-edit-says-no-more-than-it-means",
+        "ops": [{"op": "set", "field": "title", "value": "x", "if_absent": true}]
+      },
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["if_absent"]}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "an-edit-says-no-more-than-it-means",
+        "ops": [{"op": "unset", "field": "summary", "value": "one"}]
+      },
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["value"]}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "an-edit-says-no-more-than-it-means",
+        "ops": [{"op": "body", "field": "summary", "value": "x"}]
+      },
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["field"]}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "an-edit-says-no-more-than-it-means",
+        "ops": [{"op": "body", "value": 7}]
+      },
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["body"]}
+    },
+    {
+      "op": "entry.create",
+      "params": {"kb": "notes", "type": "note", "fields": {"title": "New"}, "body": ["x"]},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["body"]}
+    }
+  ]
+}

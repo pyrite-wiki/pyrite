@@ -1,0 +1,47 @@
+{
+  "why": "A read says the entry's links, in and out, when it is asked to, and has no `links` when it is not (ADR-0058).",
+  "fixture": "writes",
+  "files": {
+    "notes/a-read-with-its-links.md": [
+      "---\n",
+      "id: a-read-with-its-links\n",
+      "type: note\n",
+      "title: Middle\n",
+      "---\n",
+      "See [[a-read-with-its-links-far]] and [[nobody-wrote-this]].\n"
+    ],
+    "notes/a-read-with-its-links-far.md": [
+      "---\n",
+      "id: a-read-with-its-links-far\n",
+      "type: note\n",
+      "title: Far\n",
+      "---\n",
+      "Back to [[a-read-with-its-links]].\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "a-read-with-its-links", "links": true},
+      "expect": {
+        "result": {
+          "entry": {"title": "Middle"},
+          "links": {
+            "out": {
+              "$unordered": [
+                {"id": "a-read-with-its-links-far", "title": "Far", "resolved": true},
+                {"id": "nobody-wrote-this", "resolved": false}
+              ]
+            },
+            "in": {"$unordered": [{"id": "a-read-with-its-links-far", "title": "Far"}]}
+          }
+        }
+      }
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "a-read-with-its-links"},
+      "expect": {"result": {"entry": {"title": "Middle"}, "links": {"$absent": true}}}
+    }
+  ]
+}

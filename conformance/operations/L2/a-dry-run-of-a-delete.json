@@ -1,0 +1,31 @@
+{
+  "why": "A dry run of a delete answers as the delete would and leaves the file, the index and `.kb/meta/` as they are.",
+  "fixture": "writes",
+  "files": {
+    "notes/a-dry-run-of-a-delete.md": [
+      "---\n",
+      "id: a-dry-run-of-a-delete\n",
+      "type: note\n",
+      "title: Stays\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.delete",
+      "params": {"kb": "notes", "id": "a-dry-run-of-a-delete", "dry_run": true},
+      "expect": {"result": {"id": "a-dry-run-of-a-delete", "changed": true}}
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "a-dry-run-of-a-delete"},
+      "expect": {"result": {"entry": {"title": "Stays"}}}
+    },
+    {
+      "op": "entry.delete",
+      "params": {"kb": "notes", "id": "a-dry-run-of-a-delete-not", "dry_run": true},
+      "expect": {"refused": "ENTRY_NOT_FOUND", "exit": 1}
+    }
+  ]
+}

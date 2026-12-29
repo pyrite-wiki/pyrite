@@ -1,0 +1,105 @@
+{
+  "why": "Someone else's entry, and one whose status is not the one named, are a CONFLICT and keep every byte; a type that declares neither field is claimed by the same rule, no status being `open`.",
+  "fixture": "writes",
+  "files": {
+    "notes/a-claim-is-judged-on-the-file-held.md": [
+      "---\n",
+      "id: a-claim-is-judged-on-the-file-held\n",
+      "type: task\n",
+      "title: Work\n",
+      "status: open\n",
+      "assignee: bob\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "notes/a-claim-is-judged-on-the-file-done.md": [
+      "---\n",
+      "id: a-claim-is-judged-on-the-file-done\n",
+      "type: task\n",
+      "title: Work\n",
+      "status: done\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "notes/a-claim-is-judged-on-the-file-note.md": [
+      "---\n",
+      "id: a-claim-is-judged-on-the-file-note\n",
+      "type: note\n",
+      "title: Work\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "notes/a-claim-is-judged-on-the-file-note-done.md": [
+      "---\n",
+      "id: a-claim-is-judged-on-the-file-note-done\n",
+      "type: note\n",
+      "title: Work\n",
+      "status: done\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.claim",
+      "params": {
+        "kb": "notes",
+        "id": "a-claim-is-judged-on-the-file-held",
+        "holder": "ann",
+        "from_status": "open",
+        "to_status": "claimed"
+      },
+      "expect": {"refused": "CONFLICT", "exit": 1}
+    },
+    {
+      "op": "entry.claim",
+      "params": {
+        "kb": "notes",
+        "id": "a-claim-is-judged-on-the-file-done",
+        "holder": "ann",
+        "from_status": "open",
+        "to_status": "claimed"
+      },
+      "expect": {"refused": "CONFLICT", "exit": 1}
+    },
+    {
+      "op": "entry.claim",
+      "params": {
+        "kb": "notes",
+        "id": "a-claim-is-judged-on-the-file-note-done",
+        "holder": "ann",
+        "from_status": "open",
+        "to_status": "claimed"
+      },
+      "expect": {"refused": "CONFLICT", "exit": 1}
+    },
+    {
+      "op": "entry.claim",
+      "params": {
+        "kb": "notes",
+        "id": "a-claim-is-judged-on-the-file-note",
+        "holder": "ann",
+        "from_status": "open",
+        "to_status": "claimed"
+      },
+      "expect": {
+        "result": {
+          "changed": true,
+          "entry": {"title": "Work", "fields": {"status": "claimed", "assignee": "ann"}}
+        }
+      },
+      "after": {"notes/a-claim-is-judged-on-the-file-note.md": {"$changed": true}}
+    },
+    {
+      "op": "entry.claim",
+      "params": {
+        "kb": "notes",
+        "id": "a-claim-is-judged-on-the-file-note",
+        "holder": "bob",
+        "from_status": "claimed",
+        "to_status": "done"
+      },
+      "expect": {"refused": "CONFLICT", "exit": 1}
+    }
+  ]
+}
