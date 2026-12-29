@@ -1443,7 +1443,9 @@ def _restore(text: str, parent: tuple[Any, ...], key: str, value: Any, hint: Any
     if at < span.start or text[at:anchor] != between:
         return None
     candidate = text[:at] + chunk + text[at:]
-    expected = _expected(text, parent, key, value, before)
+    # ``before: None`` is the mapping's end, or a null key after these lines.
+    at_end = before is None and not any(k is None and o >= at for k, o in keys)
+    expected = _expected(text, parent, key, value, before, at_end)
     if expected is None:
         return None
     try:
@@ -1460,7 +1462,7 @@ def _restore(text: str, parent: tuple[Any, ...], key: str, value: Any, hint: Any
 
 
 def _expected(
-    text: str, parent: tuple[Any, ...], key: str, value: Any, before: str | None
+    text: str, parent: tuple[Any, ...], key: str, value: Any, before: str | None, at_end: bool
 ) -> dict[str, Any] | None:
     parsed = load_frontmatter(text)
     if parsed is None:
@@ -1472,7 +1474,7 @@ def _expected(
     if not isinstance(holder, dict) or key in holder:
         return None
     items = list(holder.items())
-    at = next((n for n, (k, _v) in enumerate(items) if k == before), len(items))
+    at = next((n for n, (k, _v) in enumerate(items) if k == before and not at_end), len(items))
     items.insert(at, (key, value))
     holder.clear()
     holder.update(items)

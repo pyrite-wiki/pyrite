@@ -94,6 +94,33 @@ def test_the_number_of_parses_does_not_grow_with_the_values(world_of, monkeypatc
     assert counts[40] == counts[2]
 
 
+CLAIM = "claims:\n  - id: c1\n    outcome: held\n    text: One\n"
+NOTE = "review_note: 'seen'  # by hand\n"
+NULL_KEYS = {
+    "first": "null: x\n" + CLAIM + NOTE,
+    "just_after_the_value": CLAIM + NOTE + "null: x\n",
+    "after_the_value_and_not_last": NOTE + "null: x\n" + CLAIM,
+}
+
+
+@pytest.mark.parametrize("path", ["fast", "slow"])
+@pytest.mark.parametrize("where", NULL_KEYS)
+def test_a_null_key_is_not_taken_for_the_end_of_its_mapping(world_of, where, path):
+    """A hint's ``before: None`` is "it was last", and also what a hint says
+    of a value the null key followed. An anchor sends the entry the slow way."""
+    world, kb = world_of(1)
+    anchor = "other: &o 1\n" if path == "slow" else ""
+    original = f"---\nid: e\ntype: note\ntitle: E\n{anchor}{NULL_KEYS[where]}---\nBody.\n"
+    (kb / "e.md").write_text(original)
+    for action in ("move", "inline"):
+        result = world.cli("kb", "meta", action, "-k", "kb", "--no-commit", "--format", "json")
+        assert result.exit_code == 0, result.output
+        assert ("# by hand" in (kb / "e.md").read_text()) is (action == "inline")
+    assert (kb / "e.md").read_text() == original
+    fast = fo.unset_in_turn(original, [("title",)], convert._span(original)) is not None
+    assert fast is (path == "fast")
+
+
 def test_a_long_run_tells_its_progress_on_stderr_only(world_of, monkeypatch):
     """With no wait between lines, every step tells; stdout is still one JSON
     document. As shipped, a run this short tells nothing."""
