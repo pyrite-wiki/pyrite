@@ -428,3 +428,28 @@ L33's test watched SQLite only. `tests/backends/test_protocol_cost.py` does the 
 `EXPLAIN (ANALYZE)` on 1,000 entries and on 4,000, and the rows each plan touches may grow about four
 times. It fails on the old spelling and names the clause. ADR-0056 promises both databases; an
 operator's cost has to be tested on both.
+
+## L38. What a table of operations does not say, two engines settle in two ways
+
+The second review tried the engine line by itself. The table said each operation's name, verb,
+parameters and result; what it did not say was where the faults were, and each is now said in the
+contract or held by a test:
+
+- **What a request may be.** Python's JSON reader takes `NaN`, half a surrogate pair and a thousand
+  nested lists, which JSON or another reader does not. The limits (depth,
+  the largest count, the bytes of an id) belong to the interface and are refused before an engine
+  sees them.
+- **How good a guard is.** `if_hash` is as strong as the lock behind it. Pyrite takes no lock outside
+  a git work tree, so of two writers in one instant both can be told they wrote. A write that
+  changed a file now says `locked`. ADR-0058 should ask it of every engine: a caller that needs the
+  guarantee has to be able to see whether it has it.
+- **Whose fault it is.** One `kb.yaml` that does not parse used to fail every question about every KB.
+  It now refuses its own KB, `index.health` names the file, and what spans KBs says it left one out.
+- **When a hook runs.** After the right to write is decided and the request is known to be well
+  formed, never before: a hook can have effects. That needed a `dry_run` on delete and claim too.
+- **When a handle ends.** With its call. A plugin that keeps one gets nothing from it.
+- **The order of a rename.** Ledger to the new id, then the file, then the old ledger away: a stop at
+  any point leaves two copies and never none (ADR-0055 4.3 says what, not in which order).
+- **That the index can hold what is written.** A create published a file and then found that its row
+  could not be stored. The row is built first now, as an update already did. That one is a fix for
+  `dev` too.
