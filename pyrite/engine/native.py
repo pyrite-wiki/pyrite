@@ -549,6 +549,9 @@ class NativeEngine:
             for row in health.get("kb_meta", []):
                 if row["finding"] == "ledger_without_entry":
                     left.append(f"{kb}: {row['finding']}: {row['name']}")
+        sound = [kb for kb in p["kb"] if (kb, "kb.yaml") not in files]
+        for kb, types in protocol_queries.behind(self._config, self._db, sound).items():
+            stale.append(f"{kb}: other_slots: {', '.join(types)}")
         unreadable = [{"kb": kb, "path": path} for kb, path in files]
         ok = not files and not stale
         return {"ok": ok, "unreadable": unreadable, "stale": [*stale, *left]}

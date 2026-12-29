@@ -206,6 +206,18 @@ def test_a_fault_in_a_kb_out_of_reach_is_not_told(engine, kbs):
     assert said["error_code"] == "KB_NOT_FOUND"
 
 
+def test_health_names_the_types_derived_under_other_slots(engine, kbs):
+    assert ask(engine, "index.health", {})["result"]["ok"]
+    path = kbs["open"] / "kb.yaml"
+    said = path.read_text()
+    path.write_text(said.replace("value: amount", "value: importance", 1))
+    assert path.read_text() != said
+    health = ask(engine, "index.health", {})["result"]
+    assert (health["ok"], health["stale"]) == (False, ["open: other_slots: deal"])
+    ask(engine, "index.sync", {})
+    assert ask(engine, "index.health", {})["result"]["ok"]
+
+
 @pytest.mark.parametrize("dry_run", [True, False])
 @pytest.mark.parametrize("value", [{"a": 1}, [1, {"b": 2}]], ids=["map", "list"])
 @pytest.mark.parametrize("field", ["date", "status", "summary", "coordinates", "priority"])
