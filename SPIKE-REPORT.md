@@ -19,7 +19,7 @@ with no database at all. An `Engine` is small enough to be worth having.
    whole operations. The ADR also leaves out a port nobody can do without: which KBs, types and
    slots there are.
 2. **The hard part of a second engine is not calling it, it is knowing when not to.** The adapter
-   is 1,660 lines. Perhaps 500 are translation. The rest finds the questions where fes2 uses the
+   is 1,680 lines. Perhaps 500 are translation. The rest finds the questions where fes2 uses the
    same word with another meaning and refuses them: `!=` on a missing field, a span with no start,
    an amount below a cent, the last day of `overlaps`.
 3. **Data, not code, carried most of the domain logic.** software-kb's 15 read tools became 935
@@ -164,6 +164,10 @@ Proposals, with wording. Nothing in `kb/adrs/` was edited.
 the meta records it was asked to make. A tool's locks, temporary files and tombstones live outside
 the KB."* fes2 leaves `.kb/.write.lock` and `.kb/.tmp/`, and a delete writes a record nobody asked
 for. Either forbid it or name the files; two tools on one KB must agree on the lock at least.
+Add to 4.3, which says a rename carries the ledger and not how: *"The ledger is copied under the new
+id, the entry's file moves, the old ledger is removed, in that order; a stop at any point may leave
+two copies and never none."* `copy_ledger` and `drop_ledger` in `pyrite/storage/meta_append.py` do
+it, with a test per stop.
 
 **ADR-0056 (protocols).**
 
@@ -227,11 +231,17 @@ and `if_hash`. Price: an edit with hooks is 44 ms instead of 15 (L15). Add an op
 when that hurts. (6) (a) and (b): a hash needs its algorithm's name, because the second engine uses
 another. (7) The clause tree as JSON, or its text. (8) Yes: a warning in the write's answer.
 
+Three rules the review of the line added (L38): *"A write that changed a file says whether it held a
+lock"*, because `if_hash` is only as strong as that, and Pyrite holds none outside a git work tree;
+*"What a request may be is the interface's to say: depth, the largest count, the bytes of an id, no
+`NaN`"*, or each engine fails on its own; *"A KB whose `kb.yaml` cannot be read refuses for itself, and
+an answer over several KBs says which it left out."*
+
 Also add: *"The answer to a write names what the engine may leave unsaid: which counts may be null,
 and whether it can show a write without making it."* and *"The surface places a path; the engine
 never says one outside the KB."*
 
-**ADR-0059 (the caller).** Right as designed, and the cheapest part to build: `session.py` is 89
+**ADR-0059 (the caller).** Right as designed, and the cheapest part to build: `session.py` is 137
 lines and one table. Three notes. `landing` was not tested across the interface: change sets work
 in the native engine and are not in the contract. A request with no caller must be refused, never
 read as the operator. And question 4's floor is right: keep the writer's own read-only check.
@@ -246,7 +256,8 @@ read as the operator. And question 4's floor is right: keep the writer's own rea
 | 9 | The plugin's tables in a file of their own | As recommended, and for `derived` tables too: then "native only" can go, because both engines leave them alone |
 | 10 | Option (i): per call, views filtered to the caller, triggers for writes, shadow rows for a change set, SQLite's authorizer refusing the rest. No SQL is parsed; opening it costs half a millisecond | (i). Its price: `ON CONFLICT` becomes a method, and no SQL join to entries (L12, L13) |
 
-Decision 5 should lose *"native engine only"*. Decision 7's in-memory second engine is not needed:
+New, from the review: *"Hooks run after the write is authorized and its request checked, never before.
+What a plugin is handed ends with the call."* Decision 5 should lose *"native engine only"*. Decision 7's in-memory second engine is not needed:
 fes2 is one, and found more.
 
 **ADR-0061 (conformance).** Add a level **Q** (protocol queries). Renumber O1, O3, O4 or say that
@@ -398,6 +409,9 @@ interface has no word for: whether a git lock was held, and symbolic links left 
    drops it, and the saved views (L17).
 6. A rename leaves `[[kb:id]]` in other KBs dangling and does not say so.
 7. A listing parses every listed file again to warn about `importance`: 3 ms an entry (L14).
+8. `pyrite create -f 'summary={"a": 1}'` writes the file, then answers "internal error ... what the
+   command did is unknown" (checked on `dev`). The row is built first here, as an update does, and
+   the create is refused with nothing written.
 
 **B. The protocol layer**, in this order: the plugin-method pin; registry, stamp and `temporal`;
 the parser and `--where`; slots in the extensions' metadata; `quantifiable`; the edge table with
