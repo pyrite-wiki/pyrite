@@ -61,3 +61,32 @@ The Postgres fixtures separate xdist workers by schema (`gw0`, `gw1`), so two
 `pytest -n` runs in one database drop each other's tables. Cost: twenty
 minutes, and doubt over the baseline's Postgres results. Each parallel part now
 gets its own database.
+
+## L8. "The surface's row" is not something another engine can produce
+
+A row a surface prints mixes what the file says with what Pyrite made up: `importance: 5` and
+`lifecycle: active` appear on entries that have neither, and only a single read says which are
+defaults (`derived`). A listing cannot tell. So two engines can agree on every file and still
+print different rows. The engine line carries a neutral record; the row is rendered above it.
+Listing rows should carry `derived` too, or stop inventing.
+
+## L9. The guards caught real mistakes in the new code
+
+Ten design guards failed on the first full run of the pinned tests. Three were right about faults:
+the engine's scan read files past the KB's link checks, a driver's text would have reached a
+caller, and an exception's `public_message` was read around the logger. Two were name clashes
+(`path` in a clause, `origin=` as an argument) and cost an hour of classifying. Guards keyed on a
+word need a cheap way to say "a different thing with this name".
+
+## L10. There is no error envelope to reuse below a surface
+
+The CLI, MCP and REST each build the envelope themselves, and the CLI's may not be imported by the
+others. The engine line needed a fourth. Invariant 8 (one envelope) wants one function that turns
+a `PyriteError` into the envelope, owned by `pyrite.exceptions`, with each surface adding only its
+own frame.
+
+## L11. An edge table is empty until somebody binds an edge
+
+Parity on this repository's KB (1,034 entries): `origin=wikilink` loses nothing, and `origin=all`
+adds nothing, because software-kb declares no reference field and no slots. The value is all in the
+extensions' declarations. Shipping the table first shows no user any change.

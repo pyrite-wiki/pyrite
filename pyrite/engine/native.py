@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -60,6 +61,23 @@ class NativeEngine:
         self._config = config
         self._db = db
         self._hooks = hooks
+
+    @classmethod
+    def over(cls, kbs: Mapping[str, Path], scratch: Path, *, hooks: bool = True) -> NativeEngine:
+        """An engine over KB folders alone: no config file, its index in ``scratch``."""
+        from ..config import KBConfig, PyriteConfig, Settings
+        from ..storage.database import PyriteDB
+        from ..storage.index import IndexManager
+
+        config = PyriteConfig(
+            knowledge_bases=[
+                KBConfig(name=name, path=path, kb_type=_kind_of(path)) for name, path in kbs.items()
+            ],
+            settings=Settings(index_path=scratch / "index.db", auto_embed=False),
+        )
+        db = PyriteDB(scratch / "index.db")
+        IndexManager(db, config).index_all()
+        return cls(config, db, hooks=hooks)
 
     def kb_names(self) -> list[str]:
         return [kb.name for kb in self._config.all_kbs()]
@@ -394,6 +412,12 @@ class NativeEngine:
             live_ids=self._db.backend.entry_ids_folding_like(p["id"], p["kb"]),
         )
         return {"record": written[0], "warnings": []}
+
+
+def _kind_of(root: Path) -> str:
+    """The KB's type as its own ``kb.yaml`` says it, which picks its plugin."""
+    given = load_yaml(KBFiles(root).read_bytes(root / "kb.yaml").decode()) or {}
+    return str(given.get("kb_type") or "generic")
 
 
 def _record_of_text(kb: str, text: str) -> dict[str, Any]:

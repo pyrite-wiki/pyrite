@@ -265,9 +265,11 @@ class Caller:
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any] | None) -> Caller:
-        if data is None:
-            return cls.operator()
-        grants = data.get("grants", {})
+        # A request with no caller is a bug in the surface that built it. Read
+        # as the operator, it would be the widest hole there is.
+        if data is None or "grants" not in data:
+            raise InvalidParameterError("A request names its `caller`, with its `grants`")
+        grants = data["grants"]
         return cls(
             acting=data.get("acting"),
             reach=data.get("reach", "network"),
