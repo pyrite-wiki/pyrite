@@ -1370,6 +1370,15 @@ class PluginRegistry:
                     )
         return results
 
+    def plugins_for_kb(self, kb_type: str = "") -> list[PyritePlugin]:
+        """The plugins active for this KB type, in discovery order."""
+        self.discover()
+        return [p for p in self._plugins.values() if self._plugin_matches_kb_type(p, kb_type)]
+
+    def conforming_hooks(self, plugin: PyritePlugin, hook_name: str) -> list[Callable]:
+        """One plugin's hooks for one point, as checked at registration."""
+        return list(self._conformance_for(plugin).hooks.get(hook_name, []))
+
     def get_hooks_for_kb(self, kb_type: str = "") -> dict[str, list[Callable]]:
         """Get lifecycle hooks scoped to a specific KB type.
 

@@ -4,6 +4,9 @@ import collections.abc
 import datetime
 import logging
 import math
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -761,6 +764,8 @@ class KBSchema:
         # validator returned by the registry already binds
         # (entry_type, fields, ctx), checked at registration, so there is no
         # signature fallback here.
+        if not _PLUGIN_VALIDATORS.get():
+            return {"valid": len(errors) == 0, "errors": errors, "warnings": warnings}
         try:
             from ..plugins import get_registry
 
@@ -775,6 +780,20 @@ class KBSchema:
             logger.warning("Schema validation failed for %s", entry_type, exc_info=True)
 
         return {"valid": len(errors) == 0, "errors": errors, "warnings": warnings}
+
+
+#: Off while an engine that never calls up is writing (``pyrite.engine.native``):
+#: its host runs the plugins' validators above the line.
+_PLUGIN_VALIDATORS: ContextVar[bool] = ContextVar("plugin_validators", default=True)
+
+
+@contextmanager
+def plugin_validators(run: bool) -> Iterator[None]:
+    token = _PLUGIN_VALIDATORS.set(run)
+    try:
+        yield
+    finally:
+        _PLUGIN_VALIDATORS.reset(token)
 
 
 #: Why a kb.yaml value is not returned in `kb_authored`: Pyrite's own text.

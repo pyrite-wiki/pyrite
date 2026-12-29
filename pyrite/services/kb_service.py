@@ -2395,7 +2395,6 @@ class KBService:
         must_be_declared: AbstractSet[str] = frozenset(),
         tool_label: str = "kb_create",
         dry_run: bool = False,
-        hooks: bool = True,
     ) -> WriteResult:
         """The one create pipeline: :meth:`_prepare`, then hooks, save, index, embed."""
         entry, warnings = self._prepare(
@@ -2413,8 +2412,7 @@ class KBService:
         )
         ctx = hook_ctx or self._hook_ctx(kb_name, kb_config, "create")
         prepared_id = entry.id
-        if hooks and not dry_run:
-            entry = self._run_hooks("before_save", entry, ctx)
+        entry = self._run_hooks("before_save", entry, ctx)
         # _prepare looked the id up once, and save_entry trusts that answer
         # (#135). A hook that changed the id is looked up again, or a create
         # would write a second file holding an id another file holds.
@@ -2469,8 +2467,7 @@ class KBService:
             ) from e
         if embed:
             self._auto_embed(entry.id, kb_name)
-        if hooks:
-            self._run_hooks("after_save", entry, ctx)
+        self._run_hooks("after_save", entry, ctx)
         return WriteResult(entry=entry, warnings=warnings)
 
     def create(
@@ -3231,7 +3228,6 @@ class KBService:
         precondition: Callable[[Entry, Path, bytes], Any] | None = None,
         must_be_declared: AbstractSet[str] = frozenset(),
         dry_run: bool = False,
-        hooks: bool = True,
     ) -> WriteResult:
         """The one update: the request as operations applied to the file's own
         bytes (ADR-0042; #955, B6 P3a).
@@ -3485,15 +3481,15 @@ class KBService:
                 # Fixed before the read: a retry that finds another status
                 # is refused by the hook, never re-planned (#1685).
                 extra["status_path"] = tuple(status_path)
-            if dry_run:
-                return WriteResult(entry=new_entry, warnings=warnings, preview=new_text)
             hook_ctx = self._hook_ctx(kb_name, kb_config, "update", extra)
             # A before_save hook may refuse (raise); its return value is
             # ignored and nothing it does reaches the file (decision 4). What
             # it changes in place is this write's index row, until the next
             # sync (P6 replaces that with an index-time derivation).
-            if hooks:
-                self._run_hooks("before_save", new_entry, hook_ctx)
+            self._run_hooks("before_save", new_entry, hook_ctx)
+            if dry_run:
+                # The rules above have refused what they refuse; nothing is written.
+                return WriteResult(entry=new_entry, warnings=warnings, preview=new_text)
             try:
                 row = self._index_mgr.row_for(
                     new_entry, kb_name, path, content_hash=content_hash(new_bytes)
@@ -3539,8 +3535,7 @@ class KBService:
         )
         self._index_published_row(repo, kb_name, row, path, new_bytes)
         self._auto_embed(new_entry.id, kb_name)
-        if hooks:
-            self._run_hooks("after_save", new_entry, hook_ctx)
+        self._run_hooks("after_save", new_entry, hook_ctx)
         return WriteResult(
             entry=new_entry,
             warnings=warnings,

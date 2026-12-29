@@ -22,10 +22,13 @@ from ..exceptions import (
     PyriteError,
     ValidationError,
 )
+from ..schema.kb_schema import plugin_validators
 from ..services import protocol_queries
 from ..services.acting import acting_as, local_process, read_grant
+from ..services.hook_runner import HookRunner
 from ..services.kb_service import KBService
 from ..services.search_service import SearchService
+from ..services.task_service import register_task_hooks
 from ..storage.errors import storage_error_from
 from ..storage.file_operations import Append, Remove, ReplaceBody, Set, Unset
 from ..storage.index import content_hash
@@ -51,19 +54,23 @@ _FOUND = ("snippet", "rank", "rrf_score", "similarity", "distance", "legs")
 
 
 class NativeEngine:
-    """``hooks=False`` leaves plugins out: the engine does not call up, and
-    ``host.Host`` runs them above the line."""
+    """``plugins=False``: the engine never calls up. Core's own rules (a task's
+    state machine) stay here; plugin hooks and validators are run above the
+    line by ``host.Host``, the same way for either engine."""
 
     name = "native"
 
-    def __init__(self, config: Any, db: Any, *, svc: KBService | None = None, hooks: bool = True):
+    def __init__(self, config: Any, db: Any, *, svc: KBService | None = None, plugins: bool = True):
         self._svc = svc or KBService(config, db)
         self._config = config
         self._db = db
-        self._hooks = hooks
+        self._plugins = plugins
+        if not plugins:
+            self._svc.hook_runner = HookRunner(plugin_registry=None)
+            register_task_hooks(self._svc.hook_runner)
 
     @classmethod
-    def over(cls, kbs: Mapping[str, Path], scratch: Path, *, hooks: bool = True) -> NativeEngine:
+    def over(cls, kbs: Mapping[str, Path], scratch: Path, *, plugins: bool = True) -> NativeEngine:
         """An engine over KB folders alone: no config file, its index in ``scratch``."""
         from ..config import KBConfig, PyriteConfig, Settings
         from ..storage.database import PyriteDB
@@ -77,7 +84,7 @@ class NativeEngine:
         )
         db = PyriteDB(scratch / "index.db")
         IndexManager(db, config).index_all()
-        return cls(config, db, hooks=hooks)
+        return cls(config, db, plugins=plugins)
 
     def kb_names(self) -> list[str]:
         return [kb.name for kb in self._config.all_kbs()]
@@ -97,6 +104,7 @@ class NativeEngine:
             local_process(caller.reach == "local"),
             acting_as(caller.acting),
             read_grant(lambda kb: readable is None or kb in readable),
+            plugin_validators(self._plugins),
         ):
             try:
                 answer: dict[str, Any] = method(params, None if readable is None else set(readable))
@@ -216,7 +224,6 @@ class NativeEngine:
             spec,
             allow_undeclared=bool(p.get("allow_undeclared")),
             dry_run=p["dry_run"],
-            hooks=self._hooks,
         )
         return self._written(result, p["kb"], p["dry_run"])
 
@@ -231,7 +238,6 @@ class NativeEngine:
             restrict=True,
             expected_hash=p["if_hash"],
             dry_run=p["dry_run"],
-            hooks=self._hooks,
         )
         return self._written(result, p["kb"], p["dry_run"])
 
