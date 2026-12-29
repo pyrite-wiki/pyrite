@@ -34,8 +34,8 @@ types:
 
 - **A declaration** names a whole field (`revision_log`), a key of every item
   of a list (`claims[].outcome`, only from the list's split list, below) or a
-  key of a mapping (`provenance.agent_confidence`). Nothing deeper. Write the list in block
-  style.
+  key of a mapping (`provenance.agent_confidence`). Nothing deeper. Write the
+  list in block style.
 - **`defaults`** is the merged defaults for the type, and every engine
   expands it to the same list, published as `defaults` in
   `conformance/meta-lists.json`. **Core's:** every type takes `created_at`,

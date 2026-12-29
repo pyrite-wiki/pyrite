@@ -2803,7 +2803,8 @@ item's `id`; one item set by path is matched by the item the write replaces,
 so `claims[-1]` is the last item, as the write reads it) and then by its
 `item_match_hash`: `sha256:` over the RFC 8785 canonical JSON of the value as
 YAML 1.2 core values, with every split-list key left out and, for a mapping,
-its declared sub-keys left out too, since a bounded read stripped them. It is not `value_hash` (ADR-0055 3.2): `value_hash`
+its declared sub-keys left out too, since a bounded read stripped them. It is
+not `value_hash` (ADR-0055 3.2): `value_hash`
 leaves out the closed split-list keys only and never reads `kb.yaml`
 (recorded decision 23); on a list's items the two are equal. No
 surface returns either hash in 0.27.2. The conformance vectors for

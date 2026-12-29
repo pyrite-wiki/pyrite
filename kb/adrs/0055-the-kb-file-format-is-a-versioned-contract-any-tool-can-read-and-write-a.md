@@ -656,7 +656,9 @@ key is not a format change: no content reader's reading changes.
    depend on what `kb.yaml` declares. Not covered: a whole field (`steps`),
    which its own rule governs (3a.2), and a mapping's sub-key
    (`provenance.agent_confidence`), whose records are restated when its hash
-   changes (3.2, rule 4). Each entry on a list is a check key that core or an extension schema
+   changes (3.2, rule 4).
+
+   Each entry on a list is a check key that core or an extension schema
    shows, with its reason:
    - `sources[].verified`, `verified_date`, `verified_by`, `confidence`: the
      verification fields of core's `Source` (`pyrite/schema/provenance.py:24-29`).
@@ -680,7 +682,7 @@ key is not a format change: no content reader's reading changes.
    attribution (`found_by` and `verified_by` included: a published correction
    says who found it). A list grows only by an amendment to this ADR, for a
    check key a schema shows. A plugin may add split lists for its own types'
-   lists, never to core's.
+   never-meta keys, never to core's.
    Core declares no source or claim split by default; the author declares it.
    **A declaration with an index or without `[]` is refused, by name.**
    `sources[0].verified` names one item, not every item, and
