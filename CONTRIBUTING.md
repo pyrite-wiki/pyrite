@@ -252,6 +252,9 @@ Text from a caught exception reaches a caller only through `outside_text` or
 that builds a message from `str(exc)` itself is refused by the pins guard
 [test_response_text_is_pyrites.py](tests/test_response_text_is_pyrites.py)
 (ADR-0052). Run `scripts/test-affected --run --pins` before pushing a storage change.
+A new `PyriteError` subclass changes the error-bodies golden. If its constructor
+needs more than a message, also add a builder for it to `_BUILDERS` in
+[error_bodies.py](tests/characterization/error_bodies.py).
 
 | Command | Module | Purpose |
 |---------|--------|---------|
@@ -1028,12 +1031,17 @@ and "it's in a local commit" has cost a round trip more than once.
    The template's lines are prompts: replace each with your answer. If your
    change removes or renames a key in JSON or YAML output, or changes an error's
    shape, say so in the body and add an entry to `docs/upgrading.md`: callers
-   match on those keys.
+   match on those keys. Run each command the entry gives on the old version and
+   the new one, and say what someone who has already upgraded should do.
    Open it as a **draft** right after your first push so CI starts; mark it
    ready when you think it is done. In the body, name any open PR that edits
    the same files, so the reviewer can order the two. For a bug that is a pattern
    (a null default, a parse), grep for the pattern and list the other sites in the
-   body, each fixed or out of scope. From a fork, name the upstream:
+   body, each fixed or out of scope. When you change a rule, grep for every
+   statement of it (docs, docstrings, error text, the conformance suite) and
+   change them together. If you claim "no differences from `dev`", list the input
+   shapes you compared and the ones you did not, such as a null key.
+   From a fork, name the upstream:
    `gh pr create --repo pyrite-wiki/pyrite --base dev --draft`. Review and
    merge are the maintainer's; you do not arm auto-merge. See "From a fork"
    below.
