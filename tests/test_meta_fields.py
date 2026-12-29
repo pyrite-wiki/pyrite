@@ -49,6 +49,7 @@ def test_split_lists_are_the_conformance_lists():
 
 
 def test_every_split_list_field_is_never_meta():
+    """Core's own two lists; a plugin may define one for any list in its types."""
     assert set(LISTS["split_lists"]) <= set(LISTS["never_meta"])
 
 
@@ -358,7 +359,9 @@ def test_the_whole_list_and_a_mappings_sub_key_stay_declarable():
 
 
 def test_a_plugins_split_list_is_the_one_its_list_is_judged_by(monkeypatch):
-    """A split list a plugin adds makes exactly its own keys declarable."""
+    """A split list a plugin defines makes exactly its own keys declarable, for
+    a list that is not never-meta too. No plugin hook exists yet, so the test
+    patches the constant."""
     monkeypatch.setitem(SPLIT_LISTS, "findings", ("note",))
     schema = _schema(["findings[].note", "findings[].text"], fields={"findings": {"type": "list"}})
     spec = meta_spec_for(schema, "claim_note")

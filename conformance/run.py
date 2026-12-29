@@ -98,6 +98,9 @@ class AdapterError(Exception):
 
 
 def load_meta_lists(path: Path) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
+    """The never-meta keys and the split lists. A split list may be for any
+    list, never-meta or not: core has two, and a plugin may define one for any
+    list in its own types, never for core's (3a.3)."""
     data = json.loads(path.read_text(encoding="utf-8"))
     never = data["never_meta"]
     splits = data["split_lists"]
@@ -106,8 +109,6 @@ def load_meta_lists(path: Path) -> tuple[frozenset[str], dict[str, frozenset[str
     if not isinstance(splits, dict):
         raise ValueError(f"{path}: split_lists must be an object")
     for field, keys in splits.items():
-        if field not in never:
-            raise ValueError(f"{path}: split list for {field!r}, which is not a never-meta key")
         if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
             raise ValueError(f"{path}: split_lists.{field} must be a list of strings")
     return frozenset(never), {f: frozenset(k) for f, k in splits.items()}
@@ -173,23 +174,26 @@ def declaration_refusal(
         segments.append(match)
     if any(m.group("index") for m in segments):
         return "indexed_path"  # sources[0].verified names one item, not every item
-    head = segments[0]
-    if head.group("name") not in never_meta:
-        if head.group("brackets") and len(segments) > 1:
-            return "not_on_split_list"  # steps[].done: a list with no split list (3a.3)
-        return None  # a whole field or a mapping's key: the author's declaration is trusted
-    if len(segments) == 1:
+    name, rest = segments[0].group("name"), segments[1:]
+    each = bool(segments[0].group("brackets"))
+    if name == "metadata":
+        return "not_a_declaration"  # the bag of custom fields, not a field
+    if name in never_meta and not rest:
         return "never_meta"  # a never-meta key whole (with or without [])
-    split = split_lists.get(head.group("name"), frozenset())
-    if not split:
-        return "not_on_split_list"
-    if not head.group("brackets"):
+    if not rest:
+        return "not_a_declaration" if each else None  # steps[] is no field; steps is one
+    split = split_lists.get(name, frozenset())
+    if not each and split:
         return "needs_brackets"  # claims.outcome: a key of a list read as a mapping
-    if len(segments) != 2 or segments[1].group("brackets"):
-        return "not_on_split_list"
-    if segments[1].group("name") not in split:
-        return "not_on_split_list"
-    return None
+    if any(m.group("brackets") for m in segments[:-1]):  # a key of a list's items
+        if each and len(rest) == 1 and not rest[0].group("brackets") and rest[0]["name"] in split:
+            return None
+        return "not_on_split_list"  # sources[].url, steps[].done, review.steps[].done
+    if name in never_meta:
+        return "not_on_split_list"  # links.relation: a never-meta field's key
+    if len(rest) > 1 or rest[0].group("brackets"):
+        return "not_a_declaration"  # nothing deeper than field[].key or field.key
+    return None  # a mapping's key: the author's declaration is trusted
 
 
 # --------------------------------------------------------------------------

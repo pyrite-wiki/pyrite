@@ -895,6 +895,19 @@ def test_a_level_the_suite_does_not_run_is_a_usage_error(level, message):
         ("steps[0].done", "indexed_path"),
         ("steps", None),
         ("sources[].vérifié", "not_on_split_list"),
+        # A list below the top level is still a list; nothing deeper than
+        # `field[].key` or `field.key` is a declaration (round 2 of #3022).
+        ("review.steps[].done", "not_on_split_list"),
+        ("metadata.review.steps[].done", "not_on_split_list"),
+        ("steps[]", "not_a_declaration"),
+        ("metadata.steps[]", "not_a_declaration"),
+        ("review.steps[]", "not_a_declaration"),
+        ("review.agent.note", "not_a_declaration"),
+        # `metadata` is the bag of custom fields, not a field (one prefix folds).
+        ("metadata.metadata.steps[].done", "not_a_declaration"),
+        ("metadata.metadata.steps", "not_a_declaration"),
+        ("metadata", "not_a_declaration"),
+        ("metadata[].note", "not_a_declaration"),
         ("2nd_pass", "unparsable"),
     ],
 )
@@ -902,6 +915,46 @@ def test_the_runner_refuses_declarations_as_adr_0055_does(declaration, expected)
     runner = _load_runner()
     never, splits = runner.load_meta_lists(SUITE / "meta-lists.json")
     assert runner.declaration_refusal(declaration, never, splits) == expected
+
+
+def _lists_file(tmp_path, **split_lists):
+    data = json.loads((SUITE / "meta-lists.json").read_text(encoding="utf-8"))
+    data["split_lists"].update(split_lists)
+    path = tmp_path / "meta-lists.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("declaration", "expected"),
+    [
+        ("findings[].note", None),
+        ("metadata.findings[].note", None),
+        ("findings", None),  # whole: its own rule (3a.2), split list or not
+        ("findings[].text", "not_on_split_list"),
+        ("findings[].note.detail", "not_on_split_list"),
+        ("findings[0].note", "indexed_path"),
+        ("findings.note", "needs_brackets"),
+        ("findings[]", "not_a_declaration"),
+        ("steps[].note", "not_on_split_list"),  # another list gains nothing
+        ("sources[].verified", None),
+        ("sources[].note", "not_on_split_list"),
+    ],
+)
+def test_the_runner_takes_a_split_list_for_a_list_that_is_not_never_meta(
+    tmp_path, declaration, expected
+):
+    """A plugin may define a split list for any list in its own types, never-meta
+    or not (3a.3, the maintainer's decision on #3022), so the runner reads one."""
+    runner = _load_runner()
+    never, splits = runner.load_meta_lists(_lists_file(tmp_path, findings=["note"]))
+    assert runner.declaration_refusal(declaration, never, splits) == expected
+
+
+@pytest.mark.parametrize("keys", ["note", [1], None])
+def test_the_runner_still_refuses_a_malformed_split_list(tmp_path, keys):
+    with pytest.raises(ValueError, match="split_lists.findings must be a list of strings"):
+        _load_runner().load_meta_lists(_lists_file(tmp_path, findings=keys))
 
 
 def test_every_fixture_has_both_manifests_and_every_manifest_a_fixture():
