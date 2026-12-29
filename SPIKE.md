@@ -6,6 +6,11 @@ from `origin/dev` at `06f7bef`. The evidence is the code; the product is `SPIKE-
 
 After a restart: read this file, `LESSONS.md`, then `git log --oneline origin/dev..`.
 
+**The brief.** The revision agreed by the maintainer on 2026-12-29. The first commit on this
+branch (`17d3a70`) was written against an earlier draft; what the revision changed is in S1, S5
+and "Tests changed". That commit was also pushed before the git hooks were installed in this
+checkout. They are installed now and stay on.
+
 ## Status
 
 | # | Item | State | Evidence |
@@ -20,6 +25,8 @@ After a restart: read this file, `LESSONS.md`, then `git log --oneline origin/de
 - Conformance, Pyrite's CLI adapter, L0+: 235 passed, 12 known gaps, 0 failed, 1m40s wall.
 - Conformance, fes2 `3e96491` through its own adapter, L0+: 222 passed, 10 failed
   (3 `pin` not implemented; 7 `rebuild/*:meta`), 3.7s wall.
+  The seven `rebuild` failures are what fes2's open PR #61 is meant to fix: not findings of this
+  spike.
 - fes2 is built here with `cargo build --release -p fes2 --no-default-features` (no semantic
   search: the ONNX runtime host is not reachable from this container).
 - What surfaces and extensions call today (AST count over `pyrite/cli`, `pyrite/server`,
@@ -50,12 +57,14 @@ has not seen my reasoning tries to break it.
 
 Each: options, evidence, choice, cost to reverse.
 
-**S1. Where the engine line goes.** (a) ADR-0058's four ports *below* `KBService` (entry files,
-index, meta, lock); (b) one coarse operation table *around* `KBService`. A Rust engine's write is
-one atomic operation that locks, hashes, splices, publishes, appends meta and indexes; it cannot
-offer those as separate ports without giving up what makes it correct. So (b) is the line two
-engines can share, and (a) is at most the inside of the native one. **Choice: (b).** Reversal: the
-native engine is a facade, so dropping it costs only the facade.
+**S1. Where the engine line goes.** Start from ADR-0058's four ports (entry files, index, meta,
+lock). Options: (a) callers hold the four ports and compose a write from them; (b) the four ports
+group the operations, but a write is *one* operation that locks, checks, splices, publishes and
+indexes. Hypothesis to test by building both: the native engine can be split as (a), and a Rust
+engine cannot, because its write does all of it atomically. **Working choice: every operation is
+named by its port (`entry.write`, `index.query`, `meta.append`, ...), and each is whole by
+itself.** The lock port is built last, and only if something needs it. Reversal: cheap; the native
+engine is a facade.
 
 **S2. The interface is data.** Options: a Python ABC with ~50 typed methods; or a table of
 operations `{name, verb, params, result}` called as `session.call(op, params)`, with thin typed
@@ -72,7 +81,7 @@ of `entry`. Once a slot can bind another field (`statusable: {status: stage}`), 
 carry it: reads return the column as the file's `status`. **Choice: a table each**, and measure
 whether that costs anything. Reversal: cheap, behind the operators.
 
-**S5. Rust transport.** CLI per call, `fes serve --socket`, or bindings. Decide after measuring
+**S5. Rust transport.** Start from fes2's own `scripts/conformance-adapter.py` (CLI). CLI per call, `fes serve --socket`, or bindings. Decide after measuring
 the first two; bindings need a crate change in fes2 and are described, not built.
 
 ## Open questions for Mark
@@ -84,8 +93,12 @@ the first two; bindings need a crate change in fes2 and are described, not built
 
 ## Tests changed because they pin a detail the design replaces
 
+Old behaviour, new behaviour, and why, per test. Existing vectors under `conformance/` are never
+edited.
+
 None yet.
 
 ## Access
 
-Nothing refused so far. Other ecosystem repositories are private and are not used here.
+Pyrite: read and push work. fes2: read works; push not tried yet (if refused, Rust changes go to
+`spike/fes2-patches/`). Other ecosystem repositories are private and are not used here.
