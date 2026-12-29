@@ -309,65 +309,24 @@ class SQLiteBackend(BaseBackend):
         if lifecycle:
             sql += " AND e.lifecycle = ?"
             params.append(lifecycle)
-        elif not include_archived:
-            sql += " AND COALESCE(e.lifecycle, 'active') != 'archived'"
-        if kb_name:
-            sql += " AND e.kb_name = ?"
-            params.append(kb_name)
-        if kb_names is not None:
-            names = list(kb_names)
-            if names:
-                sql += f" AND e.kb_name IN ({','.join('?' * len(names))})"
-                params.extend(names)
-            else:
-                sql += " AND 0"
-        if entry_type:
-            sql += " AND e.entry_type = ?"
-            params.append(entry_type)
-        if entry_types:
-            # The #627 include-set: every listed type is kept, an OR over the
-            # names. The single-type flag and a repeated `--type` are one set
-            # by the time the service gets here.
-            sql += f" AND e.entry_type IN ({','.join('?' * len(entry_types))})"
-            params.extend(entry_types)
-        if exclude_types:
-            sql += f" AND e.entry_type NOT IN ({','.join('?' * len(exclude_types))})"
-            params.extend(exclude_types)
-        if date_from:
-            sql += " AND e.date >= ?"
-            params.append(date_from)
-        if date_to:
-            sql += " AND e.date <= ?"
-            params.append(date_to)
-        if tags:
-            tag_placeholders = ",".join(["?"] * len(tags))
-            # By (id, kb_name): an id is unique within one KB only, so an id
-            # alone matched another KB's entry's tags.
-            sql += f"""
-                AND (e.id, e.kb_name) IN (
-                    SELECT et.entry_id, et.kb_name FROM entry_tag et
-                    JOIN tag t ON et.tag_id = t.id
-                    WHERE t.name IN ({tag_placeholders})
-                    GROUP BY et.entry_id, et.kb_name
-                    HAVING COUNT(DISTINCT t.name) = ?
-                )
-            """
-            params.extend(tags)
-            params.append(len(tags))
-        if fips:
-            sql += " AND e.fips = ?"
-            params.append(fips)
-        if state:
-            sql += " AND e.state = ?"
-            params.append(state)
-        if status:
-            from .. import effective_status
-
-            keys = effective_status.derived_done_keys(self._session, kb_name, kb_names)
-            sql += f" AND {effective_status.status_sql('e.', keys, params)} = ?"
-            params.append(status)
-        if non_empty:
-            sql += NON_EMPTY_SQL
+        where, filter_params, _ = self._semantic_filter_sql(
+            # An explicit lifecycle replaces the default archive exclusion.
+            include_archived=include_archived or bool(lifecycle),
+            kb_name=kb_name,
+            kb_names=kb_names,
+            entry_type=entry_type,
+            entry_types=entry_types,
+            exclude_types=exclude_types,
+            tags=tags,
+            date_from=date_from,
+            date_to=date_to,
+            fips=fips,
+            state=state,
+            status=status,
+            non_empty=non_empty,
+        )
+        sql += where
+        params.extend(filter_params)
         sql += " ORDER BY rank LIMIT ? OFFSET ?"
         params.extend([limit, offset])
         with self._raw_cursor() as cur:
@@ -691,10 +650,6 @@ class SQLiteBackend(BaseBackend):
     ) -> tuple[str, list[Any], bool]:
         """Build the WHERE fragment shared by the semantic leg and ``search``.
 
-        Deliberately mirrors the predicates in :meth:`search` one for one — the
-        two legs are fused, so any divergence is a filter the caller asked for
-        and did not get.
-
         Returns ``(sql, params, selective)``. ``selective`` says whether any
         *caller-supplied* filter is present; the archived exclusion does not
         count, because it is the default on both legs and putting its subquery
@@ -761,7 +716,7 @@ class SQLiteBackend(BaseBackend):
         if status:
             from .. import effective_status
 
-            keys = effective_status.derived_done_keys(self._session, kb_name)
+            keys = effective_status.derived_done_keys(self._session, kb_name, kb_names)
             sql += f" AND {effective_status.status_sql('e.', keys, params)} = ?"
             params.append(status)
         if non_empty:

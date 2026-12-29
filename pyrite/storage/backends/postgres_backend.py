@@ -14,7 +14,7 @@ import logging
 import os
 import sys
 import threading
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import URL, make_url
@@ -367,6 +367,89 @@ class PostgresBackend(BaseBackend):
         parts, whatever ``query`` is (``plainto_tsquery`` has no column filters)."""
         return list(KEYWORD_SEARCHED_PARTS)
 
+    def _filter_sql(
+        self,
+        params: dict[str, Any],
+        *,
+        prefix: Literal["", "sem_"],
+        include_archived: bool,
+        kb_name: str | None,
+        kb_names: set[str] | list[str] | None,
+        entry_type: str | None,
+        entry_types: list[str] | None,
+        exclude_types: list[str] | None,
+        tags: list[str] | None,
+        date_from: str | None,
+        date_to: str | None,
+        fips: str | None,
+        state: str | None,
+        status: str | None,
+        non_empty: bool,
+    ) -> str:
+        """Bind the filters shared by keyword and semantic search against entry e."""
+
+        def bind_list(name: str, values: list[str]) -> str:
+            keys = [f"{prefix}{name}_{i}" for i in range(len(values))]
+            params.update(zip(keys, values, strict=True))
+            return ",".join(f":{key}" for key in keys)
+
+        sql = ""
+        if not include_archived:
+            sql += " AND COALESCE(e.lifecycle, 'active') != 'archived'"
+        if kb_name:
+            sql += " AND e.kb_name = :kb_name"
+            params["kb_name"] = kb_name
+        if kb_names is not None:
+            names = list(kb_names)
+            if names:
+                sql += " AND e.kb_name = ANY(:kb_names)"
+                params["kb_names"] = names
+            else:
+                sql += " AND FALSE"
+        if entry_type:
+            sql += " AND e.entry_type = :entry_type"
+            params["entry_type"] = entry_type
+        if entry_types:
+            sql += f" AND e.entry_type IN ({bind_list('type', entry_types)})"
+        if exclude_types:
+            sql += f" AND e.entry_type NOT IN ({bind_list('ex_type', exclude_types)})"
+        if date_from:
+            sql += " AND e.date >= :date_from"
+            params["date_from"] = date_from
+        if date_to:
+            sql += " AND e.date <= :date_to"
+            params["date_to"] = date_to
+        if tags:
+            tag_placeholders = bind_list("tag", tags)
+            params[f"{prefix}tag_count"] = len(tags)
+            # By (id, kb_name): an id is unique within one KB only, so an id
+            # alone matched another KB's entry's tags.
+            sql += f"""
+                AND (e.id, e.kb_name) IN (
+                    SELECT et.entry_id, et.kb_name FROM entry_tag et
+                    JOIN tag t ON et.tag_id = t.id
+                    WHERE t.name IN ({tag_placeholders})
+                    GROUP BY et.entry_id, et.kb_name
+                    HAVING COUNT(DISTINCT t.name) = :{prefix}tag_count
+                )
+            """
+        if fips:
+            sql += " AND e.fips = :fips"
+            params["fips"] = fips
+        if state:
+            sql += " AND e.state = :state"
+            params["state"] = state
+        if status:
+            # The effective status, as the sqlite backend applies it.
+            from .. import effective_status
+
+            keys = effective_status.derived_done_keys(self._session, kb_name, kb_names)
+            sql += f" AND {effective_status.status_sql('e.', keys, params)} = :status"
+            params["status"] = status
+        if non_empty:
+            sql += NON_EMPTY_SQL
+        return sql
+
     def search(
         self,
         query: str,
@@ -407,73 +490,23 @@ class PostgresBackend(BaseBackend):
         if lifecycle:
             sql += " AND e.lifecycle = :lifecycle"
             params["lifecycle"] = lifecycle
-        elif not include_archived:
-            sql += " AND COALESCE(e.lifecycle, 'active') != 'archived'"
-
-        if kb_name:
-            sql += " AND e.kb_name = :kb_name"
-            params["kb_name"] = kb_name
-        if kb_names is not None:
-            names = list(kb_names)
-            if names:
-                sql += " AND e.kb_name = ANY(:kb_names)"
-                params["kb_names"] = names
-            else:
-                sql += " AND FALSE"
-        if entry_type:
-            sql += " AND e.entry_type = :entry_type"
-            params["entry_type"] = entry_type
-        if entry_types:
-            # The #627 include-set, as the sqlite leg applies it.
-            type_keys = [f"type_{i}" for i in range(len(entry_types))]
-            for key, value in zip(type_keys, entry_types, strict=True):
-                params[key] = value
-            sql += " AND e.entry_type IN (" + ",".join(f":{key}" for key in type_keys) + ")"
-        if exclude_types:
-            ex_keys = [f"ex_type_{i}" for i in range(len(exclude_types))]
-            for key, value in zip(ex_keys, exclude_types, strict=True):
-                params[key] = value
-            sql += " AND e.entry_type NOT IN (" + ",".join(f":{key}" for key in ex_keys) + ")"
-        if date_from:
-            sql += " AND e.date >= :date_from"
-            params["date_from"] = date_from
-        if date_to:
-            sql += " AND e.date <= :date_to"
-            params["date_to"] = date_to
-        if tags:
-            tag_params = {}
-            for i, t in enumerate(tags):
-                tag_params[f"tag_{i}"] = t
-            tag_placeholders = ", ".join(f":tag_{i}" for i in range(len(tags)))
-            # By (id, kb_name): an id is unique within one KB only, so an id
-            # alone matched another KB's entry's tags.
-            sql += f"""
-                AND (e.id, e.kb_name) IN (
-                    SELECT et.entry_id, et.kb_name FROM entry_tag et
-                    JOIN tag t ON et.tag_id = t.id
-                    WHERE t.name IN ({tag_placeholders})
-                    GROUP BY et.entry_id, et.kb_name
-                    HAVING COUNT(DISTINCT t.name) = :tag_count
-                )
-            """
-            params.update(tag_params)
-            params["tag_count"] = len(tags)
-        if fips:
-            sql += " AND e.fips = :fips"
-            params["fips"] = fips
-        if state:
-            sql += " AND e.state = :state"
-            params["state"] = state
-        if status:
-            # The effective status, as the sqlite backend applies it.
-            from .. import effective_status
-
-            keys = effective_status.derived_done_keys(self._session, kb_name)
-            sql += f" AND {effective_status.status_sql('e.', keys, params)} = :status"
-            params["status"] = status
-        if non_empty:
-            sql += NON_EMPTY_SQL
-
+        sql += self._filter_sql(
+            params,
+            prefix="",
+            include_archived=include_archived or bool(lifecycle),
+            kb_name=kb_name,
+            kb_names=kb_names,
+            entry_type=entry_type,
+            entry_types=entry_types,
+            exclude_types=exclude_types,
+            tags=tags,
+            date_from=date_from,
+            date_to=date_to,
+            fips=fips,
+            state=state,
+            status=status,
+            non_empty=non_empty,
+        )
         sql += " ORDER BY rank DESC LIMIT :limit OFFSET :offset"
         params["limit"] = limit
         params["offset"] = offset
@@ -571,10 +604,8 @@ class PostgresBackend(BaseBackend):
         Unlike sqlite-vec there is no separate KNN budget to escalate: every
         predicate, the similarity floor included, goes into the same ``WHERE`` as
         the distance ordering, so ``LIMIT`` applies after filtering and cannot
-        under-return. The predicates below mirror
-        :meth:`SQLiteBackend._semantic_filter_sql` one for one — the two
-        backends must return the same rows for the same call — and every value
-        is bound, never interpolated.
+        under-return. Both search paths bind their common predicates in
+        :meth:`_filter_sql`.
         """
         vec_str = "[" + ",".join(str(v) for v in embedding) + "]"
         sql = """
@@ -583,73 +614,23 @@ class PostgresBackend(BaseBackend):
             WHERE e.embedding IS NOT NULL
         """
         params: dict[str, Any] = {"vec": vec_str}
-        if not include_archived:
-            # Character for character the predicate ``search`` uses on this
-            # backend (see the keyword leg above): an archived entry must not
-            # enter a fused result via the vector side (#56).
-            sql += " AND COALESCE(e.lifecycle, 'active') != 'archived'"
-        if kb_name:
-            sql += " AND e.kb_name = :kb_name"
-            params["kb_name"] = kb_name
-        if kb_names is not None:
-            # The caller's readable set, as the keyword leg applies it (#668).
-            names = list(kb_names)
-            if names:
-                sql += " AND e.kb_name = ANY(:kb_names)"
-                params["kb_names"] = names
-            else:
-                sql += " AND FALSE"
-        if entry_type:
-            sql += " AND e.entry_type = :entry_type"
-            params["entry_type"] = entry_type
-        if entry_types:
-            # The #627 include-set, as the sqlite leg applies it.
-            type_keys = [f"sem_type_{i}" for i in range(len(entry_types))]
-            params.update(dict(zip(type_keys, entry_types, strict=True)))
-            sql += " AND e.entry_type IN (" + ",".join(f":{key}" for key in type_keys) + ")"
-        if exclude_types:
-            ex_keys = [f"sem_ex_type_{i}" for i in range(len(exclude_types))]
-            params.update(dict(zip(ex_keys, exclude_types, strict=True)))
-            sql += " AND e.entry_type NOT IN (" + ",".join(f":{key}" for key in ex_keys) + ")"
-        if date_from:
-            sql += " AND e.date >= :date_from"
-            params["date_from"] = date_from
-        if date_to:
-            sql += " AND e.date <= :date_to"
-            params["date_to"] = date_to
-        if tags:
-            tag_keys = []
-            for i, tag in enumerate(tags):
-                key = f"sem_tag_{i}"
-                tag_keys.append(f":{key}")
-                params[key] = tag
-            # By (id, kb_name): an id is unique within one KB only, so an id
-            # alone matched another KB's entry's tags.
-            sql += f"""
-                AND (e.id, e.kb_name) IN (
-                    SELECT et.entry_id, et.kb_name FROM entry_tag et
-                    JOIN tag t ON et.tag_id = t.id
-                    WHERE t.name IN ({",".join(tag_keys)})
-                    GROUP BY et.entry_id, et.kb_name
-                    HAVING COUNT(DISTINCT t.name) = :sem_tag_count
-                )
-            """
-            params["sem_tag_count"] = len(tags)
-        if fips:
-            sql += " AND e.fips = :fips"
-            params["fips"] = fips
-        if state:
-            sql += " AND e.state = :state"
-            params["state"] = state
-        if status:
-            # The effective status, as the sqlite backend applies it.
-            from .. import effective_status
-
-            keys = effective_status.derived_done_keys(self._session, kb_name)
-            sql += f" AND {effective_status.status_sql('e.', keys, params)} = :status"
-            params["status"] = status
-        if non_empty:
-            sql += NON_EMPTY_SQL
+        sql += self._filter_sql(
+            params,
+            prefix="sem_",
+            include_archived=include_archived,
+            kb_name=kb_name,
+            kb_names=kb_names,
+            entry_type=entry_type,
+            entry_types=entry_types,
+            exclude_types=exclude_types,
+            tags=tags,
+            date_from=date_from,
+            date_to=date_to,
+            fips=fips,
+            state=state,
+            status=status,
+            non_empty=non_empty,
+        )
         # The similarity floor belongs in the WHERE, not in a Python filter
         # after the fact: applied post-LIMIT it culls rows the LIMIT already
         # paid for and under-returns, where sqlite escalates its k instead. One
