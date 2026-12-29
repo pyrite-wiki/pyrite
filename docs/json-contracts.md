@@ -2724,7 +2724,7 @@ types:
   claim_note:
     meta_fields:
     - revision_log        # a whole field
-    - claims[].outcome    # a key of every item of a list
+    - claims[].outcome    # a key of every item of a list, on its split list
     - claims[].checked
     - review.agent_note   # a key of a mapping
 ```
@@ -2744,12 +2744,17 @@ effect and the defaults it left out. A writer name (`checkpoints`, `reviews`,
 ambiguous. A never-meta key (`id`,
 `type`, `title`, `body`, `links`, `tags`, `date`, `status`, `summary`,
 `sources`, `claims`, `corrections`, `aliases`, `assignee`, `assigned_at`,
-`lifecycle`, `_schema_version`) cannot be declared whole; a sub-key of one only
-if it is on that field's split list (`sources[]`: `verified`, `verified_date`,
-`verified_by`, `archive_url`, `confidence`; `claims[]`: `outcome`, `checked`,
-`read`, `found_by`, `verified_by`; every other never-meta field: none). An
+`lifecycle`, `_schema_version`) cannot be declared whole. A key of a list's
+items can be declared only if it is on that field's split list (`sources[]`:
+`verified`, `verified_date`, `verified_by`, `archive_url`, `confidence`;
+`claims[]`: `outcome`, `checked`, `read`, `found_by`, `verified_by`; every other
+list, never-meta or not: none, so `steps[].done` is refused, #3021). A plugin
+may define a split list for any list in its own types, never for one of
+core's; no plugin hook exists yet, so today no plugin list has one. An
 index (`sources[0].verified`, `claims[-1].outcome`, `claims[ 0 ].outcome`) or a
-missing `[]` (`claims.outcome`) is refused with the `[]` spelling; a bracket
+missing `[]` (`claims.outcome`) is refused. The message gives the `[]` spelling
+only where the list has a split list; for one that has none (`steps[0].done`,
+`steps.done`) it says so and suggests no spelling. A bracket
 that is not an index (`claims[abc].outcome`) cannot be read. `metadata` itself
 (whole, or `metadata[].x`) is refused: it is the bag of custom fields, so
 declare the field inside it (`metadata.review` or `review`). Checks run on
@@ -2803,11 +2808,11 @@ matched by its record key (a source's `url`, else its `title`; any other
 item's `id`; one item set by path is matched by the item the write replaces,
 so `claims[-1]` is the last item, as the write reads it) and then by its
 `item_match_hash`: `sha256:` over the RFC 8785 canonical JSON of the value as
-YAML 1.2 core values, with every split-list key left out and, for a mapping or
-a list that is not never-meta, its declared sub-keys left out too, since a
-bounded read stripped them. It is not `value_hash` (ADR-0055 3.2): `value_hash`
+YAML 1.2 core values, with every split-list key left out and, for a mapping,
+its declared sub-keys left out too, since a bounded read stripped them. It is
+not `value_hash` (ADR-0055 3.2): `value_hash`
 leaves out the closed split-list keys only and never reads `kb.yaml`
-(recorded decision 23); on `claims` and `sources` the two are equal. No
+(recorded decision 23); on a list's items the two are equal. No
 surface returns either hash in 0.27.2. The conformance vectors for
 `value_hash` are `conformance/meta/hash/` (#2597):
 

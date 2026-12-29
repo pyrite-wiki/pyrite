@@ -1,8 +1,8 @@
 """``pyrite kb meta move`` and ``inline``: declared meta out of the files, and back (#2571).
 
 ADR-0055 3a.7, phase 3. ``move`` takes the values a KB has declared meta
-(its effective ``meta_fields``: whole fields, and ``field[].sub`` /
-``field.sub`` keys, the never-meta fields' only on their closed split lists)
+(its effective ``meta_fields``: whole fields, ``field[].sub`` keys, only ever
+on the field's closed split list, and a mapping's ``field.sub`` keys)
 out of the entry files and appends them to the entries' ledgers under
 ``.kb/meta/`` (``storage.meta_append``, the one writer). ``inline`` writes the
 current ledger values back into the files. Neither runs on its own: no
@@ -23,11 +23,11 @@ another spelling, ``metadata.k`` or an alias, is reported, not moved). Never:
   no longer carries it, only leaves the file (a run that stopped between its
   append and its rewrite, finished).
 
-**Restating.** On a field with no closed split list an item's
-``value_hash`` covers every key, so a move that takes another sub-key out
-changes it. The records that still give that item's values are appended
-again under the new hash, each ``supersedes`` the one it restates (which
-then reads as history), so no earlier move goes stale; ``inline --field``
+**Restating.** A mapping's ``value_hash`` covers every key (a list item's
+leaves out its split list, so no move changes it), so a move that takes
+another sub-key out changes it. The records that still give the mapping's
+values are appended again under the new hash, each ``supersedes`` the one it
+restates (which then reads as history), so no earlier move goes stale; ``inline --field``
 does the same when it puts some back, and restates the sub-keys it leaves
 of a record it writes back in part (ADR-0055 3.2, ruling 2 of 2026-12-20).
 
@@ -715,11 +715,12 @@ def _restated(
     """The records that give an item's (or a mapping's) values now, restated
     under ``digest``, each superseding the one it restates (B3).
 
-    On a field with no closed split list the hash covers every key, so a
-    move that takes another sub-key out changes it, and the records written
-    before would read as stale. Each such record is appended again with the
-    hash the item will have (:func:`_restate`). ``value_hash`` stays exactly
-    ADR-0055's."""
+    A mapping's hash covers every key, so a move that takes another sub-key
+    out changes it, and the records written before would read as stale. Each
+    such record is appended again with the hash the mapping will have
+    (:func:`_restate`). A list item's hash leaves its split list out, so an
+    attached record already has ``digest`` and nothing is restated.
+    ``value_hash`` stays exactly ADR-0055's."""
     out: list[dict[str, Any]] = []
     for rid, got in attached.items():
         if got.get("field") != name or got.get("index") != index or "subs" not in got:
@@ -1024,13 +1025,12 @@ def _restated_after_inline(
 
     - a record this run retires that still gives sub-keys it does not write
       back (``inline --field``): the rest, as a new record (ruling 2);
-    - on a field with no closed split list, a record that gives another
-      sub-key of an item this run writes to: the item's hash changes (B3's
-      rule, run the other way).
+    - a record that gives another sub-key of a mapping this run writes to:
+      the mapping's hash changes (B3's rule, run the other way).
 
     A run that stopped after rewriting the file and before appending (S-1)
     left the file holding values the ledger gives equal (``done_paths``), and
-    on such a field every record about that item reads as stale. For an item
+    every record about such a mapping reads as stale. For an item or mapping
     with such a value, the records that attach once the values back are
     taken out of the read (``back``) count as giving it, so the re-run
     restates them and the item's other values read again. A sub-key the file

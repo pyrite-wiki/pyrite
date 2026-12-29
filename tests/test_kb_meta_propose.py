@@ -576,8 +576,8 @@ SHAPES = [
         "task",
         {
             "status_change_log": "default",
-            "status_change_log[].from": "undecided",
-            "status_change_log[].to": "undecided",
+            "status_change_log[].from": "refused",
+            "status_change_log[].to": "refused",
         },
         ["status_change_log"],
         [],

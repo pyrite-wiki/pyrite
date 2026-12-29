@@ -63,12 +63,12 @@ the entries, never the entries.
 
 A fixed list of keys can never be meta. Beyond that list, the KB author
 decides where the line between content and meta falls, in `kb.yaml`; core and
-plugins only give defaults. A never-meta field can be split only by a closed
-list of check sub-keys (a source's `verified`, a claim's `outcome`): the
-citation or the assertion stays in the file, and those checks may go to
-`.kb/meta/`. A record about an item or a field carries the hash of the value
-it checked, so a record about a value that has since changed reads as stale,
-never as current.
+plugins only give defaults. A list's items, never-meta or not, can be split
+only by its closed list of check sub-keys (a source's `verified`, a claim's
+`outcome`; most lists have none): the citation or the assertion stays in the
+file, and those checks may go to `.kb/meta/`. A record about an item or a
+field carries the hash of the value it checked, so a record about a value
+that has since changed reads as stale, never as current.
 
 **Every meta behaviour is opt-in.** A KB that declares no `meta_fields`
 behaves exactly as today: no read, write, file or result shape changes for a
@@ -107,6 +107,15 @@ maintainer's three rulings on #2653 (rules 5 to 7): a record's `data` keeps
 the YAML number kind (`value_hash` unchanged); `move` leaves a field spelled
 twice alone and reports `spelled_twice`; a writer name never matches a
 frontmatter key.
+
+**Amended 2026-12-29** (sections 3a.3 and 3.2, rule 4), on the maintainer's
+decision on #3021: a sub-key of **any** list's items may be declared meta only
+if it is on that field's split list. Until then the rule was written for the
+never-meta fields alone, so `steps[].done` could be read as allowed. Restating
+records (rule 4) is therefore needed for a mapping's sub-keys only. On the
+maintainer's decision on #3022 the same day, a plugin may define a split list
+for any list in its own types, not only for their never-meta keys, and never
+for one of core's (3a.3).
 
 ## Context
 
@@ -227,8 +236,8 @@ loses meta records about the entries, never the entries; a KB with no
 `.kb/meta/` is a complete, valid KB, and every content reader reads it the
 same. The invariant holds because the declaration is bounded by two closed
 lists, not independently of it: the never-meta list (3a.2) says which fields
-can never be declared meta whole, and each never-meta field's split list
-(3a.3) says which of its sub-keys may be declared meta, empty for most. A
+can never be declared meta whole, and each list's split list (3a.3) says
+which sub-keys of its items may be declared meta, none for most. A
 declaration naming anything outside those bounds is refused, after it is
 resolved to its canonical key (3a.5), and the conformance suite checks every
 fixture's declarations against both lists (decision 8.2, L0). Within those
@@ -238,8 +247,8 @@ leaves the file only by the explicit conversion (3a.7, phase 3).
 **Where the line falls is declared**, never inferred from a value's shape
 (decision 3a): core and plugins declare defaults for what their own
 automation writes, and the KB author's `kb.yaml` governs, taking the
-defaults, naming its own list, or splitting a never-meta field by one of the
-sub-keys its split list allows.
+defaults, naming its own list, or splitting a list by one of the sub-keys its
+split list allows.
 
 **On a KB that has opted in, Pyrite's own automation writes new meta beside
 the file, not into frontmatter**, once read support exists. On a KB that has
@@ -457,15 +466,16 @@ by name.
         supersede itself) is history: it attaches to nothing, gives no value,
         and is **never stale**, though its `value_hash` no longer matches the
         item. Only the superseding record is read as current. A conversion
-        that changes an item's hash (on a field with no closed split list,
+        that changes a mapping's hash (a mapping has no split list, so
         moving or writing back one sub-key changes it) restates every record
-        that still gives that item's values under the new hash, superseding
-        the old one, so no record goes stale for it. A record keyed to an
-        item that gives no declared sub-key (a `challenge` or `comment` with
-        `data.item_id`), or a `target: field:<name>` record about a whole
-        mapping, is not restated and reads as stale after such a change: a
-        writer of those records (#2570, #2591) restates them under the same
-        rule if it changes an item's hash.
+        that still gives that mapping's values under the new hash,
+        superseding the old one, so no record goes stale for it. A list
+        item's hash never changes this way: only keys on its field's split
+        list may be declared (3a.3), and the hash leaves those out. A
+        `target: field:<name>` record about a whole mapping, which gives no
+        declared sub-key, is not restated and reads as stale after such a
+        change: a writer of those records (#2570, #2591) restates them under
+        the same rule if it changes a mapping's hash.
      5. **A value keeps its number kind** (#2653, N4). The values a record
         holds in `data` (`data.value`, and a moved sub-key's value) keep the
         YAML number kind of the value they came from: a writer writes a float
@@ -628,19 +638,36 @@ key is not a format change: no content reader's reading changes.
    spelling is the field path writes already take (`sources[0].verified`,
    `pyrite/utils/field_path.py`), with `[]` for "every item"; the same parser
    reads it, extended with `[]` for declarations only, so a refusal and a
-   write cannot read one path two ways. **For a never-meta field, a sub-key
-   may be declared meta only if it is on that field's split list:**
+   write cannot read one path two ways. **For any list, never-meta or not, a
+   sub-key of its items (`field[].key`) may be declared meta only if it is on
+   that field's split list** (amended 2026-12-29, #3021):
 
-   | Never-meta field | Split list (the only sub-keys that may be declared meta) |
+   | Field | Split list (the only sub-keys that may be declared meta) |
    |---|---|
    | `sources[]` | `verified`, `verified_date`, `verified_by`, `archive_url`, `confidence` |
    | `claims[]` | `outcome`, `checked`, `read`, `found_by`, `verified_by` |
-   | every other never-meta field (`links`, `tags`, `aliases`, `corrections`, `title`, `status`, and the rest of 3a.2, and a plugin's additions) | none |
+   | every other never-meta field of core (`links`, `tags`, `aliases`, `corrections`, `title`, `status`, and the rest of 3a.2) | none |
+   | every other list of core or of a KB (`steps`, `status_change_log`) | none |
+   | a list in a plugin's own types, never-meta or not | what the plugin defines; none today, because no plugin hook exists yet |
+
+   **Plugins.** A plugin may define a split list for any list in its own
+   types, never-meta or not, and never for one of core's. No plugin hook
+   exists yet, so today no plugin list has one, and every sub-key of a
+   plugin's list is refused.
 
    A declaration naming any other sub-key of a never-meta field
-   (`sources[].url`, `links[].relation`, `corrections[].why`, `tags[]`) is
-   refused with a validation error naming the path and the field's split
-   list. Each entry on a list is a check key that core or an extension schema
+   (`sources[].url`, `links[].relation`, `corrections[].why`, `tags[]`), or
+   any sub-key of a list with no split list (`steps[].done`), is refused with
+   a validation error naming the path and the field's split list, or saying
+   it has none. **Why every list:** `value_hash` leaves out the split-list
+   keys and nothing else (3.2), so on a list without one, moving a declared
+   sub-key would change the item's hash, and a record's `value_hash` would
+   depend on what `kb.yaml` declares. Not covered: a whole field (`steps`),
+   which its own rule governs (3a.2), and a mapping's sub-key
+   (`provenance.agent_confidence`), whose records are restated when its hash
+   changes (3.2, rule 4).
+
+   Each entry on a list is a check key that core or an extension schema
    shows, with its reason:
    - `sources[].verified`, `verified_date`, `verified_by`, `confidence`: the
      verification fields of core's `Source` (`pyrite/schema/provenance.py:24-29`).
@@ -663,14 +690,15 @@ key is not a format change: no content reader's reading changes.
    source; and every key of a correction, which is published text with its
    attribution (`found_by` and `verified_by` included: a published correction
    says who found it). A list grows only by an amendment to this ADR, for a
-   check key a schema shows. A plugin may add split lists for its own types'
-   never-meta keys, never to core's.
+   check key a schema shows; a plugin's lists are the plugin's (above).
    Core declares no source or claim split by default; the author declares it.
    **A declaration with an index or without `[]` is refused, by name.**
    `sources[0].verified` names one item, not every item, and
    `claims.outcome` names a key of a list as if it were a mapping; each is
-   refused with a validation error that names the path and gives the `[]`
-   spelling (`sources[].verified`).
+   refused with a validation error that names the path. The error gives the
+   `[]` spelling (`sources[].verified`) only for a list that has a split list.
+   For one that has none (`steps[0].done`, `steps.done`) it says so instead,
+   because `steps[].done` is refused too.
    **One machine-readable copy of the lists.** The never-meta keys (3a.2) and
    the split lists live as one JSON file, `conformance/meta-lists.json`
    (`{"never_meta": [...], "split_lists": {"sources": [...], "claims":
@@ -683,10 +711,10 @@ key is not a format change: no content reader's reading changes.
    and `source_ref`) and the item by its key:
    - for `sources`, `source_ref`: the source's `url` as written, or its
      `title` when it has no `url`;
-   - for any other list with a non-empty split list (`claims`, or a plugin's
-     declared `x[].y`), `data.item_id`: the item's own `id:`.
-   Fields whose split list is empty (`corrections`, `links`, `tags`,
-   `aliases`) never carry split meta, so they need no record key. A
+   - for any other list with a split list (`claims`, or one a plugin defines
+     one for, 3a.3), `data.item_id`: the item's own `id:`.
+   Fields with no split list (`corrections`, `links`, `tags`, `aliases`,
+   `steps`) never carry split meta, so they need no record key. A
    correction has no `id:` in ADR-0047's shape and needs none.
    The record also carries the item's position (`data.source_index`,
    `data.claim_index`) to order a rebuild; the position is never the key.
@@ -1467,6 +1495,9 @@ findings:
     sub-key of a never-meta field is refused, and L0 checks every fixture's
     declarations against the lists. Decision 1's invariant holds because of
     the closed lists, not independently of the declaration.
+    **Widened 2026-12-29** (#3021, #3022): the rule holds for every list,
+    never-meta or not, and a plugin may define a split list for any list in
+    its own types, never for one of core's (3a.3).
 21. **Writing back a bounded read** (X2). A whole-field update of a field that
     has declared meta sub-keys preserves those sub-keys, matching items by
     their record key (`source_ref` for a source, `item_id` for any other
@@ -1662,8 +1693,9 @@ Written as the passage the docs will carry; its claims are the suite's levels.
    with it deleted, and L1 passes with `.kb/meta/` absent without an error.
 3. A `kb.yaml` that declares a never-meta key whole, or a sub-key off that
    field's split list (`sources[].url`, `corrections[].why`), in any spelling,
-   is refused, naming the key; one that declares `sources[].verified` reads,
-   and a conversion moves only that sub-key.
+   is refused, naming the key, and so is one that declares a sub-key of a
+   list with no split list (`steps[].done`); one that declares
+   `sources[].verified` reads, and a conversion moves only that sub-key.
 4. The outside-reader check is equal before and after every operation in the
    L2 table, and across an upgrade from the oldest fixture in
    `tests/fixtures/user-kbs/`. An upgrade of a fixture is: install the

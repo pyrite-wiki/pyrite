@@ -1,15 +1,15 @@
 {
-  "description": "An item with no key (a source with neither url nor title, an item with no id) and two items equal in key and value_hash cannot be named by a record: their sub-keys stay in the file and each is listed as skipped with its reason; the other items move (ADR-0055 3a.4; #2571).",
+  "description": "An item with no key (a source with neither url nor title, a claim with no id) and two items equal in key and value_hash cannot be named by a record: their sub-keys stay in the file and each is listed as skipped with its reason; the other items move (ADR-0055 3a.4; #2571).",
   "input": {
-    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsources:\n  - quote: no key at all\n    verified: false\n  - url: https://example.org/twin\n    verified: true\n  - url: https://example.org/twin\n    verified: true\n  - url: https://example.org/one\n    verified: true\nsteps:\n  - text: no id\n    done: true\n---\nThe river rose.\n",
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsources:\n  - quote: no key at all\n    verified: false\n  - url: https://example.org/twin\n    verified: true\n  - url: https://example.org/twin\n    verified: true\n  - url: https://example.org/one\n    verified: true\nclaims:\n  - value: no id\n    outcome: verified\n---\nThe river rose.\n",
     "declared": [
       "sources[].verified",
-      "steps[].done"
+      "claims[].outcome"
     ],
     "ledger": ""
   },
   "expected": {
-    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsources:\n  - quote: no key at all\n    verified: false\n  - url: https://example.org/twin\n    verified: true\n  - url: https://example.org/twin\n    verified: true\n  - url: https://example.org/one\nsteps:\n  - text: no id\n    done: true\n---\nThe river rose.\n",
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsources:\n  - quote: no key at all\n    verified: false\n  - url: https://example.org/twin\n    verified: true\n  - url: https://example.org/twin\n    verified: true\n  - url: https://example.org/one\nclaims:\n  - value: no id\n    outcome: verified\n---\nThe river rose.\n",
     "records": [
       {
         "kind": "verification",
@@ -37,7 +37,7 @@
         "reason": "duplicate"
       },
       {
-        "field": "steps[0]",
+        "field": "claims[0]",
         "reason": "no_key"
       }
     ],

@@ -49,6 +49,7 @@ def test_split_lists_are_the_conformance_lists():
 
 
 def test_every_split_list_field_is_never_meta():
+    """Core's own two lists; a plugin may define one for any list in its types."""
     assert set(LISTS["split_lists"]) <= set(LISTS["never_meta"])
 
 
@@ -185,23 +186,15 @@ def test_value_hash_ignores_kb_yaml_declarations():
     assert value_hash("review", review) == _sha('{"agent_note":"ok","score":3}')
 
 
-def test_item_match_hash_leaves_out_the_declared_sub_keys_too():
-    """The write-back comparison (`item_match_hash`) leaves out the closed
-    split list and the type's declared sub-keys: on a field with no split
-    list it differs from `value_hash`, on `claims` it is the same."""
+def test_item_match_hash_leaves_out_a_mappings_declared_sub_keys_too():
+    """The write-back comparison (`item_match_hash`) leaves out a mapping's
+    declared sub-keys, where it differs from `value_hash`; of a list's item
+    it leaves out the closed split list, and the two are equal (#3021)."""
     spec = meta_spec_for(
-        _schema(
-            ["findings[].note", "review.agent_note", "claims[].outcome"],
-            fields={"findings": {"type": "list"}},
-        ),
+        _schema(["review.agent_note", "claims[].outcome"]),
         "claim_note",
     )
     assert spec is not None
-    assert spec.item_match_keys("findings") == ("note",)
-    finding = {"id": "f1", "text": "x", "note": "n"}
-    assert item_match_hash(finding, spec.item_match_keys("findings")) == _sha(
-        '{"id":"f1","text":"x"}'
-    )
     review = {"score": 3, "agent_note": "ok"}
     assert item_match_hash(review, spec.map_match_keys("review")) == _sha('{"score":3}')
     claim = {"id": "k1", "value": "7", "outcome": "verified", "checked": "2026-12-01"}
@@ -307,6 +300,82 @@ def test_an_index_or_a_missing_brackets_is_refused_with_the_bracket_spelling(pat
     assert path in error["message"] and spelling in error["message"]
 
 
+#: Every spelling of a sub-key of a list that has no split list (#3021), the
+#: list declared in `fields` (`steps`, `findings`) or not. An alias
+#: (`stages`) and the `metadata.` prefix name the field they spell (3a.5);
+#: letter case is not folded, so `Sources` is not `sources`.
+NO_SPLIT_LIST = [
+    ("steps[].done", "steps"),
+    ("findings[].note", "findings"),
+    ("undeclared[].note", "undeclared"),
+    ("status_change_log[].from", "status_change_log"),
+    ("steps[].verified", "steps"),
+    ("évaluation[].note", "évaluation"),
+    (" steps[].done ", "steps"),
+    ("metadata.steps[].done", "steps"),
+    ("stages[].done", "steps"),
+    ("Steps[].done", "Steps"),
+    ("Sources[].verified", "Sources"),
+    ("steps[0].done", "steps"),
+    ("steps[-1].done", "steps"),
+    ("steps[ 0 ].done", "steps"),
+    ("stages[0].done", "steps"),
+    ("steps.done", "steps"),
+    ("stages.done", "steps"),
+    ("metadata.steps.done", "steps"),
+]
+
+
+@pytest.mark.parametrize(("path", "field"), NO_SPLIT_LIST)
+def test_a_sub_key_of_a_list_without_a_split_list_is_refused(path, field):
+    """#3021, ADR-0055 3a.3: a list's sub-key may be declared only on the
+    field's split list, so what `kb.yaml` declares never moves a `value_hash`.
+    Refused by name and ignored; the type's other declarations stand."""
+    schema = _schema(
+        [path, "revision_log"],
+        fields={"steps": {"type": "list"}, "findings": {"type": "list"}},
+        aliases={"stages": "steps"},
+    )
+    spec = meta_spec_for(schema, "claim_note")
+    assert spec is not None
+    assert (spec.whole, spec.item_subkeys, spec.map_subkeys) == ({"revision_log"}, {}, {})
+    (finding,) = meta_fields_findings(schema)
+    assert finding["severity"] == "error"
+    message = finding["message"].removeprefix("Type 'claim_note': meta_fields: ")
+    assert message.startswith(f"`{path.strip()}`"), message  # the path as written opens it
+    assert f"`{field}` has no split list" in message
+    assert "declare it" not in message, message  # no spelling of it would be accepted
+
+
+@pytest.mark.control(reason="whole fields and mapping sub-keys stay as they are (#3021)")
+def test_the_whole_list_and_a_mappings_sub_key_stay_declarable():
+    schema = _schema(
+        ["steps", "review.agent_note"],
+        fields={"steps": {"type": "list"}, "review": {"type": "object"}},
+    )
+    spec = meta_spec_for(schema, "claim_note")
+    assert spec is not None and not meta_fields_findings(schema)
+    assert (spec.whole, spec.map_subkeys) == ({"steps"}, {"review": ("agent_note",)})
+
+
+def test_a_plugins_split_list_is_the_one_its_list_is_judged_by(monkeypatch):
+    """A split list a plugin defines makes exactly its own keys declarable, for
+    a list that is not never-meta too. No plugin hook exists yet, so the test
+    patches the constant."""
+    monkeypatch.setitem(SPLIT_LISTS, "findings", ("note",))
+    schema = _schema(["findings[].note", "findings[].text"], fields={"findings": {"type": "list"}})
+    spec = meta_spec_for(schema, "claim_note")
+    assert spec is not None and spec.item_subkeys == {"findings": ("note",)}
+    (error,) = meta_fields_findings(schema)
+    assert "`findings[].text` cannot be declared meta" in error["message"]
+    assert error["message"].endswith("on its split list may be: `note`; ignored")
+    (spelled,) = meta_fields_findings(_schema(["findings[0].note"]))
+    assert "declare it as `findings[].note`" in spelled["message"]
+    item = {"id": "f1", "note": "n"}
+    assert value_hash("findings", item) == _sha('{"id":"f1"}')
+    assert spec.item_match_keys("findings") == ("note",)
+
+
 def test_checks_run_on_the_canonical_key():
     schema = _schema(["metadata.status", "headline"], aliases={"headline": "title"})
     assert meta_spec_for(schema, "claim_note") is None
@@ -327,6 +396,7 @@ def test_a_mapping_sub_key_on_an_undeclared_field_is_reported():
     assert spec is not None and spec.map_subkeys == {"checks": ("score",)}
     (warning,) = [f for f in meta_fields_findings(schema) if f["severity"] == "warning"]
     assert "`checks.score`" in warning["message"] and "`checks[].score`" in warning["message"]
+    assert "`checks[].score` is refused" in warning["message"]  # not offered as the way on (#3021)
     declared = _schema(["checks.score"], fields={"checks": {"type": "object"}})
     assert not meta_fields_findings(declared)
 
