@@ -21,7 +21,8 @@
         "data": {
           "source_key": "review_note",
           "shape": "value",
-          "value": "checked twice"
+          "value": "checked twice",
+          "moved": true
         }
       },
       {
@@ -32,7 +33,8 @@
           "value": {
             "at": "2026-01-02T03:04:05Z",
             "to": "draft"
-          }
+          },
+          "moved": true
         }
       },
       {
@@ -44,7 +46,8 @@
           "source_key": "sources",
           "source_index": 0,
           "verified": true,
-          "verified_date": "2026-02-01"
+          "verified_date": "2026-02-01",
+          "moved": true
         }
       },
       {
@@ -55,7 +58,8 @@
         "data": {
           "source_key": "sources",
           "source_index": 1,
-          "verified": false
+          "verified": false,
+          "moved": true
         }
       },
       {
@@ -64,7 +68,8 @@
         "value_hash": "sha256:c803b373db7c0b1fcc73367ef38cf71aefcfc186ec2d3a06d6606bd259553845",
         "data": {
           "source_key": "provenance",
-          "agent_confidence": 0.8
+          "agent_confidence": 0.8,
+          "moved": true
         }
       },
       {
@@ -75,7 +80,8 @@
           "source_key": "claims",
           "claim_index": 0,
           "item_id": "k1",
-          "outcome": "verified"
+          "outcome": "verified",
+          "moved": true
         }
       }
     ],

@@ -20,7 +20,8 @@
           "value": {
             "from": "todo",
             "to": "in_progress"
-          }
+          },
+          "moved": true
         }
       },
       {
@@ -31,7 +32,8 @@
           "value": {
             "from": "in_progress",
             "to": "done"
-          }
+          },
+          "moved": true
         }
       },
       {
@@ -42,7 +44,8 @@
           "shape": "value",
           "value": {
             "model": "m-1"
-          }
+          },
+          "moved": true
         }
       }
     ],

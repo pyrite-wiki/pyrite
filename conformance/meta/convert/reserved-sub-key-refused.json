@@ -1,0 +1,30 @@
+{
+  "description": "A record keeps a mapping's sub-keys at the top level of its data, beside its own keys, so source_key, restore and moved are reserved names (ADR-0055 3.2, rule 9; meta-lists.json, reserved_sub_keys): a declaration of a mapping's sub-key with one of them is refused and ignored. The three values stay in the file, the hash covers them, and the type's other declaration, on the same mapping, still moves (#3029).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  agent: glm\n  moved: yesterday\n  restore: no\n  source_key: s-1\n---\nThe river rose.\n",
+    "declared": [
+      "review.moved",
+      "review.agent",
+      "review.restore",
+      "review.source_key"
+    ],
+    "ledger": ""
+  },
+  "expected": {
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  moved: yesterday\n  restore: no\n  source_key: s-1\n---\nThe river rose.\n",
+    "records": [
+      {
+        "kind": "verification",
+        "target": "field:review",
+        "value_hash": "sha256:4f52c7bcddcd03616bdc8c54ff3c4dc9ca081648cb47ca0364c5962a5cbf8548",
+        "data": {
+          "source_key": "review",
+          "agent": "glm",
+          "moved": true
+        }
+      }
+    ],
+    "skipped": [],
+    "kept": []
+  }
+}

@@ -22,6 +22,7 @@
     "sources": ["verified", "verified_date", "verified_by", "archive_url", "confidence"],
     "claims": ["outcome", "checked", "read", "found_by", "verified_by"]
   },
+  "reserved_sub_keys": ["source_key", "restore", "moved"],
   "defaults": {
     "every_type": ["created_at", "updated_at", "reviews", "qa_assessments"],
     "types": {

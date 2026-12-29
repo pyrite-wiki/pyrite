@@ -1,0 +1,35 @@
+{
+  "description": "A moved record (data.moved: true) carries values the file held; its ts and author say when and by what they were moved, not that anyone checked them then (ADR-0055 3.2, rule 8). It rebuilds as any other record does: r-1 (moved) and r-3 (a real check) attach to the same source, the later line wins for verified, and verified_date still comes from r-1. r-2 is the second source's moved record, whose false stays false. r-4 is a whole field's moved record. No reader takes moved as a value (#3028).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsources:\n  - url: https://example.org/report\n    title: Field report\n  - title: Notebook\n---\nThe river rose.\n",
+    "declared": [
+      "review_note",
+      "sources[].verified",
+      "sources[].verified_date"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:sources\",\"note\":\"\",\"value_hash\":\"sha256:35179c463cbde476905c797d80e1f922e75801636d6588813149326f56a2fac4\",\"source_ref\":\"https://example.org/report\",\"data\":{\"source_key\":\"sources\",\"source_index\":0,\"verified\":false,\"verified_date\":\"2026-01-02\",\"moved\":true}}\n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:sources\",\"note\":\"\",\"value_hash\":\"sha256:69fd3b8a48760218b93ea003ce0d2202666c05595699531fe6d184a2b8237dc2\",\"source_ref\":\"Notebook\",\"data\":{\"source_key\":\"sources\",\"source_index\":1,\"verified\":false,\"moved\":true}}\n{\"id\":\"r-3\",\"ts\":\"2026-02-03T10:00:00Z\",\"author\":\"checker\",\"kind\":\"verification\",\"target\":\"field:sources\",\"note\":\"read the report\",\"value_hash\":\"sha256:35179c463cbde476905c797d80e1f922e75801636d6588813149326f56a2fac4\",\"source_ref\":\"https://example.org/report\",\"data\":{\"source_key\":\"sources\",\"source_index\":0,\"verified\":true}}\n{\"id\":\"r-4\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"review_note\",\"shape\":\"value\",\"value\":\"checked twice\",\"moved\":true}}\n"
+  },
+  "expected": {
+    "fields": {
+      "review_note": "checked twice",
+      "sources": [
+        {
+          "verified": true,
+          "verified_date": "2026-01-02"
+        },
+        {
+          "verified": false
+        }
+      ]
+    },
+    "unknown": [
+      "sources[1].verified_date"
+    ],
+    "current": [],
+    "history": [],
+    "stale": [],
+    "orphaned": [],
+    "duplicates": [],
+    "both": []
+  }
+}

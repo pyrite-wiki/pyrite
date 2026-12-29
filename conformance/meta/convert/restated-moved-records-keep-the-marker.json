@@ -1,0 +1,72 @@
+{
+  "description": "Taking note out of the mapping changes its hash, so the records about it are restated (ADR-0055 3.2, rule 4). A restated record carries data.moved: true if and only if the record it restates is a moved one (rule 8): r-1 was moved before the marker existed and is known by its author and kind; r-2 carries the marker, written by another implementation's conversion; r-3 is a person's check of the same mapping and r-4 a work_log with a verdict, and neither gains it. The move's own record carries it (#3028).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  note: fine\n---\nThe river rose.\n",
+    "declared": [
+      "review.agent",
+      "review.level",
+      "review.note"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:review\",\"note\":\"\",\"value_hash\":\"sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924\",\"data\":{\"source_key\":\"review\",\"agent\":\"glm\"}}\n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"another implementation\",\"kind\":\"verification\",\"target\":\"field:review\",\"note\":\"\",\"value_hash\":\"sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924\",\"data\":{\"source_key\":\"review\",\"level\":\"low\",\"moved\":true}}\n{\"id\":\"r-3\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"ana\",\"kind\":\"verification\",\"target\":\"field:review\",\"note\":\"read it again\",\"value_hash\":\"sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924\",\"data\":{\"source_key\":\"review\",\"agent\":\"opus\"}}\n{\"id\":\"r-4\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"work_log\",\"target\":\"field:review\",\"note\":\"\",\"value_hash\":\"sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924\",\"verdict\":\"noted\",\"data\":{\"source_key\":\"review\",\"level\":\"high\"}}\n"
+  },
+  "expected": {
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n---\nThe river rose.\n",
+    "records": [
+      {
+        "kind": "verification",
+        "target": "field:review",
+        "value_hash": "sha256:c803b373db7c0b1fcc73367ef38cf71aefcfc186ec2d3a06d6606bd259553845",
+        "supersedes": "r-1",
+        "data": {
+          "source_key": "review",
+          "agent": "glm",
+          "moved": true
+        }
+      },
+      {
+        "kind": "verification",
+        "target": "field:review",
+        "value_hash": "sha256:c803b373db7c0b1fcc73367ef38cf71aefcfc186ec2d3a06d6606bd259553845",
+        "supersedes": "r-2",
+        "data": {
+          "source_key": "review",
+          "level": "low",
+          "moved": true
+        }
+      },
+      {
+        "kind": "verification",
+        "target": "field:review",
+        "value_hash": "sha256:c803b373db7c0b1fcc73367ef38cf71aefcfc186ec2d3a06d6606bd259553845",
+        "supersedes": "r-3",
+        "data": {
+          "source_key": "review",
+          "agent": "opus"
+        }
+      },
+      {
+        "kind": "work_log",
+        "target": "field:review",
+        "value_hash": "sha256:c803b373db7c0b1fcc73367ef38cf71aefcfc186ec2d3a06d6606bd259553845",
+        "verdict": "noted",
+        "supersedes": "r-4",
+        "data": {
+          "source_key": "review",
+          "level": "high"
+        }
+      },
+      {
+        "kind": "verification",
+        "target": "field:review",
+        "value_hash": "sha256:c803b373db7c0b1fcc73367ef38cf71aefcfc186ec2d3a06d6606bd259553845",
+        "data": {
+          "source_key": "review",
+          "note": "fine",
+          "moved": true
+        }
+      }
+    ],
+    "skipped": [],
+    "kept": []
+  }
+}

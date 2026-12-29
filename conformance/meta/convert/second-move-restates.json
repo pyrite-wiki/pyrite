@@ -18,7 +18,8 @@
         "supersedes": "r-1",
         "data": {
           "source_key": "provenance",
-          "agent_confidence": 0.8
+          "agent_confidence": 0.8,
+          "moved": true
         }
       },
       {
@@ -27,7 +28,8 @@
         "value_hash": "sha256:c803b373db7c0b1fcc73367ef38cf71aefcfc186ec2d3a06d6606bd259553845",
         "data": {
           "source_key": "provenance",
-          "reviewer": "bo"
+          "reviewer": "bo",
+          "moved": true
         }
       }
     ],

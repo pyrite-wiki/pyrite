@@ -21,7 +21,8 @@
         "data": {
           "source_key": "sources",
           "source_index": 0,
-          "verified_date": "2026-02-01"
+          "verified_date": "2026-02-01",
+          "moved": true
         }
       }
     ],
