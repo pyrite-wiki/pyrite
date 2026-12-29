@@ -37,3 +37,20 @@ def test_a_record_carries_no_absolute_path(engine):
     for row in rows(engine):
         root = str(engine._config.get_kb(row["kb_name"]).path)
         assert not to_record(row, root=root)["path"].startswith("/")
+
+
+def test_a_types_own_fields_are_fields_wherever_a_row_spells_them():
+    """A read spells `author_id` beside `status`; a listing keeps it in the bag."""
+    row = {
+        "id": "a",
+        "kb_name": "k",
+        "entry_type": "writeup",
+        "title": "A",
+        "metadata": {"mood": "calm"},
+        "author_id": "ann",
+        "writeup_type": "essay",
+        "derived": {"writeup_type": "essay"},
+    }
+    record = to_record(row)
+    assert record["fields"] == {"mood": "calm", "author_id": "ann"}
+    assert to_row(record) == row

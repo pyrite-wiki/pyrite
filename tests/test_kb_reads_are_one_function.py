@@ -87,6 +87,14 @@ WHOLE_MODULES = frozenset(
 )
 
 DECIDED_INSIDE: dict[Site, Entry] = {
+    ("pyrite/engine/__main__.py", "kbs_in"): (
+        {"path.exists": 2, "path.iterdir": 1},
+        "the operator's own command line names the folder; which of its folders are KBs",
+    ),
+    ("pyrite/engine/native.py", "_kind_of"): (
+        {"KBFiles.read_bytes": 1},
+        "the `kb_type` of a KB opened by folder alone, read through KBFiles.read_bytes",
+    ),
     ("pyrite/engine/native.py", "NativeEngine._entry_scan"): (
         {"KBFiles.read_bytes": 1},
         "the engine's scan: names the repository listed, read through KBFiles.read_bytes",
@@ -820,7 +828,7 @@ LOCAL_ONLY: dict[Site, Entry] = {
 }
 
 SIZES = {
-    "DECIDED_INSIDE": 69,
+    "DECIDED_INSIDE": 71,
     "SAME_ANSWER": 26,
     "NOT_A_KB_FILE": 72,
     "LOCAL_ONLY": 7,

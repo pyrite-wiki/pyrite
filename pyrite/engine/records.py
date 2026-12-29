@@ -66,6 +66,12 @@ def to_record(row: Mapping[str, Any], *, root: str | None = None) -> dict[str, A
         if value is not None and value != [] and value != "" and key not in derived:
             fields[key] = value
     fields.update(bag if isinstance(bag, dict) else {})
+    # A read of one entry spells its type's own fields beside the promoted
+    # ones; a listing keeps them in the bag. Either way they are its fields.
+    for key, value in row.items():
+        known = key in _NOT_FIELDS or key in PROMOTED or key in LISTS or key in derived
+        if not known and value is not None:
+            fields[key] = value
     record = {
         "kb": row["kb_name"],
         "id": row["id"],
