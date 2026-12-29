@@ -41,7 +41,7 @@ import os
 import re
 import secrets
 import stat
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
@@ -280,19 +280,14 @@ def drop_ledger(kb_root: Path, entry_id: str, *, copied_to: str) -> None:
     """Remove ``entry_id``'s ledger: the last step of a rename. What was
     appended to it since the copy is copied first, under its lock; an append
     that waits for the lock is refused (``_append_bytes``), so none is lost."""
-    if not _held(kb_root, entry_id):
-        return
-    with _folder(kb_root, ledger_name(entry_id)) as (folder, leaf):
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(folder._p(leaf), flags, **folder._at(leaf))
-        try:
-            if fcntl is not None:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-            _carry(kb_root, _held(kb_root, entry_id), copied_to, _held(kb_root, copied_to))
-            folder.unlink(leaf)
-        finally:
-            os.close(fd)
+
+    def last(folder: Any, leaf: str) -> None:
+        _carry(kb_root, _held(kb_root, entry_id), copied_to, _held(kb_root, copied_to))
+        folder.unlink(leaf)
         folder.fsync()
+
+    if _held(kb_root, entry_id):
+        _append_bytes(kb_root, ledger_name(entry_id), b"", last)
 
 
 #: How often an append re-tries a ledger that another writer made, or
@@ -307,7 +302,13 @@ def _folder(kb_root: Path, name: str, **more: Any) -> AbstractContextManager[tup
     return KBFiles(kb_root).folder(Path(*META_DIR, name), named=True, ledger=True, **more)
 
 
-def _append_bytes(kb_root: Path, name: str, payload: bytes) -> None:
+def _append_bytes(
+    kb_root: Path,
+    name: str,
+    payload: bytes,
+    then: Callable[[Any, str], None] | None = None,
+) -> None:
+    """The one append. ``then`` is what else is done under the ledger's lock."""
     from ..utils.kb_files import KBFileOutsideRootError, KBFiles
 
     nofollow = getattr(os, "O_NOFOLLOW", 0)
@@ -372,6 +373,8 @@ def _append_bytes(kb_root: Path, name: str, payload: bytes) -> None:
                     while view:
                         view = view[os.write(fd, view) :]
                     os.fsync(fd)
+                    if then is not None:
+                        then(folder, leaf)
                 finally:
                     if fcntl is not None:
                         fcntl.flock(fd, fcntl.LOCK_UN)
