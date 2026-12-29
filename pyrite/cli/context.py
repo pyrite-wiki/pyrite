@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import os
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -39,6 +40,12 @@ def __getattr__(name: str) -> Any:
         globals()[name] = val
         return val
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def on_engine() -> str | None:
+    """The engine ``PYRITE_ENGINE`` names, when the command should run on the
+    engine interface instead of the services (``pyrite.engine.surface``)."""
+    return os.environ.get("PYRITE_ENGINE") or None
 
 
 def _ensure_lazy(*names: str) -> None:
@@ -190,9 +197,32 @@ def cli_context(
     """
     config, db, svc = _init_base(kbs, output_format, require_folder)
     try:
-        yield config, db, svc
+        if on_engine():
+            with _on_engine(config, db) as (no_db, engine_service):
+                yield config, no_db, engine_service
+        else:
+            yield config, db, svc
     finally:
         db.close()
+
+
+def engine_service(config: PyriteConfig, db: PyriteDB) -> Any:
+    from ..engine.surface import EngineService, open_engine
+
+    return EngineService(open_engine(config, db), config)
+
+
+@contextmanager
+def _on_engine(config: PyriteConfig, db: PyriteDB) -> Generator[tuple[Any, Any], None, None]:
+    """The command's ``db`` and ``svc`` when ``PYRITE_ENGINE`` is set: no
+    database, and a service that speaks the engine interface (experimental)."""
+    from ..engine.surface import NoDatabase
+
+    service = engine_service(config, db)
+    try:
+        yield NoDatabase(), service
+    finally:
+        service.close()
 
 
 @contextmanager

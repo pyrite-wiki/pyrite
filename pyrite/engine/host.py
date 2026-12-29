@@ -141,6 +141,22 @@ class Host:
 
     # -- hooks and validators ---------------------------------------------
 
+    def judged(self, kind: str, *points: str) -> bool:
+        """Whether a plugin has something to say about such a write. When none
+        has, the write is the engine's alone: one request, and no dry run."""
+        if self._plugins is None:
+            return False
+        saves = any(point.endswith("_save") for point in points)
+        return bool(
+            (saves and self._plugins.get_validators_for_kb(kind))
+            or self._plugins.dropped_before_hooks_for_kb(kind).intersection(points)
+            or any(
+                self._plugins.conforming_hooks(plugin, point)
+                for plugin in self._plugins.plugins_for_kb(kind)
+                for point in points
+            )
+        )
+
     def run_hooks(
         self, point: str, entry: Any, caller: Caller, kb: str, kind: str, **facts: Any
     ) -> Any:
@@ -213,13 +229,15 @@ class HostSession(Session):
         return step(given) if step else super().call(op, given)
 
     def __kind(self, kb: str) -> str:
-        found = super().call("kb.list", kb=kb)["kbs"]
+        found = super().call("kb.list", kb=kb)["kbs"] if kb else []
         return str(found[0]["type"]) if found else ""
 
     def __create(self, given: dict[str, Any]) -> dict[str, Any]:
         host, caller = self.__host, self.__caller
+        kb, kind = given.get("kb") or "", self.__kind(given.get("kb") or "")
+        if not host.judged(kind, "before_save", "after_save"):
+            return super().call("entry.create", given)
         would = super().call("entry.create", {**given, "dry_run": True})
-        kb, kind = given["kb"], self.__kind(given["kb"])
         entry = model(would["entry"])
         before = entry.to_frontmatter(), entry.body
         facts = {"operation": "create"}
@@ -239,6 +257,8 @@ class HostSession(Session):
 
     def __edit(self, given: dict[str, Any]) -> dict[str, Any]:
         host, caller = self.__host, self.__caller
+        if not host.judged(self.__kind(given.get("kb") or ""), "before_save", "after_save"):
+            return super().call("entry.edit", given)
         for attempt in range(_ATTEMPTS):
             would = super().call("entry.edit", {**given, "dry_run": True})
             if not would["changed"]:
@@ -269,6 +289,8 @@ class HostSession(Session):
 
     def __delete(self, given: dict[str, Any]) -> dict[str, Any]:
         host, caller = self.__host, self.__caller
+        if not host.judged(self.__kind(given.get("kb") or ""), "before_delete", "after_delete"):
+            return super().call("entry.delete", given)
         held = super().call("entry.get", kb=given["kb"], id=given["id"])["entry"]
         kb, kind, facts = given["kb"], self.__kind(given["kb"]), {"operation": "delete"}
         entry = host.run_hooks("before_delete", model(held), caller, kb, kind, **facts)

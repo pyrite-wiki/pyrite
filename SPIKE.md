@@ -27,7 +27,7 @@ checkout. They are installed now and stay on.
 | 3 | fes2 behind the same interface | to do | `python -m pyrite.engine --engine fes` |
 | 4 | Conformance: writes, protocol queries, refusals, authorization | to do | |
 | 5a | An extension on the interface alone | done: `social`, the one most tied to the database | `extensions/social/.../on_engine.py`, equal to the original over 4 grant sets |
-| 5b | Core surfaces on the interface alone | to do | |
+| 5b | Core surfaces on the interface alone | CLI done: 12 commands, bodies unchanged, on either engine; MCP and REST not tried | `PYRITE_ENGINE=native` or `fes`; `pyrite/engine/surface.py`, `tests/engine/test_surface.py`; L19 |
 | 6 | ADR-0060 questions 6 to 10 | 7 to 10 built; 6 in progress | S13, S14, `tests/engine/test_host.py`, `test_plugin_state.py`, L12, L13 |
 | - | Measurements, invariant tests, reviews, report | to do | |
 

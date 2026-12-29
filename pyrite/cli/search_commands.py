@@ -307,14 +307,18 @@ def register_search_command(app: typer.Typer):
             return
 
         from ..services.kb_service import KBService
-        from .context import open_index_db
+        from .context import engine_service, on_engine, open_index_db
 
         db = None
+        served = None
         try:
             db = open_index_db(config)
 
-            kb_svc = KBService(config, db)
-            if kb_svc.index_is_empty():
+            kb_svc = served = engine_service(config, db) if on_engine() else None
+            kb_svc = kb_svc or KBService(config, db)
+            if served:
+                pass  # how fresh the index is, is the engine's to know
+            elif kb_svc.index_is_empty():
                 # Status to stderr — stdout must stay clean for -f json callers.
                 err_console.print("[yellow]Index is empty. Building index...[/yellow]")
                 kb_svc.build_index()
@@ -329,7 +333,7 @@ def register_search_command(app: typer.Typer):
 
             from ..services.search_service import SearchService
 
-            search_svc = SearchService(db, settings=config.settings)
+            search_svc = served or SearchService(db, settings=config.settings)
             search_mode = mode or config.settings.search_mode or "keyword"
             clause_query = kb_svc.protocol_query(where, agg, kb_name=kb_name)
             if clause_query is not None and clause_query.agg:
@@ -564,6 +568,8 @@ def register_search_command(app: typer.Typer):
             _warn_fields_not_applied(fields)
             _search_files(config, query, kb_name, entry_types, exclude_types, limit)
         finally:
+            if served:
+                served.close()
             if db is not None:
                 db.close()
 

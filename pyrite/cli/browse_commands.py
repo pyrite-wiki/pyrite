@@ -26,7 +26,7 @@ from .clauses import (
     print_aggregate,
     refuses_bad_clause,
 )
-from .context import ROW_COUNT_MAX, cli_context, require_kb
+from .context import ROW_COUNT_MAX, cli_context, on_engine, require_kb
 from .output import (
     _iso_date,
     cli_console,
@@ -746,7 +746,7 @@ def register_browse_commands(app: typer.Typer) -> None:
             except PyriteError as e:
                 cli_error_from(e, output_format)
 
-            graph_svc = GraphService(db)
+            graph_svc = svc if on_engine() else GraphService(db)
             try:
                 links = graph_svc.get_backlinks(
                     entry_id, kb_name, readable_kbs=UNSCOPED, link_origin=origin

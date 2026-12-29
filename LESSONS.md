@@ -160,3 +160,25 @@ A `collection` entry with an `entry_filter` is a saved query. It is evaluated by
 (limit + 500 rows) and filtering that in Python, so matches past the page are missed and `total`
 is the number of matches in the page: with 19 matches at the end of 900 notes it answers 0 of 0.
 With `where` in the filter the database answers all of it.
+
+## L19. The core commands needed no rewrite to run on the line
+
+`PYRITE_ENGINE=native` hands a CLI command a service made of a `Session` and a database that
+refuses every call (`pyrite/engine/surface.py`, about 400 lines). The bodies of `get`, `create`,
+`update`, `delete`, `link`, `list-entries`, `search`, `tags`, `backlinks`, `timeline` and `recent`
+did not change; `search` and `index sync`, which build their own services, got a branch each. 25
+commands print the same JSON and leave the same bytes (`tests/engine/test_surface.py`). Two facts
+get lost: whether a git lock was held, and symbolic links left by a delete.
+
+`PYRITE_ENGINE=fes` runs the same commands on the Rust engine. What that run found, beyond the
+gaps the adapter lists: fes2 puts a new entry at the top of the KB, not in its type's
+`subdirectory`; a listing has no times (`created_at`, `updated_at`); a search has no verdict
+(`match`); matches are marked `[so]`, not `<mark>so</mark>`.
+
+## L20. A dry run before every write was my mistake
+
+The host asked for a dry run of each write so that hooks could judge it, also when no plugin had
+a hook or a validator there. That tripled the requests, and made every create impossible on fes2,
+which cannot show a create without doing it. Now the host asks only when somebody is listening.
+What is left is real: a KB whose type has a hook or validator cannot be created in through fes2
+until it has `create --dry-run` that shows the file.

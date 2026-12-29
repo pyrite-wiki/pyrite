@@ -13,7 +13,7 @@ from rich.text import Text
 from typer.core import TyperCommand
 
 from ..utils.errors import PARTIAL_EXIT, cli_error, exit_unless_whole
-from .context import cli_db_context, get_config_and_db, require_kb
+from .context import cli_context, cli_db_context, get_config_and_db, on_engine, require_kb
 from .outcome import Outcome, OutcomeKind
 from .output import (
     OUTPUT_FORMAT_UNASKED,
@@ -394,6 +394,9 @@ def index_sync(
 
     # The combinations of options it refuses are refused while click parses
     # (`_SyncCommand`), a usage error, exit 2.
+    if on_engine():
+        with cli_context(kbs=(kb_name,)) as (_, _, service):
+            return Outcome.done(service.sync(kb_name))
     config, db = get_config_and_db()
     # The KB is resolved once, here (T3-1, #1530); the confirm takes the handle.
     resolved = require_kb(config, kb_name, db=db)
