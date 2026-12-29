@@ -160,7 +160,7 @@ OPERATIONS: dict[str, Operation] = _ops(
         "entry.delete",
         "write",
         "one",
-        {"id": _ID, "if_hash": _HASH},
+        {"id": _ID, "if_hash": _HASH, "dry_run": _DRY},
         ("id", "changed", "warnings"),
     ),
     Operation(

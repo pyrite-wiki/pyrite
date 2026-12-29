@@ -366,6 +366,8 @@ SAME_BYTES = [
     claim("t1", "ann"),
     claim("t1", "bob"),
     ("entry.delete", {"kb": "open", "id": "zz"}),
+    ("entry.delete", {"kb": "open", "id": "held"}),
+    ("entry.delete", {"kb": "open", "id": "o1", "dry_run": True}),
     ("entry.delete", {"kb": "open", "id": "o1", "if_hash": "nope"}),
     ("entry.delete", {"kb": "open", "id": "o1"}),
     ("entry.delete", {"kb": "open", "id": "o1"}),

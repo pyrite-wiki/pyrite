@@ -24,14 +24,28 @@ from .contract import OPERATIONS, Caller, Engine, Operation, checked
 _TELLS_OF_FAULTS = ("kb.list", "index.health")
 
 
+class Life:
+    """How long a session lasts, shared with every session narrowed from it."""
+
+    __slots__ = ("over",)
+
+    def __init__(self) -> None:
+        self.over = False
+
+
 class Session:
     """``engine`` as ``caller`` may use it. It can be narrowed, never widened."""
 
-    __slots__ = ("__engine", "__caller")
+    __slots__ = ("__caller", "__engine", "_life")
 
-    def __init__(self, engine: Engine, caller: Caller) -> None:
+    def __init__(self, engine: Engine, caller: Caller, life: Life | None = None) -> None:
         self.__engine = engine
         self.__caller = caller
+        self._life = life or Life()
+
+    def end(self) -> None:
+        """Refuse whatever is asked of this session, and of those narrowed from it, from now on."""
+        self._life.over = True
 
     @property
     def engine_name(self) -> str:
@@ -48,6 +62,8 @@ class Session:
         }
 
     def may(self, verb: str, kb: str) -> bool:
+        if self._life.over:
+            return False
         return kb in self.__engine.kb_names() and self.__caller.may(verb, kb)
 
     def narrowed(
@@ -59,36 +75,44 @@ class Session:
             None if verbs is None else set(verbs),
             self.__engine.kb_names(),
         )
-        return Session(self.__engine, held)
+        return Session(self.__engine, held, self._life)
 
     def call(
         self, op: str, params: Mapping[str, Any] | None = None, **named: Any
     ) -> dict[str, Any]:
-        operation = OPERATIONS.get(op)
-        if operation is None:
-            raise InvalidParameterError(
-                f"No engine operation `{op}`; there is {', '.join(sorted(OPERATIONS))}"
-            )
-        given = checked(operation, {**(params or {}), **named})
-        named = given.get("kb")
-        given["kb"] = self.__kbs(operation, named)
-        if op not in self.__engine.supports():
-            raise EngineUnsupportedError(f"The {self.__engine.name} engine does not offer `{op}`")
-        faults = {} if op in _TELLS_OF_FAULTS else self.__faults(given["kb"])
+        given, faults = self._admitted(op, {**(params or {}), **named})
         if not faults:
             return self.__engine.execute(op, given, self.__caller)
-        if named is not None or len(faults) == len(given["kb"]):
-            raise next(iter(faults.values()))
         # One KB's broken file does not stop a read of the others; it is said.
         given["kb"] = [kb for kb in given["kb"] if kb not in faults]
         answer = self.__engine.execute(op, given, self.__caller)
         notes = [f"KB '{kb}' is left out: its kb.yaml cannot be read" for kb in faults]
         return {**answer, "notes": [*answer.get("notes", ()), *notes]}
 
-    def __faults(self, kbs: str | list[str]) -> dict[str, PyriteError]:
-        asked = [kbs] if isinstance(kbs, str) else kbs
-        found = {kb: self.__engine.fault(kb) for kb in asked}
-        return {kb: fault for kb, fault in found.items() if fault is not None}
+    def _admitted(
+        self, op: str, params: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, PyriteError]]:
+        """The request as the engine gets it, or the refusal this caller gets
+        before the engine is asked; and the KBs to leave out of it, with why."""
+        if self._life.over:
+            raise Forbidden("This session ended with the call it was made for")
+        operation = OPERATIONS.get(op)
+        if operation is None:
+            raise InvalidParameterError(
+                f"No engine operation `{op}`; there is {', '.join(sorted(OPERATIONS))}"
+            )
+        given = checked(operation, params)
+        named = given.get("kb")
+        given["kb"] = self.__kbs(operation, named)
+        if op not in self.__engine.supports():
+            raise EngineUnsupportedError(f"The {self.__engine.name} engine does not offer `{op}`")
+        if op in _TELLS_OF_FAULTS:
+            return given, {}
+        asked = [given["kb"]] if operation.kb == "one" else given["kb"]
+        faults = {kb: fault for kb in asked if (fault := self.__engine.fault(kb)) is not None}
+        if faults and (named is not None or len(faults) == len(asked)):
+            raise next(iter(faults.values()))
+        return given, faults
 
     def __kbs(self, operation: Operation, named: Any) -> Any:
         """The KB, or for a spanning operation the list of KBs, the call covers."""

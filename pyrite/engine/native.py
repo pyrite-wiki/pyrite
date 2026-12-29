@@ -278,7 +278,13 @@ class NativeEngine:
             raise ConflictError(f"'{p['id']}' changed: its content_hash is not the one given")
 
     def _entry_delete(self, p: dict[str, Any], readable: Any) -> dict[str, Any]:
+        config = self._svc.require_kb(p["kb"])
+        config.refuse_writes()
         self._guard(p)
+        if p["dry_run"]:
+            if (entry := KBRepository(config).load(p["id"])) is not None:
+                self._svc._refuse_ungoverned_task_removal(entry)
+            return {"id": p["id"], "changed": True, "warnings": []}
         result = self._svc.delete_entry(p["id"], p["kb"], readable_kbs=readable)
         return {"id": p["id"], "changed": result.deleted, **result.as_dict()}
 

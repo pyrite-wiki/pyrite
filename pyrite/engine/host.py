@@ -4,26 +4,27 @@ The engine never calls up (ADR-0058 decision 4), so a write with hooks is
 three requests of it: ``entry.edit`` with ``dry_run`` says what the write
 would leave, the hooks and validators judge that, and the write is made under
 the hash the judgement was about. If the file moved in between, it is judged
-again. The same three requests work on any engine.
+again. A claim is an edit here, as it is in the services. The dry run is also
+what refuses a write the caller may not make, before a hook hears of it.
 
 A plugin is handed a ``Call``: the caller's session, narrowed to the verbs the
 plugin declares (ADR-0060 decisions 2, 3 and 13). It holds no database, no
-config and no KB path, and it lives for one call, so nothing a plugin keeps
-can widen a later one.
+config and no KB path. It ends with the call: what a plugin keeps of it
+answers nothing, so it cannot widen a later one.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import nullcontext
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 from ..exceptions import ConflictError, DroppedHookRefusedError, SchemaViolationError
 from ..models.core_types import entry_from_frontmatter
 from .contract import Caller, Engine
-from .session import Session
+from .session import Life, Session
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,8 @@ class IndexPort:
 
 @dataclass(frozen=True)
 class Call:
-    """One call into a plugin: who, on what, and the handles for it."""
+    """One call into a plugin: who, on what, and the handles for it. A context
+    manager: its state commits if the call returns, and then both handles end."""
 
     session: Session
     acting: str | None = None
@@ -75,6 +77,14 @@ class Call:
     operation: str = ""
     state: Any = None
     facts: Mapping[str, Any] = field(default_factory=dict)
+
+    def __enter__(self) -> Call:
+        return self
+
+    def __exit__(self, kind: Any, exc: Any, tb: Any) -> None:
+        self.session.end()
+        if self.state is not None:
+            self.state.__exit__(kind, exc, tb)
 
     @property
     def index(self) -> IndexPort:
@@ -123,7 +133,7 @@ class Host:
     def call(
         self, caller: Caller, plugin: Any, *, kb: str = "", operation: str = "", **facts: Any
     ) -> Call:
-        """What ``plugin`` is handed for one call by ``caller``."""
+        """What ``plugin`` is handed for one call by ``caller``: ``with`` it."""
         verbs = frozenset(getattr(plugin, "engine_verbs", DEFAULT_VERBS))
         session = self.session(caller).narrowed(verbs=verbs)
         state = self._state.get(plugin.name)
@@ -135,8 +145,7 @@ class Host:
     def tool(self, caller: Caller, plugin: Any, name: str, /, **arguments: Any) -> Any:
         """Run one plugin tool for ``caller``; its tables commit if it returns."""
         tool = plugin.get_mcp_tools("admin")[name]
-        call = self.call(caller, plugin, kb=arguments.get("kb_name") or "", operation=name)
-        with call.state or nullcontext():
+        with self.call(caller, plugin, kb=arguments.get("kb_name") or "", operation=name) as call:
             return tool["handler"](call, **arguments)
 
     # -- hooks and validators ---------------------------------------------
@@ -170,7 +179,7 @@ class Host:
             for hook in self._plugins.conforming_hooks(plugin, point):
                 call = self.call(caller, plugin, kb=kb, operation=operation, kb_type=kind, **facts)
                 try:
-                    with call.state or nullcontext():
+                    with call:
                         entry = hook(entry, call) or entry
                 except Exception:
                     if before:
@@ -202,8 +211,8 @@ class HostSession(Session):
 
     __slots__ = ("__host", "__caller")
 
-    def __init__(self, host: Host, caller: Caller) -> None:
-        super().__init__(host.engine, caller)
+    def __init__(self, host: Host, caller: Caller, life: Life | None = None) -> None:
+        super().__init__(host.engine, caller, life)
         self.__host = host
         self.__caller = caller
 
@@ -215,7 +224,7 @@ class HostSession(Session):
             None if verbs is None else set(verbs),
             self.__host.engine.kb_names(),
         )
-        return HostSession(self.__host, held)
+        return HostSession(self.__host, held, self._life)
 
     def call(
         self, op: str, params: Mapping[str, Any] | None = None, **named: Any
@@ -223,18 +232,21 @@ class HostSession(Session):
         given = {**(params or {}), **named}
         step: Callable[[dict[str, Any]], dict[str, Any]] | None = {
             "entry.create": self.__create,
-            "entry.edit": self.__edit,
+            "entry.edit": partial(self.__edit, op),
+            "entry.claim": partial(self.__edit, op),
             "entry.delete": self.__delete,
         }.get(op)
-        return step(given) if step else super().call(op, given)
+        if step is None:
+            return super().call(op, given)
+        self._admitted(op, given)
+        return step(given)
 
     def __kind(self, kb: str) -> str:
-        found = super().call("kb.list", kb=kb)["kbs"] if kb else []
-        return str(found[0]["type"]) if found else ""
+        return str(super().call("kb.list", kb=kb)["kbs"][0]["type"])
 
     def __create(self, given: dict[str, Any]) -> dict[str, Any]:
         host, caller = self.__host, self.__caller
-        kb, kind = given.get("kb") or "", self.__kind(given.get("kb") or "")
+        kb, kind = given["kb"], self.__kind(given["kb"])
         if not host.judged(kind, "before_save", "after_save"):
             return super().call("entry.create", given)
         would = super().call("entry.create", {**given, "dry_run": True})
@@ -255,19 +267,19 @@ class HostSession(Session):
             host.run_hooks("after_save", model(done["entry"]), caller, kb, kind, **facts)
         return {**done, "warnings": [*done["warnings"], *warned]}
 
-    def __edit(self, given: dict[str, Any]) -> dict[str, Any]:
+    def __edit(self, op: str, given: dict[str, Any]) -> dict[str, Any]:
         host, caller = self.__host, self.__caller
-        if not host.judged(self.__kind(given.get("kb") or ""), "before_save", "after_save"):
-            return super().call("entry.edit", given)
+        if not host.judged(self.__kind(given["kb"]), "before_save", "after_save"):
+            return super().call(op, given)
         for attempt in range(_ATTEMPTS):
-            would = super().call("entry.edit", {**given, "dry_run": True})
+            would = super().call(op, {**given, "dry_run": True})
             if not would["changed"]:
                 return would
             held = super().call("entry.get", kb=given["kb"], id=given["id"])["entry"]
             again = {**given, "if_hash": given.get("if_hash") or held["content_hash"]}
             if attempt or not given.get("if_hash"):
                 # Judge what the hash names, not what was there a moment before.
-                would = super().call("entry.edit", {**again, "dry_run": True})
+                would = super().call(op, {**again, "dry_run": True})
             kb, kind = given["kb"], self.__kind(given["kb"])
             facts = {"operation": "update", "old_status": held["fields"].get("status")}
             entry = model(would["entry"])
@@ -278,7 +290,7 @@ class HostSession(Session):
             if given.get("dry_run"):
                 return {**would, "warnings": [*would["warnings"], *warned]}
             try:
-                done = super().call("entry.edit", again)
+                done = super().call(op, again)
             except ConflictError:
                 if given.get("if_hash") or attempt == _ATTEMPTS - 1:
                     raise
@@ -289,8 +301,10 @@ class HostSession(Session):
 
     def __delete(self, given: dict[str, Any]) -> dict[str, Any]:
         host, caller = self.__host, self.__caller
-        if not host.judged(self.__kind(given.get("kb") or ""), "before_delete", "after_delete"):
+        judged = host.judged(self.__kind(given["kb"]), "before_delete", "after_delete")
+        if given.get("dry_run") or not judged:
             return super().call("entry.delete", given)
+        super().call("entry.delete", {**given, "dry_run": True})
         held = super().call("entry.get", kb=given["kb"], id=given["id"])["entry"]
         kb, kind, facts = given["kb"], self.__kind(given["kb"]), {"operation": "delete"}
         entry = host.run_hooks("before_delete", model(held), caller, kb, kind, **facts)

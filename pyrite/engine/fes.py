@@ -749,8 +749,14 @@ class FesEngine:
 
     def _entry_delete(self, p: dict[str, Any], caller: Caller) -> dict[str, Any]:
         row = self._get(caller, p["kb"], p["id"])
-        guard = p["if_hash"] if p["if_hash"] is not None else row["content_hash"]
-        self._write(caller, "delete", {"kb": p["kb"], "id": p["id"], "expect_hash": guard})
+        if p["if_hash"] not in (None, row["content_hash"]):
+            raise ConflictError(f"'{p['id']}' changed: its content_hash is not the one given")
+        holder = row["fields"].get("assignee")
+        if row["entry_type"] == "task" and holder and holder != caller.acting:
+            raise Forbidden(f"'{p['id']}' is held by '{holder}', who alone may remove it")
+        if not p["dry_run"]:
+            asked = {"kb": p["kb"], "id": p["id"], "expect_hash": row["content_hash"]}
+            self._write(caller, "delete", asked)
         return {"id": p["id"], "changed": True, "warnings": []}
 
     def _entry_claim(self, p: dict[str, Any], caller: Caller) -> dict[str, Any]:
