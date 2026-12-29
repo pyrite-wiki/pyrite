@@ -117,6 +117,11 @@ maintainer's decision on #3022 the same day, a plugin may define a split list
 for any list in its own types, not only for their never-meta keys, and never
 for one of core's (3a.3).
 
+**Amended again 2026-12-29** (section 3.2, rules 8 and 9; 3a.3), on #3028 and
+#3029: a moved record says so in `data.moved`, so no tool reads a conversion as
+a check, and `source_key`, `restore` and `moved` are reserved names, which no
+declaration may use for a mapping's sub-key.
+
 ## Context
 
 The maintainer, 2026-12-17: "The real reason is that if you have automation
@@ -432,7 +437,8 @@ by name.
      is skipped and reported, never repaired.
    - **Whole-field records, corrections and inlined records** (amended
      2026-12-20, the maintainer's rulings on #2571, rules 1 to 4, and on
-     #2653, rules 5 to 7). Seven rules, each with vectors under `rebuild/`,
+     #2653, rules 5 to 7; rules 8 and 9 added 2026-12-29, #3028 and #3029).
+     Nine rules, each with vectors under `rebuild/`,
      `convert/` and `inline/` (8.7):
      1. **Whole-field records.** A record that makes up a whole field holds
         its value in `data.value`, never in `data` itself. A **list** field is
@@ -508,6 +514,39 @@ by name.
         Pyrite keeps them in a set of their own (`MetaSpec.writers`), apart
         from the fields declared whole. A type that declares a field of one of
         these names still has the declaration refused as ambiguous (3a.1).
+     8. **A moved record is not a check** (#3028). Moving a value changes
+        where it is kept; it does not say that anyone checked anything. A
+        record a conversion writes carries values the file held: its `ts` and
+        `author` say when and by what they were moved, not when or by whom
+        the value was checked, and no tool counts it as a check made then. It
+        says so with `data.moved: true` (the JSON `true`; any other value is
+        not the marker). It rebuilds as any other record does.
+        - **Who writes it.** Every conversion that puts a file's values into
+          a ledger, by any tool, on every such record: an item's or a
+          mapping's sub-keys, and each record of a whole field. The inlined
+          record (rule 2) holds no value and has no marker.
+        - **Restating** (rules 2 and 4) copies a record, so the copy carries
+          the marker if and only if the record it restates is a moved one. A
+          check that a person or a program made never gains it.
+        - **Records written before the marker.** A record with `author`
+          `pyrite kb meta` and kind `verification`, or kind `work_log` with
+          no `verdict`, is a moved record without it. The `note` does not
+          decide, because a restated record's differs. A reader adds nothing
+          to such a record; a writer that restates it adds the marker.
+     9. **Reserved names** (#3029). A record holds a mapping's sub-keys at the
+        top level of `data`, beside its own keys, so a sub-key with the name
+        of one of those would overwrite it, or be overwritten. The names
+        `source_key`, `restore` and `moved` are therefore reserved: a
+        declaration of a mapping's sub-key with one of them (`review.moved`,
+        in any spelling 3a.5 folds) is refused, by name, and the value stays
+        in the file. The names are exact (`Moved` is another key), and a
+        field declared whole may have one, because its value is in
+        `data.value`. No split list may hold one. A new key of a record's own
+        at the top level of `data` joins this list in the same amendment. A
+        value a conversion took out under such a name before it was reserved
+        is not read; Pyrite names it (`index health`, the read's
+        `kb_meta.skipped`, `kb meta inline`) while the declaration stands and
+        the file lacks the key.
    - **Order.** A ledger's records are read in line order; "before" and
      "after" in this contract mean line order, never `ts`. A line repeated
      with the same record `id` (as a merge can leave it) is read once.
@@ -665,7 +704,8 @@ key is not a format change: no content reader's reading changes.
    depend on what `kb.yaml` declares. Not covered: a whole field (`steps`),
    which its own rule governs (3a.2), and a mapping's sub-key
    (`provenance.agent_confidence`), whose records are restated when its hash
-   changes (3.2, rule 4).
+   changes (3.2, rule 4), and which may have any name but the reserved ones
+   (3.2, rule 9).
 
    Each entry on a list is a check key that core or an extension schema
    shows, with its reason:
@@ -699,10 +739,10 @@ key is not a format change: no content reader's reading changes.
    `[]` spelling (`sources[].verified`) only for a list that has a split list.
    For one that has none (`steps[0].done`, `steps.done`) it says so instead,
    because `steps[].done` is refused too.
-   **One machine-readable copy of the lists.** The never-meta keys (3a.2) and
-   the split lists live as one JSON file, `conformance/meta-lists.json`
-   (`{"never_meta": [...], "split_lists": {"sources": [...], "claims":
-   [...]}}`). Pyrite's check, its test and the conformance runner all read or
+   **One machine-readable copy of the lists.** The never-meta keys (3a.2),
+   the split lists and the reserved names (3.2, rule 9) live as one JSON file,
+   `conformance/meta-lists.json` (`{"never_meta": [...], "split_lists":
+   {"sources": [...], "claims": [...]}, "reserved_sub_keys": [...]}`). Pyrite's check, its test and the conformance runner all read or
    pin against that file; none parses this ADR or the spec page. #2568 adds
    the file, and an amendment to a list changes it in the same pull request.
 4. **The record key** (recorded decisions 17 and 22). A meta record about one

@@ -43,11 +43,16 @@ from pathlib import Path
 from typing import Any
 
 from .meta_fields import (
+    MOVED,
     NEVER_META,
+    RESERVED_SUB_KEYS,
+    RESTORE,
+    SOURCE_KEY,
     SPLIT_LISTS,
     MetaSpec,
     UnhashableValueError,
     canonical_json,
+    declared_spec_for,
     meta_fields_summary,
     meta_spec_for,
     opted_in_at_all,
@@ -339,6 +344,8 @@ def _summary(record: Mapping[str, Any], status: str, **extra: Any) -> dict[str, 
     for key in ("verdict", "scope", "resolved", "supersedes"):
         if key in record:
             out[key] = record[key]
+    if is_marked_moved(record):
+        out[MOVED] = True
     out["status"] = status
     out.update(extra)
     return out
@@ -356,12 +363,89 @@ def _summary(record: Mapping[str, Any], status: str, **extra: Any) -> dict[str, 
 #: field's whole value, not one item: only for a value that is not a list (a
 #: list is written one record per item; ADR-0055 3.2, #2571).
 SHAPE_VALUE = "value"
-#: ``data.restore``: ``pyrite kb meta move``'s note of the exact lines it took
-#: out of the file, for ``inline`` to put back byte for byte (#2571).
-RESTORE = "restore"
+# ``data.restore`` (``meta_fields.RESTORE``) is ``pyrite kb meta move``'s note of
+# the exact lines it took out of the file, for ``inline`` to put back byte for
+# byte (#2571).
+
+#: The ``author`` of every record ``pyrite kb meta`` writes. With the kind, it
+#: is how a record moved before ``data.moved`` existed is known (:func:`is_moved`).
+MOVE_AUTHOR = "pyrite kb meta"
 #: The ``verdict`` of the record ``pyrite kb meta inline`` appends: its
 #: ``data.inlined`` names the records it wrote back into the file (#2571).
 INLINED = "inlined"
+
+
+def is_marked_moved(record: Mapping[str, Any]) -> bool:
+    """Whether the record says it is a moved one: ``data.moved`` is ``true``."""
+    return (record.get("data") or {}).get(MOVED) is True
+
+
+def is_moved(record: Mapping[str, Any]) -> bool:
+    """Whether the record carries values a file held, not a check someone made
+    when it was written (ADR-0055 3.2, rule 8, #3028).
+
+    ``data.moved: true`` says so. A record ``pyrite kb meta`` wrote before the
+    marker existed has only its author and its kind: ``verification``, or
+    ``work_log`` with no ``verdict``. The note is not asked: a restated
+    record's is another. Whatever counts checks leaves these records out."""
+    if is_marked_moved(record):
+        return True
+    if record.get("author") != MOVE_AUTHOR:
+        return False
+    kind = record.get("kind")
+    return kind == "verification" or (kind == "work_log" and record.get("verdict") is None)
+
+
+def _taken_under_a_reserved_name(record: Mapping[str, Any], name: str) -> set[str]:
+    """The reserved names under which this record, one ``move`` wrote about the
+    mapping ``name`` before they were refused, holds a value of the file
+    (:func:`held_back`)."""
+    data = record.get("data") or {}
+    if record.get("author") != MOVE_AUTHOR or record.get("target") != f"field:{name}":
+        return set()
+    restore = data.get(RESTORE)
+    hints = restore if isinstance(restore, list) else []
+    hinted = {h.get("key") for h in hints if isinstance(h, dict)}
+    # `move` wrote a hint for each key it took, but none for a mapping in flow
+    # style: there the value itself is in the place of the record's own key.
+    taken = {k for k in RESERVED_SUB_KEYS if k in hinted}
+    if data.get(SOURCE_KEY) != name:
+        taken.add(SOURCE_KEY)
+    if RESTORE in data and not hinted:
+        taken.add(RESTORE)
+    if data.get(MOVED, True) is not True:
+        taken.add(MOVED)
+    return taken
+
+
+def held_back(
+    fields: Mapping[str, Any], spec: MetaSpec, records: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The values an earlier ``move`` took out of the file under a name that is
+    reserved now, that the file still lacks: ``{"record", "field", "reason":
+    "reserved_name"}`` each, by path (#3029).
+
+    Such a declaration is refused, so nothing reads the value and ``inline``
+    does not write it back; without this it would be gone from every answer.
+    Asked only while ``kb.yaml`` still makes the refused declaration, of every
+    record after the boundary, history included, the last that holds a value
+    named. A record whose ``source_key`` was overwritten names a field that is
+    not its own, so its other declared sub-keys are unread too, and named."""
+    found: dict[str, str] = {}
+    for name, refused in spec.refused_reserved.items():
+        mapping = fields.get(name)
+        if not isinstance(mapping, Mapping):
+            continue
+        for record in after_boundary(records):
+            taken = _taken_under_a_reserved_name(record, name)
+            subs = taken & set(refused)
+            if SOURCE_KEY in subs:
+                subs |= set(spec.map_subkeys.get(name, ())) & set(record.get("data") or {})
+            found.update({f"{name}.{s}": record["id"] for s in subs if s not in mapping})
+    return [
+        {"record": rid, "field": path, "reason": "reserved_name"}
+        for path, rid in sorted(found.items())
+    ]
 
 
 def is_inlined_marker(record: Mapping[str, Any]) -> bool:
@@ -408,6 +492,8 @@ def superseded_ids(records: list[dict[str, Any]]) -> dict[str, str]:
 
 def _brief(record: Mapping[str, Any], **extra: Any) -> dict[str, Any]:
     out = {"id": record["id"], "kind": record["kind"], "target": record["target"]}
+    if is_marked_moved(record):
+        out[MOVED] = True
     out.update(extra)
     return out
 
@@ -696,6 +782,11 @@ def rebuild(
     out["unknown"] = [
         path for path in unknown_paths(fields, spec) if not _rebuilt_at(out["fields"], path)
     ]
+    out["skipped"] += [
+        row
+        for row in held_back(fields, spec, records)
+        if not _rebuilt_at(out["fields"], row["field"])
+    ]
     return out
 
 
@@ -980,7 +1071,7 @@ def kb_meta_health(
         if name.casefold() in shared_keys:
             continue
         entry = entries[owner]
-        spec = meta_spec_for(kb_schema, entry.entry_type)
+        spec = declared_spec_for(kb_schema, entry.entry_type)
         if spec is None:
             continue
         text = read_ledger(kb_root, name)
@@ -988,6 +1079,11 @@ def kb_meta_health(
             rows.append({"kb": kb_name, "finding": "unreadable_ledger", "name": name})
             continue
         records, skipped = parse_ledger(text)
+        if not spec.in_effect:  # not opted in: only what a refused name left there
+            held = held_back(file_meta_fields(entry), spec, records)
+            if held:
+                rows.append({"kb": kb_name, "finding": "skipped", "id": owner, "items": held})
+            continue
         rebuilt = rebuild(
             file_meta_fields(entry),
             entry.body or "",

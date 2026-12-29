@@ -12,7 +12,7 @@ L0 (read), per fixture:
 
 * ``<fixture>/manifest``: every declaration the manifest marks ``accepted``
   keeps to ``meta-lists.json`` (the never-meta list, ADR-0055 3a.2, and the
-  closed split lists, 3a.3). A known-gaps line cannot excuse this case: a
+  closed split lists, 3a.3, and the reserved sub-key names, 3.2). A known-gaps line cannot excuse this case: a
   fixture may not rely on a declaration the contract refuses.
 * ``<fixture>/list``: the entry files the tool lists are the manifest's, and
   none of its ``not_entries`` (which ``<fixture>/manifest`` checks exist in
@@ -114,6 +114,15 @@ def load_meta_lists(path: Path) -> tuple[frozenset[str], dict[str, frozenset[str
     return frozenset(never), {f: frozenset(k) for f, k in splits.items()}
 
 
+def load_reserved_sub_keys(path: Path) -> frozenset[str]:
+    """The names no mapping's sub-key may be declared under: a record keeps
+    them for itself in ``data``, beside the sub-keys it holds (3.2, rule 9)."""
+    names = json.loads(path.read_text(encoding="utf-8")).get("reserved_sub_keys")
+    if not isinstance(names, list) or not all(isinstance(k, str) for k in names):
+        raise ValueError(f"{path}: reserved_sub_keys must be a list of strings")
+    return frozenset(names)
+
+
 def load_defaults(path: Path) -> dict:
     """``meta_fields: defaults`` expanded per type, from ``meta-lists.json``
     (ADR-0055 3a.1): a function of the type name, every type's list plus the
@@ -155,7 +164,10 @@ def expand_defaults(defaults: dict, entry_type: str) -> list[str]:
 
 
 def declaration_refusal(
-    declaration: str, never_meta: frozenset[str], split_lists: dict[str, frozenset[str]]
+    declaration: str,
+    never_meta: frozenset[str],
+    split_lists: dict[str, frozenset[str]],
+    reserved: frozenset[str] = frozenset(),
 ) -> str | None:
     """The reason class the contract refuses ``declaration`` for, or None if it allows it.
 
@@ -193,7 +205,9 @@ def declaration_refusal(
         return "not_on_split_list"  # links.relation: a never-meta field's key
     if len(rest) > 1 or rest[0].group("brackets"):
         return "not_a_declaration"  # nothing deeper than field[].key or field.key
-    return None  # a mapping's key: the author's declaration is trusted
+    if rest[0]["name"] in reserved:
+        return "reserved_sub_key"  # review.moved: a key the record keeps for itself
+    return None  # any other key of a mapping: the author's declaration is trusted
 
 
 # --------------------------------------------------------------------------
@@ -929,13 +943,13 @@ def run_fixture(
     decl_manifest = json.loads(
         (root / "expected" / name / "declarations.json").read_text(encoding="utf-8")
     )
-    never_meta, split_lists = lists
+    never_meta, split_lists, reserved = lists
 
     # Declarations the manifest accepts must keep to the contract's lists.
     bad = []
     for decl in decl_manifest["declarations"]:
         if decl["expected"] == "accepted":
-            reason = declaration_refusal(decl["declaration"], never_meta, split_lists)
+            reason = declaration_refusal(decl["declaration"], never_meta, split_lists, reserved)
             if reason:
                 bad.append(
                     f"{decl['scope']}: {decl['declaration']} is marked accepted, the contract refuses it ({reason})"
@@ -1210,7 +1224,10 @@ def main(argv: list[str] | None = None) -> int:
         gaps_path = root / "known-gaps" / (Path(adapter[-1]).name + ".txt")
     try:
         gaps = read_known_gaps(gaps_path)
-        lists = load_meta_lists(root / "meta-lists.json")
+        lists = (
+            *load_meta_lists(root / "meta-lists.json"),
+            load_reserved_sub_keys(root / "meta-lists.json"),
+        )
     except (ValueError, KeyError, OSError) as exc:
         print(f"cannot start: {exc}", file=sys.stderr)
         return 2

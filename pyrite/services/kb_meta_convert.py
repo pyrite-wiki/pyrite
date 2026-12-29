@@ -47,6 +47,11 @@ record, ``target: field:<name>``, keyed by ``source_ref`` (a source) or
 ``data.item_id``, with the item's ``value_hash`` and its position
 (``data.source_index``, ``data.claim_index`` or ``data.item_index``).
 
+Every one carries ``data.moved: true``: it holds a value the file held, and
+says nobody checked it when it was moved (3.2, rule 8, #3028). A restated
+record carries it when the record it restates is a moved one
+(``meta_ledger.is_moved``), and a restated check never does.
+
 **Byte for byte.** Each record keeps ``data.restore``: the exact lines the
 key took in the file, the key it was removed before, and the text between.
 ``inline`` puts those lines back there and keeps the result only if it
@@ -83,19 +88,23 @@ from ..exceptions import (
     public_text,
 )
 from ..schema.meta_fields import (
+    MOVED,
+    RESTORE,
+    SOURCE_KEY,
     MetaSpec,
     UnhashableValueError,
+    declared_spec_for,
     json_value,
-    meta_spec_for,
     opted_in_at_all,
     value_hash,
 )
 from ..schema.meta_ledger import (
-    RESTORE,
+    MOVE_AUTHOR,
     SHAPE_VALUE,
     after_boundary,
     field_hash,
     file_meta_fields,
+    is_moved,
     item_key,
     ledger_name,
     ledger_path,
@@ -111,7 +120,7 @@ from ..utils.frontmatter import Frontmatter, load_frontmatter, split_frontmatter
 
 #: Recorded decision 14: stay in the file where present, never recorded.
 TIMESTAMPS = ("created_at", "updated_at")
-AUTHOR = "pyrite kb meta"
+AUTHOR = MOVE_AUTHOR
 MOVE_NOTE = "moved out of the entry file by pyrite kb meta move"
 INLINE_NOTE = "written back into the entry file by pyrite kb meta inline"
 RESTATE_NOTE = (
@@ -263,7 +272,7 @@ def _scan(
                 )
             continue
         plan.live_ids.add(entry.id)
-        spec = meta_spec_for(schema, entry.entry_type)
+        spec = declared_spec_for(schema, entry.entry_type)
         if spec is None or (wanted_types and entry.entry_type not in wanted_types):
             continue
         parsed = load_frontmatter(text)
@@ -626,9 +635,9 @@ def _plan_move_entry(
         # per item, the shape a task's status_change_log has (decision 10);
         # `shape: "value"` holds a whole value only when it is not a list.
         datas = (
-            [{"source_key": name, "value": item} for item in value]
+            [{SOURCE_KEY: name, "value": item, MOVED: True} for item in value]
             if isinstance(value, list)
-            else [{"source_key": name, "shape": SHAPE_VALUE, "value": value}]
+            else [{SOURCE_KEY: name, "shape": SHAPE_VALUE, "value": value, MOVED: True}]
         )
         whole_records: list[dict[str, Any]] = [
             {"author": AUTHOR, "kind": "work_log", "target": "entry", "note": MOVE_NOTE, "data": d}
@@ -647,7 +656,7 @@ def _plan_move_entry(
             by_id, attached, name, i, digest, f.spec.item_subkeys[name]
         )
         if new:
-            data: dict[str, Any] = {"source_key": name, _index_key(name): i}
+            data: dict[str, Any] = {SOURCE_KEY: name, _index_key(name): i, MOVED: True}
             record: dict[str, Any] = {
                 "author": AUTHOR,
                 "kind": "verification",
@@ -688,7 +697,11 @@ def _plan_move_entry(
                     "target": f"field:{name}",
                     "note": MOVE_NOTE,
                     "value_hash": digest,
-                    "data": {"source_key": name, **{s: _json(mapping[s]) for s in new}},
+                    "data": {
+                        SOURCE_KEY: name,
+                        **{s: _json(mapping[s]) for s in new},
+                        MOVED: True,
+                    },
                 }
             )
         moves.append(((order.get(name, 0), -1), [(name, s) for s in present], out, paths, paths))
@@ -796,9 +809,13 @@ def _restate(
 
     ``author`` stays the old record's: it says who checked the value, and a
     restatement is a copy, not a new check (a QA count by author must not
-    credit this tool). The note says it is a restatement, and of what."""
+    credit this tool). The note says it is a restatement, and of what.
+    ``data.moved`` is the old record's too: set when that is a moved one, the
+    marker or not (:func:`is_moved`), and never on a restated check (#3028)."""
     rid = old["id"]
     data = {k: v for k, v in old["data"].items() if k not in subs or k in keep}
+    if is_moved(old):
+        data[MOVED] = True
     restore = data.get(RESTORE)
     if isinstance(restore, list):
         restore = [h for h in restore if isinstance(h, dict) and h.get("key") in keep]
@@ -1029,6 +1046,15 @@ def _plan_inline_entry(
     for path in rebuilt["both"]:
         if _about(path, field_filter) and path not in done_paths:
             _skip(plan, f, "both", _BOTH_INLINE, path)
+    for row in rebuilt["skipped"]:
+        if row["reason"] == "reserved_name" and _about(row["field"], field_filter):
+            _skip(
+                plan, f, "reserved_name",
+                _RESERVED.format(record=row["record"], ledger=plan.ledger_rel(f.entry.id)),
+                row["field"], record=row["record"],
+                suggestion=f"Add `{row['field']}` to the entry file by hand, once this run has "
+                "put the mapping's other sub-keys back, then remove its declaration from kb.yaml",
+            )  # fmt: skip
 
     if not writes and not retired:
         return
@@ -1057,6 +1083,13 @@ def _plan_inline_entry(
         "data": {"inlined": named},
     }
     plan.entries.append(EntryPlan(f, text, [marker, *restated], paths, declared, inlined=named))
+
+
+_RESERVED = (
+    "record {record} in {ledger} holds this value under a name that is reserved now (ADR-0055 "
+    "3.2), so it is not written back; the record's `data`, or the lines in its `data.restore`, "
+    "still has it"
+)
 
 
 def _whole_hint(by_id: Mapping[str, dict[str, Any]], givers: list[str]) -> Any:

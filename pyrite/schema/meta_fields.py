@@ -34,9 +34,11 @@ sub-key of any list's items may be declared only if it is on that field's
 split list (:data:`SPLIT_LISTS`); a list with none (``steps``, ``links``) has
 no declarable sub-key (#3021). A plugin may define a split list for any list
 in its own types, never for one of core's; no plugin hook exists yet, so today
-no plugin list has one. A mapping's sub-key is not bound by this. The
-one machine-readable copy of both lists is ``conformance/meta-lists.json``; ``tests/test_meta_fields.py`` pins these
-constants against it. A refused declaration is reported and ignored: it never
+no plugin list has one. A mapping's sub-key is not bound by this, but may not
+take a name a ledger record keeps for itself (:data:`RESERVED_SUB_KEYS`,
+#3029). The one machine-readable copy of these lists is
+``conformance/meta-lists.json``; ``tests/test_meta_fields.py`` and
+``tests/test_kb_meta_moved_records.py`` pin these constants against it. A refused declaration is reported and ignored: it never
 fails a read or a write.
 
 **``value_hash``** (3.2): ``sha256:`` over the RFC 8785 (JCS) canonical JSON of
@@ -105,6 +107,17 @@ SPLIT_LISTS: dict[str, tuple[str, ...]] = {
     "claims": ("outcome", "checked", "read", "found_by", "verified_by"),
 }
 
+#: The keys a record keeps for itself at the top level of its ``data`` (ADR-0055
+#: 3.2): the field the record is about, ``move``'s hint of the lines it took,
+#: and the mark of a moved record (``meta_ledger.is_moved``).
+SOURCE_KEY = "source_key"
+RESTORE = "restore"
+MOVED = "moved"
+
+#: ADR-0055 3.2, rule 9: a mapping's sub-keys sit beside those keys in ``data``,
+#: so none may be declared under one of their names (#3029). The one list.
+RESERVED_SUB_KEYS: tuple[str, ...] = (SOURCE_KEY, RESTORE, MOVED)
+
 #: The spelling that opts in to core and plugin defaults (#2569).
 DEFAULTS = "defaults"
 
@@ -133,6 +146,15 @@ class MetaSpec:
     #: a frontmatter key (N6, #2653). Kept apart from ``whole``, so a file's
     #: own ``reviews:`` key is content to ``move``, a bounded read and a rebuild.
     writers: frozenset[str] = frozenset()
+    #: ``{field: names}`` refused because the name is reserved
+    #: (:data:`RESERVED_SUB_KEYS`). Not in effect: read only to say which values
+    #: an earlier ``move`` left in the ledger (``meta_ledger.held_back``, #3029).
+    refused_reserved: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+    @property
+    def in_effect(self) -> bool:
+        """Whether anything is declared that was not refused."""
+        return bool(self.whole or self.item_subkeys or self.map_subkeys or self.writers)
 
     def item_match_keys(self, field_name: str) -> tuple[str, ...]:
         """The keys :func:`item_match_hash` leaves out of an item of
@@ -379,6 +401,17 @@ def _off_split_list(shown: str, name: str) -> str:
     )
 
 
+def _reserved_sub_key(declaration: Any, sub: str) -> str:
+    """The refusal of a mapping's sub-key under a reserved name (#3029)."""
+    names = ", ".join(f"`{k}`" for k in RESERVED_SUB_KEYS)
+    return (
+        f"`{str(declaration).strip()}` cannot be declared meta: `{sub}` is reserved, a key a "
+        f"ledger record keeps for itself ({names}; ADR-0055 3.2), so the value stays in the "
+        "file. If `pyrite kb meta move` already took one out, `pyrite index health` names its "
+        "record: put the value back before you remove this declaration"
+    )
+
+
 def _parse(
     raw: Any, aliases: dict[str, str], list_fields: set[str]
 ) -> tuple[tuple[str, Any] | None, str | None]:
@@ -489,6 +522,7 @@ def _resolve(kb_schema: KBSchema, type_name: str, raw: Any) -> _Resolved:
     writers: list[str] = []
     items: dict[str, list[str]] = {}
     maps: dict[str, list[str]] = {}
+    reserved: dict[str, list[str]] = {}
     for declaration in raw:
         parsed, refusal = _parse(declaration, aliases, lists)
         if refusal:
@@ -517,6 +551,10 @@ def _resolve(kb_schema: KBSchema, type_name: str, raw: Any) -> _Resolved:
             items.setdefault(name, [])
             if kind[1] not in items[name]:
                 items[name].append(kind[1])
+        elif kind in RESERVED_SUB_KEYS:
+            add(_reserved_sub_key(declaration, kind) + "; ignored")
+            if kind not in reserved.setdefault(name, []):
+                reserved[name].append(kind)
         else:
             maps.setdefault(name, [])
             if kind not in maps[name]:
@@ -536,7 +574,7 @@ def _resolve(kb_schema: KBSchema, type_name: str, raw: Any) -> _Resolved:
     for name in whole:
         items.pop(name, None)
         maps.pop(name, None)
-    if not (whole or items or maps or writers):
+    if not (whole or items or maps or writers or reserved):
         return _Resolved(None, findings)
     return _Resolved(
         MetaSpec(
@@ -544,6 +582,7 @@ def _resolve(kb_schema: KBSchema, type_name: str, raw: Any) -> _Resolved:
             item_subkeys={k: tuple(v) for k, v in items.items()},
             map_subkeys={k: tuple(v) for k, v in maps.items()},
             writers=frozenset(writers),
+            refused_reserved={k: tuple(v) for k, v in reserved.items()},
         ),
         findings,
     )
@@ -607,6 +646,15 @@ def meta_spec_for(kb_schema: KBSchema | None, entry_type: str) -> MetaSpec | Non
     ``None`` is today's behaviour, every surface (decision 29). The type's
     own list or ``defaults``, else the KB-wide ``defaults``; refused
     declarations are left out (and reported by :func:`meta_fields_findings`)."""
+    spec = declared_spec_for(kb_schema, entry_type)
+    return spec if spec is not None and spec.in_effect else None
+
+
+def declared_spec_for(kb_schema: KBSchema | None, entry_type: str) -> MetaSpec | None:
+    """:func:`meta_spec_for`, but a spec too for a type whose only declarations
+    were refused for a reserved name: nothing in it is in effect, and
+    ``refused_reserved`` says what ``index health`` and ``kb meta inline``
+    look for in its ledgers (#3029)."""
     if not opted_in_at_all(kb_schema):
         return None
     assert kb_schema is not None
@@ -639,8 +687,9 @@ def meta_fields_findings(kb_schema: KBSchema) -> list[dict[str, str]]:
     """What is wrong or ignored in a ``kb.yaml``'s ``meta_fields``.
 
     Each finding is ``{where, message, severity}``: ``error`` for a refused
-    declaration (a never-meta key, a sub-key off a split list, an index or a
-    missing ``[]``, a writer name a field of the type also has).
+    declaration (a never-meta key, a sub-key off a split list, a mapping's
+    sub-key under a reserved name, an index or a missing ``[]``, a writer name
+    a field of the type also has).
     ``defaults`` is a declaration like any other: the KB-wide one is checked
     on every type it reaches (the types ``kb.yaml`` declares without a list
     of their own).

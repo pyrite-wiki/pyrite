@@ -145,7 +145,9 @@ tool's answer to it:
   accepted against refused; the reason class is reported, not graded. Classes
   the runner itself uses: `never_meta`, `not_on_split_list`, `indexed_path`,
   `needs_brackets`, `not_a_declaration` (`steps[]`, `review.agent.note`,
-  `metadata`: not a field, `field[].key` or `field.key`), `unparsable`.
+  `metadata`: not a field, `field[].key` or `field.key`), `reserved_sub_key`
+  (`review.moved`: a name in `meta-lists.json`'s `reserved_sub_keys`),
+  `unparsable`.
   Pyrite's adapter answers from `pyrite schema validate` and reports Pyrite's
   message as the class.
 
@@ -215,7 +217,8 @@ L0 skips pin cases and their gap lines.
 ## What the runner checks on its own
 
 - `<fixture>/manifest`: every declaration a manifest marks `accepted` keeps to
-  `meta-lists.json` (never-meta keys whole, sub-keys off a field's split list,
+  `meta-lists.json` (never-meta keys whole, sub-keys off a field's split list, a
+  mapping's sub-key under a reserved name,
   an index or a missing `[]` are refused). A known-gaps line cannot excuse it.
 - `hash/<vector>`: each `meta/hash/` vector's `jcs` is the RFC 8785 form of
   its `json`, and its `value_hash` is `sha256:` over those bytes. The YAML side

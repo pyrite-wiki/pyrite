@@ -67,6 +67,13 @@ types:
   the key in the file. The item's hash leaves the split-list keys out, so what
   `kb.yaml` declares never makes a record stale. The lists are
   `conformance/meta-lists.json`.
+- **Three names are reserved** for a mapping's sub-key: `source_key`, `restore`
+  and `moved` (ADR-0055 3.2, rule 9). A record keeps a mapping's sub-keys
+  beside its own keys, which have these names, so `review.moved` is refused and
+  its value stays in the file. The names are exact (`Moved` is another key),
+  and a field declared whole may have one. The list is `reserved_sub_keys` in
+  `conformance/meta-lists.json`. If an earlier version moved such a value,
+  `pyrite index health` names the record that holds it.
 - A refused declaration is an error in `pyrite schema validate`
   (`schema_meta_fields`) and is ignored everywhere else. A writer name
   (`checkpoints`, `reviews`, `qa_assessments`) that the type also declares as
@@ -187,6 +194,16 @@ The vectors are `conformance/meta/filename/`.
   of the file and the key they stood before, so `inline` can put them back
   byte for byte. It is a writer's hint with no meaning to a reader, and a
   writer that does not follow it writes the same value.
+- **`data.moved: true` marks a moved record** (ADR-0055 3.2, rule 8). It
+  carries values the file held; its `ts` and `author` say when and by what
+  they were moved, not when or by whom the value was checked, so no tool
+  counts it as a check made then. It rebuilds like any other record. A
+  conversion by any tool writes the same marker on every record that holds a
+  file's values. A restated record carries it if and only if the record it
+  restates is a moved one: a real check never gains it. **A moved record
+  written before the marker existed** has `author` `pyrite kb meta` and kind
+  `verification`, or kind `work_log` with no `verdict`; do not count it
+  either. Its `note` does not decide.
 
 ### Rebuilding meta
 
@@ -308,7 +325,8 @@ pyrite kb meta inline -k my-kb
   gets one per transition), or one record with `data.shape: "value"` for a
   value that is not a list. An item's moved sub-keys become one
   `verification` record keyed as above, with the item's hash as the file now
-  holds it. A mapping's become one record with the mapping's hash. A
+  holds it. A mapping's become one record with the mapping's hash. Each of
+  these carries `data.moved: true` (above): none is a check. A
   mapping's hash covers every key, so a later move of another sub-key
   changes it: that move first appends each record that still gives the
   mapping's values again under the new hash, its `supersedes` naming the old
@@ -320,7 +338,9 @@ pyrite kb meta inline -k my-kb
 - **`inline`** writes back only what a read gives as current. Stale and
   orphaned records stay in the ledger and are reported. A sub-key the file
   carries, an explicit null included, is kept (the file wins) and reported
-  under `both`. One `work_log` record with `verdict: "inlined"` then names
+  under `both`. A value an earlier version moved under a name that is reserved
+  now is not written back, and is reported (`reserved_name`) with the record
+  that holds it. One `work_log` record with `verdict: "inlined"` then names
   the records written back, so they read as history and the next `move`
   starts clean. When `--field` writes back only some of a record's
   sub-keys, the inline record still names the whole record, and the
