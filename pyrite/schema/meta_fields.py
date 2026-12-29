@@ -29,10 +29,11 @@ writer name goes to :attr:`MetaSpec.writers`, never ``whole`` (N6, #2653): a
 file key of that name is content to every reader.
 
 **Never-meta keys and closed split lists** (3a.2, 3a.3). A key on
-:data:`NEVER_META` is content in every KB and is refused if declared whole; a
-sub-key of one may be declared only if it is on that field's split list
-(:data:`SPLIT_LISTS`). The one machine-readable copy of both lists is
-``conformance/meta-lists.json``; ``tests/test_meta_fields.py`` pins these
+:data:`NEVER_META` is content in every KB and is refused if declared whole. A
+sub-key of any list's items may be declared only if it is on that field's
+split list (:data:`SPLIT_LISTS`); a list with none (``steps``, ``links``) has
+no declarable sub-key (#3021). A mapping's sub-key is not bound by this. The
+one machine-readable copy of both lists is ``conformance/meta-lists.json``; ``tests/test_meta_fields.py`` pins these
 constants against it. A refused declaration is reported and ignored: it never
 fails a read or a write.
 
@@ -46,11 +47,10 @@ changes it (recorded decision 23).
 
 **``item_match_hash``** is not ``value_hash``. The write-back comparison
 (``services.meta_writes``, 3a.12) must also ignore the declared sub-keys of a
-field with no split list (``findings[].note``, ``review.agent_note``), which
-a bounded read leaves out, so it hashes the same canonical JSON with those
-keys left out too and has its own name (#2601 round 3, the maintainer's
-decision). On a split-list field the two are equal. Neither is returned by
-any surface in 0.27.2.
+mapping (``review.agent_note``), which a bounded read leaves out, so it
+hashes the same canonical JSON with those keys left out too and has its own
+name (#2601 round 3, the maintainer's decision). On a list's item the two are
+equal. Neither is returned by any surface in 0.27.2.
 """
 
 from __future__ import annotations
@@ -94,8 +94,8 @@ NEVER_META: frozenset[str] = frozenset(
     }
 )
 
-#: ADR-0055 3a.3: the only sub-keys of a never-meta field's items that may be
-#: declared meta. Every other never-meta field's list is empty.
+#: ADR-0055 3a.3: the only sub-keys of a list's items that may be declared
+#: meta. Every other list, never-meta or not, has none (#3021).
 SPLIT_LISTS: dict[str, tuple[str, ...]] = {
     "sources": ("verified", "verified_date", "verified_by", "archive_url", "confidence"),
     "claims": ("outcome", "checked", "read", "found_by", "verified_by"),
@@ -132,15 +132,14 @@ class MetaSpec:
 
     def item_match_keys(self, field_name: str) -> tuple[str, ...]:
         """The keys :func:`item_match_hash` leaves out of an item of
-        ``field_name``: its closed split list, or, for a field with none, its
-        declared item sub-keys (a declaration on a split-list field is always
-        on that list, 3a.3)."""
-        return SPLIT_LISTS.get(field_name, self.item_subkeys.get(field_name, ()))
+        ``field_name``: its closed split list, as :func:`value_hash` does (an
+        item sub-key is only ever declared on that list, 3a.3)."""
+        return SPLIT_LISTS.get(field_name, ())
 
     def map_match_keys(self, field_name: str) -> tuple[str, ...]:
         """The keys :func:`item_match_hash` leaves out of the mapping
-        ``field_name``: its declared sub-keys (no never-meta field is a
-        mapping with a split list, ADR-0055 3a.3)."""
+        ``field_name``: its declared sub-keys (no field with a split
+        list is a mapping, ADR-0055 3a.3)."""
         return self.map_subkeys.get(field_name, ())
 
 
@@ -290,7 +289,7 @@ def value_hash(field_name: str, item: Any) -> str:
 def item_match_hash(item: Any, leave_out: tuple[str, ...]) -> str:
     """The write-back comparison's hash (3a.12): ``item`` with ``leave_out``
     (:meth:`MetaSpec.item_match_keys` / :meth:`MetaSpec.map_match_keys`) left
-    out. Not ``value_hash``: it also leaves out declared sub-keys."""
+    out. Not ``value_hash``: it also leaves out a mapping's declared sub-keys."""
     return _sha256_without(item, leave_out)
 
 
@@ -361,6 +360,21 @@ def _split_list_text(field_name: str) -> str:
     return ", ".join(f"`{k}`" for k in keys) if keys else "none"
 
 
+def _off_split_list(shown: str, name: str) -> str:
+    """The refusal of a sub-key of ``name`` that is not on its split list."""
+    if name not in NEVER_META and name not in SPLIT_LISTS:
+        return (
+            f"{shown} cannot be declared meta: `{name}` has no split list, and a key of a "
+            "list's items may be declared only if it is on the field's split list "
+            "(ADR-0055 3a.3)"
+        )
+    why = "is never meta" if name in NEVER_META else "is a list"
+    return (
+        f"{shown} cannot be declared meta: `{name}` {why}, and only "
+        f"the keys on its split list may be: {_split_list_text(name)}"
+    )
+
+
 def _parse(
     raw: Any, aliases: dict[str, str], list_fields: set[str]
 ) -> tuple[tuple[str, Any] | None, str | None]:
@@ -385,6 +399,9 @@ def _parse(
         except ValueError:
             return None, f"cannot read the path `{path}`"
         spelled = _INDEX.sub("[]", path)
+        _, refusal = _parse(spelled, aliases, list_fields)
+        if refusal:  # never advise a spelling that is refused too
+            return None, f"`{path}` names one item, not every item, and {refusal}"
         return None, (f"`{path}` names one item, not every item: declare it as `{spelled}`")
     marked = path.replace("[]", "[0]")
     try:
@@ -414,29 +431,20 @@ def _parse(
         return (name, None), None
     if len(rest) == 2 and rest[0] is _EACH and isinstance(rest[1], str):
         sub = rest[1]
-        if name in NEVER_META and sub not in SPLIT_LISTS.get(name, ()):
-            return None, (
-                f"{shown} cannot be declared meta: `{name}` is never meta, and only "
-                f"the keys on its split list may be: {_split_list_text(name)}"
-            )
+        if sub not in SPLIT_LISTS.get(name, ()):
+            return None, _off_split_list(shown, name)
         return (name, (_EACH, sub)), None
     if len(rest) == 1 and isinstance(rest[0], str):
         sub = rest[0]
-        if name in SPLIT_LISTS or name in list_fields:
+        if name in SPLIT_LISTS:
             return None, (
                 f"`{path}`: `{name}` is a list; declare its items' key as `{name}[].{sub}`"
             )
-        if name in NEVER_META:
-            return None, (
-                f"{shown} cannot be declared meta: `{name}` is never meta, and only "
-                f"the keys on its split list may be: {_split_list_text(name)}"
-            )
+        if name in NEVER_META or name in list_fields:
+            return None, _off_split_list(shown, name)
         return (name, sub), None
     if len(rest) == 1 and rest[0] is _EACH and name in NEVER_META:
-        return None, (
-            f"{shown} cannot be declared meta: `{name}` is never meta, and only "
-            f"the keys on its split list may be: {_split_list_text(name)}"
-        )
+        return None, _off_split_list(shown, name)
     return None, (
         f"`{path}` is not a declaration this release reads: name a field, "
         "`field[].key` or `field.key`"
@@ -517,8 +525,8 @@ def _resolve(kb_schema: KBSchema, type_name: str, raw: Any) -> _Resolved:
                 add(
                     f"`{declaration}`: `{name}` is not a field this type declares, so "
                     "whether it is a mapping is read per entry: where it holds a list, "
-                    f"nothing is left out (declare a list's key as `{name}[].{kind}`, or "
-                    f"declare `{name}` in `fields`)",
+                    f"nothing is left out (`{name}[].{kind}` is refused: `{name}` has no split "
+                    f"list; declare `{name}` in `fields` if it is a mapping)",
                     "warning",
                 )
     for name in whole:

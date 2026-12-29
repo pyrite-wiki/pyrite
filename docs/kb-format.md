@@ -33,8 +33,8 @@ types:
 ```
 
 - **A declaration** names a whole field (`revision_log`), a key of every item
-  of a list (`claims[].outcome`) or a key of a mapping
-  (`provenance.agent_confidence`). Nothing deeper. Write the list in block
+  of a list (`claims[].outcome`, only from the list's split list, below) or a
+  key of a mapping (`provenance.agent_confidence`). Nothing deeper. Write the list in block
   style.
 - **`defaults`** is the merged defaults for the type, and every engine
   expands it to the same list, published as `defaults` in
@@ -55,11 +55,15 @@ types:
 - **Never-meta keys** cannot be declared whole: `id`, `type`, `title`, `body`,
   `links`, `tags`, `date`, `status`, `summary`, `sources`, `claims`,
   `corrections`, `aliases`, `assignee`, `assigned_at`, `lifecycle`,
-  `_schema_version`. A sub-key of one may be declared only if it is on that
-  field's **closed split list**: `sources[]`: `verified`, `verified_date`,
+  `_schema_version`.
+- **A key of a list's items** may be declared only if it is on that field's
+  **closed split list**: `sources[]`: `verified`, `verified_date`,
   `verified_by`, `archive_url`, `confidence`; `claims[]`: `outcome`,
-  `checked`, `read`, `found_by`, `verified_by`; every other never-meta field:
-  none. The lists are `conformance/meta-lists.json`.
+  `checked`, `read`, `found_by`, `verified_by`; every other list, never-meta
+  or not (`links`, `steps`, your own): none, so `steps[].done` is refused
+  (ADR-0055 3a.3). Declare the whole field, or keep the key in the file. The
+  item's hash leaves these keys out, so what `kb.yaml` declares never makes a
+  record stale. The lists are `conformance/meta-lists.json`.
 - A refused declaration is an error in `pyrite schema validate`
   (`schema_meta_fields`) and is ignored everywhere else. A writer name
   (`checkpoints`, `reviews`, `qa_assessments`) that the type also declares as
@@ -77,7 +81,7 @@ key. Only where the file has none is the ledger's value read.
 optional `--type <type>` and `--format json|text|yaml`) to walk the KB's entry
 files without writing anything anywhere. It counts each observed key per type
 and sorts it into `default` (on the type's merged default menu), `declared`
-(already in `meta_fields`), `split` (on a never-meta field's closed split list,
+(already in `meta_fields`), `split` (on a field's closed split list,
 commented out for the owner to decide), `refused` (never-meta or off a split
 list, with the refusal text), and `undecided` (everything else, never proposed
 by frequency alone). JSON is the default and includes the report, the snippet
@@ -276,8 +280,8 @@ pyrite kb meta inline -k my-kb
 ```
 
 - **Only what is declared.** `move` moves the fields `meta_fields` declares
-  whole, and the declared sub-keys of items and mappings (a never-meta
-  field's only from its closed split list). A KB that declares none is
+  whole, and the declared sub-keys of items (only ever from the field's
+  closed split list) and mappings. A KB that declares none is
   refused, naming `meta_fields: defaults`. `--type` and `--field` narrow a
   run.
 - **What stays in the file**, reported with its reason: `created_at` and
@@ -301,16 +305,15 @@ pyrite kb meta inline -k my-kb
   gets one per transition), or one record with `data.shape: "value"` for a
   value that is not a list. An item's moved sub-keys become one
   `verification` record keyed as above, with the item's hash as the file now
-  holds it. A mapping's become one record with the mapping's hash. On a
-  field with no closed split list that hash covers every key, so a later
-  move of another sub-key changes it: that move first appends each record
-  that still gives the item's values again under the new hash, its
-  `supersedes` naming the old one (which then reads as history), so no
-  earlier move goes stale. Only records that give a declared sub-key are
-  restated: a record keyed to the item that gives none (a `challenge` or a
-  `comment` with `data.item_id`), or one about the whole mapping, reads as
-  stale after such a move; a writer of those (#2570, #2591) restates them
-  the same way.
+  holds it. A mapping's become one record with the mapping's hash. A
+  mapping's hash covers every key, so a later move of another sub-key
+  changes it: that move first appends each record that still gives the
+  mapping's values again under the new hash, its `supersedes` naming the old
+  one (which then reads as history), so no earlier move goes stale. (An
+  item's hash leaves its split list out, so no move changes it.) Only records
+  that give a declared sub-key are restated: a record about the whole
+  mapping reads as stale after such a move; a writer of those (#2570, #2591)
+  restates them the same way.
 - **`inline`** writes back only what a read gives as current. Stale and
   orphaned records stay in the ledger and are reported. A sub-key the file
   carries, an explicit null included, is kept (the file wins) and reported
@@ -319,9 +322,8 @@ pyrite kb meta inline -k my-kb
   starts clean. When `--field` writes back only some of a record's
   sub-keys, the inline record still names the whole record, and the
   sub-keys it left are restated in a new record whose `supersedes` names it,
-  so they still read; on a field with no closed split list every record
-  still giving the item's values is restated under its new hash, as `move`
-  does.
+  so they still read; every record still giving a mapping's values is
+  restated under the mapping's new hash, as `move` does.
 - **One commit per run.** A run refuses, naming them, when a file it would
   rewrite (an entry or a ledger) has uncommitted changes, then commits
   exactly the files it wrote. A ledger git ignores (the `.gitignore` line

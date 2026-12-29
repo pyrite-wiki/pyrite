@@ -175,7 +175,9 @@ def declaration_refusal(
         return "indexed_path"  # sources[0].verified names one item, not every item
     head = segments[0]
     if head.group("name") not in never_meta:
-        return None  # not a never-meta field: the author's declaration is trusted
+        if head.group("brackets") and len(segments) > 1:
+            return "not_on_split_list"  # steps[].done: a list with no split list (3a.3)
+        return None  # a whole field or a mapping's key: the author's declaration is trusted
     if len(segments) == 1:
         return "never_meta"  # a never-meta key whole (with or without [])
     split = split_lists.get(head.group("name"), frozenset())

@@ -393,6 +393,7 @@ def test_a_mapping_sub_key_on_an_undeclared_field_is_reported():
     assert spec is not None and spec.map_subkeys == {"checks": ("score",)}
     (warning,) = [f for f in meta_fields_findings(schema) if f["severity"] == "warning"]
     assert "`checks.score`" in warning["message"] and "`checks[].score`" in warning["message"]
+    assert "`checks[].score` is refused" in warning["message"]  # not offered as the way on (#3021)
     declared = _schema(["checks.score"], fields={"checks": {"type": "object"}})
     assert not meta_fields_findings(declared)
 
