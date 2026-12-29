@@ -715,8 +715,8 @@ def register_browse_commands(app: typer.Typer) -> None:
     def backlinks_cmd(
         entry_id: str = typer.Argument(..., help="Entry ID to find backlinks for"),
         kb_name: str = typer.Option(..., "--kb", "-k", help="Knowledge base name"),
-        origin: str = typer.Option(
-            "wikilink",
+        origin: str | None = typer.Option(
+            None,
             "--origin",
             **typer_bounds(LINK_ORIGIN),
             help=(
@@ -752,8 +752,19 @@ def register_browse_commands(app: typer.Typer) -> None:
             graph_svc = svc if on_engine() else GraphService(db)
             try:
                 links = graph_svc.get_backlinks(
-                    entry_id, kb_name, readable_kbs=UNSCOPED, link_origin=origin
+                    entry_id, kb_name, readable_kbs=UNSCOPED, link_origin=origin or "wikilink"
                 )
+                if origin is None:  # ADR-0056 D19: say so where the default will change it
+                    every = graph_svc.get_backlinks(
+                        entry_id, kb_name, readable_kbs=UNSCOPED, link_origin="all"
+                    )
+                    if more := len(every) - len(links):
+                        typer.echo(
+                            f"Warning: {more} more refer to this entry by a field, a parent or a "
+                            "relationship entry. --origin all shows them, and is the default from "
+                            "0.30; --origin wikilink keeps this answer.",
+                            err=True,
+                        )
             except PyriteError as e:
                 cli_error_from(e, output_format)
 

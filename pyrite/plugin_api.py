@@ -10,6 +10,7 @@ caller's engine session, narrowed to the verbs the plugin declares in
 from .engine.host import Call, IndexPort
 from .engine.session import Session
 from .exceptions import (
+    AmbiguousEntryError,
     ConflictError,
     EntryNotFoundError,
     Forbidden,
@@ -26,6 +27,7 @@ API_VERSION = "0"
 
 __all__ = [
     "API_VERSION",
+    "AmbiguousEntryError",
     "Call",
     "Capability",
     "ConflictError",

@@ -67,11 +67,7 @@ def protocol_show(
         }
         for s in protocol.slots
     ]
-    clauses = [
-        *(f"{name}.{a}" for a in protocol.attributes),
-        *(f"{name}.{o}(...)" for o in protocol.operators),
-        *(f"{name}.{o}" for o in protocol.predicates),
-    ]
+    clauses = [f"{name}.{clause}" for clause in protocol.clauses]
 
     def rich(out: Any, _: Any) -> None:
         out.print(markup_line("[bold cyan]{}[/bold cyan]  {}", name, protocol.doc))

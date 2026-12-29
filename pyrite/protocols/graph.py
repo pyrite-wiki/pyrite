@@ -117,7 +117,7 @@ def traverse(
 
     op, args, named = clause["op"], clause.get("args", []), clause.get("named", {})
     if len(args) != 1:
-        raise fault(f"`{op}` takes one entry id")
+        raise fault(f"`{op}` takes one entry id: {op}(id, relation=NAME, hops=N)")
     if extra := set(named) - {"relation", "hops", "origin"}:
         raise fault(f"`{op}` takes relation=, hops= and origin=, not {', '.join(sorted(extra))}=")
     origins = None

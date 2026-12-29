@@ -144,6 +144,7 @@ def test_one_aggregate_gives_one_answer_on_every_surface(env):
 
 BAD = [
     ("temporal.ovrlaps(2024)", "has no `ovrlaps`"),
+    ("temporal.due < 2024", "due.before(...)"),
     ("status = open or status = closed", "`or`"),
     ("quantifiable.value >= lots", "lots"),
     ("status =", ""),

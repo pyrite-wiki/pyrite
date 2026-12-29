@@ -51,6 +51,8 @@ class Protocol:
     attributes: dict[str, Attribute]
     #: Operators spelled ``protocol[.attribute].name(args)``.
     operators: tuple[str, ...] = ()
+    #: Attributes the operators may be asked of, beside the protocol itself.
+    parts: tuple[str, ...] = ()
     #: Predicates that take no argument, ``protocol.name``.
     predicates: tuple[str, ...] = ()
     indexes: tuple[tuple[str, ...], ...] = ()
@@ -60,6 +62,16 @@ class Protocol:
     shares: str | None = None
     doc: str = ""
     extra: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def clauses(self) -> list[str]:
+        """What may follow ``protocol.`` in a clause, as it is written."""
+        return [
+            *self.attributes,
+            *(f"{o}(...)" for o in self.operators),
+            *(f"{part}.{o}(...)" for part in self.parts for o in self.operators),
+            *self.predicates,
+        ]
 
 
 def _attrs(*names: str, **typed: Attribute) -> dict[str, Attribute]:
@@ -96,6 +108,7 @@ PROTOCOLS: dict[str, Protocol] = {
                 month=Attribute("month"),
             ),
             operators=("overlaps", "before", "after", "during"),
+            parts=("due",),
             indexes=(("role", "start_at", "end_excl"), ("role", "end_excl")),
             default_bound=True,
             doc="When it happened, ran, or is due.",

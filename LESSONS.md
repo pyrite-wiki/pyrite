@@ -331,3 +331,22 @@ What it showed:
   the reach and never says a path outside the KB, so the rule moved up to the surface, in one line;
 - `orient`, stats, tasks, QA and the KB registry have no operation. An `orient` can be built from
   `kb.schema`, `index.tags` and `index.query`; the registry belongs to the surface.
+
+## L31. The obvious SQL for a clause was quadratic, and only a big KB said so
+
+A clause compiled to `EXISTS (SELECT 1 FROM proto_temporal p WHERE p.entry_id = entry.id AND ...)`.
+With an index on the dates and one on the entry, SQLite took the one on the dates, for every
+entry: "overdue and open" cost 90 ms on 2,000 entries, and would cost a hundred times that on ten
+times the entries. `(entry.id, entry.kb_name) IN (SELECT ...)` reads the rows once: 5 ms. ADR-0056
+says the tables have indexes; it should say that each operator has a plan test, or at least a case
+at 20,000 entries. None of 150 vectors and 200 tests noticed.
+
+## L32. I could not guess my own grammar
+
+Writing the benchmark, I got three of six clauses wrong: `temporal.due < 2026-01-01`
+(it is `temporal.due.before(2026-01-01)`), `statusable.is_open()` (`statusable.open`), and
+`reachable(e1, wikilink, 2)` (`relation=wikilink, hops=2`). ADR-0056's own examples use forms its
+grammar does not name (LESSONS, S12). An agent will do the same, so each refusal has to print the
+forms that work. `protocol show` and the refusal now list `due.before(...)`, and `reachable`
+answers with its signature. Accepting a comparison on a point in time (`temporal.due < X`) would be
+better still.

@@ -90,3 +90,30 @@ def test_the_graph_and_orphans_take_it_too(db):
 def test_an_unknown_origin_is_refused(db):
     with pytest.raises(InvalidParameterError):
         db.get_backlinks("o1", "open", readable_kbs=None, link_origin="reference")
+
+
+def test_the_command_warns_only_where_the_default_will_change_the_answer(kbs, tmp_path):  # noqa: F811
+    """ADR-0056 D19: `all` becomes the default, and who is not affected is not told."""
+    import json
+
+    from typer.testing import CliRunner
+
+    from pyrite.cli import app
+
+    env = {"PYRITE_DATA_DIR": str(tmp_path / "data")}
+    runner = CliRunner()
+    for name in ("open", "secret"):
+        assert runner.invoke(app, ["kb", "add", str(kbs[name]), "--name", name], env=env)
+    runner.invoke(app, ["index", "sync"], env=env)
+
+    def ask(entry_id, *more):
+        got = runner.invoke(app, ["backlinks", entry_id, "-k", "open", *more], env=env)
+        assert got.exit_code == 0, got.output
+        return json.loads(got.stdout)["total"], got.stderr
+
+    old, said = ask("o1")
+    assert "is the default from 0.30" in said
+    assert ask("o1", "--origin", "wikilink") == (old, "")
+    every, silent = ask("o1", "--origin", "all")
+    assert every > old and silent == ""
+    assert "Warning" not in ask("d1")[1]

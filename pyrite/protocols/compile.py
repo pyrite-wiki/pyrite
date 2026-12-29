@@ -235,12 +235,7 @@ class Compiler:
 
     @staticmethod
     def _unknown(protocol: Protocol, name: str) -> str:
-        offers = [
-            *protocol.attributes,
-            *(f"{o}(...)" for o in protocol.operators),
-            *protocol.predicates,
-        ]
-        return f"`{protocol.name}` has no `{name}`: it has {', '.join(offers)}"
+        return f"`{protocol.name}` has no `{name}`: it has {', '.join(protocol.clauses)}"
 
     def _typed(
         self, clause: dict[str, Any], protocol: Protocol, attribute: Attribute, value: str
@@ -645,9 +640,12 @@ class Compiler:
         e, row = self.context.alias, f"p_{protocol.name}"
         table = EDGES if protocol.name == "connective" else protocol.table
         # Its own rows: for an edge, those the entry asserts, not those that name it.
-        own = f"{row}.entry_id = {e}.id AND {row}.kb_name = {e}.kb_name"
-        extra = "".join(f" AND ({c})" for c in conditions)
-        return f"EXISTS (SELECT 1 FROM {table} {row} WHERE {own}{extra})"
+        # `IN` and not a correlated `EXISTS`: SQLite then reads the rows once. For
+        # `EXISTS` it took the index on the dates, for every entry: 2,000 entries
+        # and 600 due dates cost 90 ms, and ten times the entries a hundred times that.
+        kept = " AND ".join(f"({c})" for c in conditions) or "1 = 1"
+        found = f"SELECT {row}.entry_id, {row}.kb_name FROM {table} {row} WHERE {kept}"
+        return f"({e}.id, {e}.kb_name) IN ({found})"
 
 
 def positional(sql: str, params: dict[str, Any], prefix: str) -> tuple[str, list[Any]]:
