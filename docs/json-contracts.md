@@ -2748,9 +2748,13 @@ ambiguous. A never-meta key (`id`,
 items can be declared only if it is on that field's split list (`sources[]`:
 `verified`, `verified_date`, `verified_by`, `archive_url`, `confidence`;
 `claims[]`: `outcome`, `checked`, `read`, `found_by`, `verified_by`; every other
-list, never-meta or not: none, so `steps[].done` is refused, #3021). An
+list, never-meta or not: none, so `steps[].done` is refused, #3021). A plugin
+may define a split list for any list in its own types, never for one of
+core's; no plugin hook exists yet, so today no plugin list has one. An
 index (`sources[0].verified`, `claims[-1].outcome`, `claims[ 0 ].outcome`) or a
-missing `[]` (`claims.outcome`) is refused with the `[]` spelling; a bracket
+missing `[]` (`claims.outcome`) is refused. The message gives the `[]` spelling
+only where the list has a split list; for one that has none (`steps[0].done`,
+`steps.done`) it says so and suggests no spelling. A bracket
 that is not an index (`claims[abc].outcome`) cannot be read. `metadata` itself
 (whole, or `metadata[].x`) is refused: it is the bag of custom fields, so
 declare the field inside it (`metadata.review` or `review`). Checks run on

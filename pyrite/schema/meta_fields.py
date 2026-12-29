@@ -32,7 +32,9 @@ file key of that name is content to every reader.
 :data:`NEVER_META` is content in every KB and is refused if declared whole. A
 sub-key of any list's items may be declared only if it is on that field's
 split list (:data:`SPLIT_LISTS`); a list with none (``steps``, ``links``) has
-no declarable sub-key (#3021). A mapping's sub-key is not bound by this. The
+no declarable sub-key (#3021). A plugin may define a split list for any list
+in its own types, never for one of core's; no plugin hook exists yet, so today
+no plugin list has one. A mapping's sub-key is not bound by this. The
 one machine-readable copy of both lists is ``conformance/meta-lists.json``; ``tests/test_meta_fields.py`` pins these
 constants against it. A refused declaration is reported and ignored: it never
 fails a read or a write.
@@ -95,7 +97,9 @@ NEVER_META: frozenset[str] = frozenset(
 )
 
 #: ADR-0055 3a.3: the only sub-keys of a list's items that may be declared
-#: meta. Every other list, never-meta or not, has none (#3021).
+#: meta. Every other list, never-meta or not, has none (#3021). Core's lists
+#: only: a plugin may define one for any list in its own types, but no plugin
+#: hook exists yet, so today no plugin list has one.
 SPLIT_LISTS: dict[str, tuple[str, ...]] = {
     "sources": ("verified", "verified_date", "verified_by", "archive_url", "confidence"),
     "claims": ("outcome", "checked", "read", "found_by", "verified_by"),

@@ -61,9 +61,12 @@ types:
   `verified_by`, `archive_url`, `confidence`; `claims[]`: `outcome`,
   `checked`, `read`, `found_by`, `verified_by`; every other list, never-meta
   or not (`links`, `steps`, your own): none, so `steps[].done` is refused
-  (ADR-0055 3a.3). Declare the whole field, or keep the key in the file. The
-  item's hash leaves these keys out, so what `kb.yaml` declares never makes a
-  record stale. The lists are `conformance/meta-lists.json`.
+  (ADR-0055 3a.3). A plugin may define a split list for any list in its own
+  types, never for one of core's; no plugin hook exists yet, so today no
+  plugin list has one. Where a list has none, declare the whole field, or keep
+  the key in the file. The item's hash leaves the split-list keys out, so what
+  `kb.yaml` declares never makes a record stale. The lists are
+  `conformance/meta-lists.json`.
 - A refused declaration is an error in `pyrite schema validate`
   (`schema_meta_fields`) and is ignored everywhere else. A writer name
   (`checkpoints`, `reviews`, `qa_assessments`) that the type also declares as
