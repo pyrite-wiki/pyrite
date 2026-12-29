@@ -13,6 +13,8 @@ The golden was recorded by this file on ``dev`` (``origin/dev`` at e4b602c,
 the branch's base) before any #2569 code, and recorded there again when MCP
 ``kb_search``, REST search and the MCP entry resource were added. Regenerate only on ``dev``:
 ``PYRITE_KB_META_INVARIANT_REGENERATE=1 .venv/bin/pytest tests/test_kb_meta_read_invariant.py``.
+One key was added by hand since: ``bindings``, in the four orient answers, when a
+type's schema began to say which protocol slots its fields fill (ADR-0056).
 """
 
 from __future__ import annotations

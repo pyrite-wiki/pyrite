@@ -2,7 +2,7 @@
 
 Experimental, not for merge. Branch `feature/experimental-pyrite-engine-rewrite-spike`, from
 `origin/dev` at `06f7bef`. Working notes are in `SPIKE.md` (state, decisions S1 to S23) and
-`LESSONS.md` (L1 to L42).
+`LESSONS.md` (L1 to L43).
 
 ## What was learned, in one page
 
@@ -74,8 +74,9 @@ supported engine until the gaps in section 4 are decided one by one.
 | Plugin tables held to the caller | works on SQLite; Postgres designed, not built | `test_plugin_state.py` |
 | Conformance at four new levels | 173 vectors, both engines | `conformance/operations/` |
 
-The repository's full suite, on the final code with Postgres and `sqlite-vec`: 46,535 passed, 3
-failed, and those three fail on untouched `dev` too (`SPIKE.md` names them).
+The repository's full suite, here, with Postgres and `sqlite-vec`: 46,535 passed, 3 failed. Two of
+the three are not this branch's. The third was, and CI found it, with one more fault that this
+machine's newer SQLite had hidden (L43). Both are fixed; `SPIKE.md` has the state of CI.
 
 **Not done:** REST writes, tasks, QA, stats, `ids pin`, `kb meta move` and the KB registry on the
 interface; semantic search on fes2
@@ -504,7 +505,8 @@ Keep the picture. Change these:
 - **The full suite, run too late.** The brief said once per milestone; after the baseline I ran it
   only at the end. It failed 64 tests that pass on `dev`, from a dozen causes, six of them faults a
   user would meet (L42). All are fixed, but some were a day old, and until then I believed the
-  branch was sound because every push had passed.
+  branch was sound because every push had passed. Then CI's first run failed too, on an SQLite
+  older than mine (L43). Open the draft pull request at the first milestone, not at the end.
 - **My own wrong turns**: a view for the edge table (L4), a dry run before every write (L20),
   pushing before the hooks were installed, and guessing my own grammar (L32).
 

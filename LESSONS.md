@@ -498,3 +498,24 @@ The rest were classifications not made.
 
 And no single checkout could run it all: one had no Postgres driver, the other no `sqlite-vec`. Both
 said "skipped" or "error" in a line nobody reads. Count the skips against `dev`'s too.
+
+## L43. It worked on the newest SQLite only, and I had explained the other failure away
+
+CI's first run failed 85 tests of plugin tables that pass here. A trigger may name the database of
+the table it writes (`INSERT INTO db.table`) in SQLite 3.55, which this checkout's Python carries,
+and may not in 3.45, which Ubuntu ships. The bare name does not do either: a temporary trigger looks
+among the temporary names first, and finds the plugin's own view. So each table now has a small view
+beside it that takes one row per change, with triggers that do the change. ADR-0060's option (i)
+stands, and costs that much more in the plugin's file. A build with an old and a new SQLite is one
+command (`uv venv --python /usr/bin/python3.12`), and both belong in the first test run of anything
+that leans on triggers, views or the authorizer.
+
+The other failure I had seen, and set aside in one line: "fails on `dev` too". It did, here, at the
+first key that differed, because this container lacks a package. In CI the same test failed at
+another key, one this branch had added. "Fails on `dev` too" is a claim about the message and not
+about the name of the test: compare what each side says before calling a failure old.
+
+A third fault was waiting behind the job that stopped early. Every start of `pyrite` loaded 19 more
+modules, the engine among them, because one plugin imported it for a table of plain data. The
+start-up budget passed on the Python here and failed on the one CI uses. A count has a margin that
+differs by machine; the test added names what must not be loaded.

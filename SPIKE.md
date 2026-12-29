@@ -35,14 +35,25 @@ checkout. They are installed now and stay on.
 **Try it:** `echo '{"op":"kb.list","caller":{"grants":null}}' | .venv/bin/python -m pyrite.engine <folder of KBs>`
 
 **The full suite on the final code** (`7459c21`, 41 min, 4 workers, Postgres and `sqlite-vec`):
-46,535 passed, 3 failed, 400 skipped. All three fail on untouched `dev` too:
-`test_doc_agentic_teammate_clone.py` (wants `pyrite` on the PATH), `test_kb_meta_read_invariant.py::`
-`test_a_kb_with_no_meta_fields_and_a_ledger_reads_as_dev`, and
-`test_git_service.py::TestClone::test_clone_success`, which passes only when an earlier call has
-filled a cache of the process. The run before it, the first on this branch, had failed 64 tests
-that pass on `dev` (L42).
+46,535 passed, 3 failed, 400 skipped. The run before it, the first on this branch, had failed 64
+tests that pass on `dev` (L42). Two of the three are not this branch's:
+`test_doc_agentic_teammate_clone.py` wants `pyrite` on the PATH, and
+`test_git_service.py::TestClone::test_clone_success` passes only when an earlier call has filled a
+cache of the process. Both pass in CI. **The third was mine**, and this file said otherwise at
+first: `test_kb_meta_read_invariant.py` failed here on `dev` too, but for a package this container
+lacks; in CI it failed for the `bindings` this branch adds to `orient`.
 
-**Next:** nothing is under way.
+**CI, first run** (draft PR 3032, at `e6ab147`), the same on Python 3.11, 3.12 and 3.13: the golden above, and
+85 tests of plugin tables, on an SQLite older than the one here (L43). Both are fixed. The job `pins` stopped before its
+tests, at a list that may only shrink: `ALLOWED` of `test_response_text_is_pyrites.py` has a new
+row for fes2's refusals, now with its reason in a commit, as the check asks. Its tests, run here on
+CI's versions, failed eight times on what a start of `pyrite` loads; the engine and the query
+compiler are loaded when used now, and the ceiling is as it was. CodeQL reports nine
+alerts: eight on lines this branch does not change, and one on the pattern for a quoted value in
+`pyrite/protocols/where.py`, which it calls slow. It is not: it is tried at one place only, and its
+time grew about in step with the length, up to a million characters (75 ms).
+
+**Next:** CI's answer to those fixes.
 
 ## What fails when code goes round an invariant
 
@@ -312,6 +323,7 @@ No behaviour a test pins has been replaced. Classifications added, as those test
 | `test_csv_spreadsheet_safe.py`, `test_cli_output_is_inert.py` | an aggregate as CSV and as a table | new output, with a formula case |
 | `test_requested_effect_exit_code.py` | `protocol show`, `collections entries` are read-only; `backlinks` answers though its warning cannot | new commands; an engine without derived edges |
 | `characterization/goldens`, MCP schema snapshots | new options, one new code each; `bindings` in `kb_schema` and `kb_orient` | additions only |
+| `golden_kb_meta_read_invariant.json` | `bindings` in the four orient answers | additions only: with that key taken out, every answer is the golden's, compared key by key. Its file says to regenerate on `dev` alone, so the key was put in and nothing else |
 
 ## Security
 
