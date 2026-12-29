@@ -1,0 +1,1 @@
+`pyrite kb meta move` and `pyrite kb meta inline` parse an entry a fixed number of times instead of several times for each value, so a KB with thousands of entries converts in minutes, not hours. The files, records and reports are unchanged. A run longer than 10 seconds now prints its progress on stderr (#3026).
