@@ -37,6 +37,40 @@
           }
         }
       }
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "text": "harbour refund"
+      },
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              "refund"
+            ],
+            "$by": "id"
+          }
+        }
+      }
+    },
+    {
+      "op": "index.aggregate",
+      "params": {
+        "text": "harbour refund",
+        "agg": "count(*)"
+      },
+      "expect": {
+        "result": {
+          "groups": {
+            "$ordered": [
+              {
+                "value": 1
+              }
+            ]
+          }
+        }
+      }
     }
   ]
 }

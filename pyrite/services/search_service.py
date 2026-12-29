@@ -19,8 +19,6 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
-from sqlalchemy.exc import DBAPIError
-
 from ..exceptions import (
     QuerySyntaxError,
     QueryTooLongError,
@@ -583,6 +581,8 @@ class SearchService:
 
     def _classified(self, caller_query: str | None, sent: Any, run: Callable[[], Any]) -> Any:
         """``run()``, its database faults as this project's errors."""
+        from sqlalchemy.exc import DBAPIError  # not for `pyrite --help` to load
+
         try:
             return run()
         except (sqlite3.DatabaseError, DBAPIError) as raised:
