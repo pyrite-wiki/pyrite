@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 
 import pytest
@@ -65,6 +66,10 @@ def test_a_read_returns_only_rows_of_kbs_the_caller_reads(state):
         "SELECT * FROM _reads",
         "INSERT INTO _reads VALUES ('secret')",
         "SELECT * FROM demo_vote__change",
+        "SELECT * FROM demo_vote__write",
+        "INSERT INTO demo_vote__write (_op, _at) VALUES ('d', 2)",
+        "WITH demo_vote__write_d AS (SELECT 'd' AS o, 2 AS a) "
+        "INSERT INTO demo_vote__write (_op, _at) SELECT o, a FROM demo_vote__write_d",
         "PRAGMA database_list",
         "SELECT * FROM pragma_database_list",
         "SELECT * FROM plugin_table",
@@ -191,6 +196,34 @@ def test_a_name_that_is_kept_for_the_views_is_refused(state, spell):
         ):
             with pytest.raises(Forbidden):
                 sql.execute(statement)
+
+
+def test_a_name_of_the_views_that_write_reads_nothing(state):
+    for op in "iud":
+        port = f"demo_vote__write_{op}"
+        with state.bound({"open"}, {"open"}) as sql:
+            assert (
+                rows(sql, f"WITH {port} AS (SELECT * FROM demo_vote__write) SELECT * FROM {port}")
+                == []
+            )
+            with pytest.raises(Forbidden):
+                sql.execute(
+                    f"WITH {port} AS (SELECT * FROM demo_vote__change) SELECT * FROM {port}"
+                )
+
+
+@pytest.mark.parametrize("change_set", [None, "draft"])
+def test_no_trigger_names_the_database_it_writes_to(state, change_set):
+    """SQLite 3.45 refuses `INSERT INTO db.table` in a trigger, and 3.55 takes it."""
+    with state.bound(None, None, change_set=change_set) as sql:
+        sql._conn.set_authorizer(None)
+        said = sql._conn.execute("SELECT sql FROM temp.sqlite_master WHERE type = 'trigger'")
+        writes = [
+            target
+            for (text,) in said
+            for target in re.findall(r"(?:INSERT INTO|UPDATE|DELETE FROM) ([\w.]+)", text)
+        ]
+    assert len(writes) >= 3 and not [target for target in writes if "." in target]
 
 
 def test_an_error_rolls_the_call_back(state):

@@ -7,8 +7,9 @@ neither changes nor sees past it.
 
 How: each call gets a connection of its own whose main database is empty. The
 plugin's file is attached under a random name, and each declared table is a
-temporary view with ``INSTEAD OF`` triggers. SQLite's authorizer refuses every
-other table, every schema change and every pragma. The SQL is never parsed
+temporary view with ``INSTEAD OF`` triggers. Those write through a view kept
+beside the table (``_port_ddl``). SQLite's authorizer refuses every other
+table, every schema change and every pragma. The SQL is never parsed
 here: only its first word is read, since a plan would print the random name.
 It is a scope, not a sandbox: a plugin is Python in this process
 (ADR-0040 section 5).
@@ -28,6 +29,7 @@ from .errors import storage_error_from
 
 _TABLES = "plugin_table"
 _SHADOW = "__change"
+_PORT = "__write"
 #: Authorizer actions a plugin's statement may take on its own views.
 _WRITES = (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE)
 _FREE = (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE)
@@ -89,6 +91,8 @@ class PluginState:
                         f"plugin needs {version}: the operator runs its migration first"
                     )
                 conn.execute(_shadow_ddl(name, table))
+                for statement in _port_ddl(name, table):
+                    conn.execute(statement)
 
     def migrate(self) -> list[str]:
         """Run the named steps each table is behind by, in one transaction."""
@@ -108,8 +112,9 @@ class PluginState:
                         conn.execute(statement)
                     conn.execute(f"INSERT OR REPLACE INTO {_TABLES} VALUES (?, ?)", (name, version))
                     ran.append(f"{name} {version}: {label}")
-                # Its columns follow the table's: made again, once it is empty.
+                # Their columns follow the table's: made again, once it is empty.
                 conn.execute(f"DROP TABLE IF EXISTS {name}{_SHADOW}")
+                conn.execute(f"DROP VIEW IF EXISTS {name}{_PORT}")
         self.ensure()
         return ran
 
@@ -184,6 +189,7 @@ class StateHandle:
             conn.close()
             raise storage_error_from(exc) from exc
         self._mine = set(state.tables)
+        self._ports = {f"{n}{_PORT}_{op}": (n, n + _PORT) for n in state.tables for op in "iud"}
         conn.set_authorizer(self._allow)
 
     def _views(
@@ -201,6 +207,8 @@ class StateHandle:
         # Not `NOT`: a row whose KB is null is in no KB the caller writes.
         refuse = "SELECT RAISE(ABORT, 'PYRITE_FORBIDDEN') WHERE ({}) IS NOT TRUE;"
         new, old = refuse.format(may.format("NEW")), refuse.format(may.format("OLD"))
+        # What a trigger writes has a bare name: an older SQLite (3.45) takes no
+        # other there, and finds the plugin's own view under the table's name.
         if change_set is None:
             view = f"SELECT {listed} FROM {real} WHERE {seen}"
             # The conflict clause of the plugin's statement outranks these, so
@@ -214,19 +222,17 @@ class StateHandle:
                 f"SELECT RAISE(ABORT, 'PYRITE_TAKEN') FROM {real} AS held WHERE ({same}) "
                 f"AND (({seen}) AND {may.format('held')}) IS NOT TRUE"
             )
-            insert = (
-                f"{taken}; "
-                f"INSERT INTO {real} ({listed}) VALUES ({', '.join('NEW.' + c for c in cols)});"
+            port = f"INSERT INTO {name}{_PORT} (_op, _at, {listed}) VALUES ({{}}, {{}}, {{}});"
+            values = ", ".join("NEW." + c for c in cols)
+            insert = f"{taken}; " + port.format("'i'", "NULL", values)
+            update = f"{taken} AND held.{key} IS NOT OLD.{key}; " + port.format(
+                "'u'", f"OLD.{key}", values
             )
-            sets = ", ".join(f"{c} = NEW.{c}" for c in cols)
-            update = (
-                f"{taken} AND held.{key} IS NOT OLD.{key}; "
-                f"UPDATE {real} SET {sets} WHERE {key} IS OLD.{key};"
-            )
-            delete = f"DELETE FROM {real} WHERE {key} IS OLD.{key};"
+            delete = port.format("'d'", f"OLD.{key}", ", ".join("NULL" for _ in cols))
         else:
             mark = "'" + change_set.replace("'", "''") + "'"
-            shadow = f"{self._real}.{name}{_SHADOW}"
+            to = f"{name}{_SHADOW}"
+            shadow = f"{self._real}.{to}"
             # A row made in the change set has the key -_row until it lands.
             made = ", ".join(f"coalesce({key}, -_row)" if c == key else c for c in cols)
             view = (
@@ -239,22 +245,22 @@ class StateHandle:
             # would be that row to the next statement, and at the landing.
             made_of = "INSERT INTO {} (_set, _base, _gone, {}) SELECT {}, {}, 0, {}"
             values = ", ".join("NULL" if c == key else "NEW." + c for c in cols)
-            insert = made_of.format(shadow, listed, mark, "NULL", values) + ";"
+            insert = made_of.format(to, listed, mark, "NULL", values) + ";"
             values = ", ".join(f"OLD.{key}" if c == key else "NEW." + c for c in cols)
             sets = ", ".join(f"{c} = NEW.{c}" for c in cols if c != key)
             update = (
-                made_of.format(shadow, listed, mark, f"OLD.{key}", values)
+                made_of.format(to, listed, mark, f"OLD.{key}", values)
                 + f" WHERE OLD.{key} > 0 AND NOT EXISTS "
                 f"(SELECT 1 FROM {shadow} WHERE _set = {mark} AND _base = OLD.{key}); "
-                f"UPDATE {shadow} SET {sets} WHERE _set = {mark} "
+                f"UPDATE {to} SET {sets} WHERE _set = {mark} "
                 f"AND (_base = OLD.{key} OR _row = -OLD.{key});"
             )
             delete = (
-                f"INSERT INTO {shadow} (_set, _base, _gone, {listed}) "
+                f"INSERT INTO {to} (_set, _base, _gone, {listed}) "
                 f"SELECT {mark}, OLD.{key}, 1, {', '.join('OLD.' + c for c in cols)} "
                 f"WHERE OLD.{key} > 0 AND NOT EXISTS "
                 f"(SELECT 1 FROM {shadow} WHERE _set = {mark} AND _base = OLD.{key}); "
-                f"UPDATE {shadow} SET _gone = 1 WHERE _set = {mark} "
+                f"UPDATE {to} SET _gone = 1 WHERE _set = {mark} "
                 f"AND (_base = OLD.{key} OR _row = -OLD.{key});"
             )
         # The name SQLite reports for who reads a table can be a CTE's, which a
@@ -279,6 +285,10 @@ class StateHandle:
             return sqlite3.SQLITE_OK
         if action == sqlite3.SQLITE_READ or action in _WRITES:
             if str(source or "").startswith(self._real):
+                return sqlite3.SQLITE_OK
+            # A CTE can take this name too. It finds nothing: the port has no
+            # rows, and the table behind it is under the random name.
+            if db == self._real and one in self._ports.get(str(source), ()):
                 return sqlite3.SQLITE_OK
             if db == "temp" and (one in self._mine or str(one).startswith(self._real)):
                 return sqlite3.SQLITE_OK
@@ -377,6 +387,25 @@ def _shadow_ddl(name: str, table: Mapping[str, Any]) -> str:
         f"CREATE TABLE IF NOT EXISTS {name}{_SHADOW} (_row integer PRIMARY KEY, "
         f"_set text NOT NULL, _base integer, _gone integer NOT NULL, {cols})"
     )
+
+
+def _port_ddl(name: str, table: Mapping[str, Any]) -> list[str]:
+    """The view a call's triggers write through, and what it does to the table:
+    a row put in it is one change. It reads nothing and holds nothing."""
+    cols, key, port = _columns(table), _key(table), f"{name}{_PORT}"
+    listed = ", ".join(cols)
+    does = {
+        "i": f"INSERT INTO {name} ({listed}) VALUES ({', '.join('NEW.' + c for c in cols)})",
+        "u": f"UPDATE {name} SET {', '.join(f'{c} = NEW.{c}' for c in cols)} "
+        f"WHERE {key} IS NEW._at",
+        "d": f"DELETE FROM {name} WHERE {key} IS NEW._at",
+    }
+    empty = ", ".join(f"NULL AS {c}" for c in ("_op", "_at", *cols))
+    return [f"CREATE VIEW IF NOT EXISTS {port} AS SELECT {empty} WHERE 0"] + [
+        f"CREATE TRIGGER IF NOT EXISTS {port}_{op} INSTEAD OF INSERT ON {port} "
+        f"WHEN NEW._op = '{op}' BEGIN {statement}; END"
+        for op, statement in does.items()
+    ]
 
 
 Opener = Callable[[], PluginState]
