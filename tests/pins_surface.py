@@ -230,6 +230,7 @@ SOURCE_READING = PinKind(
         "tests/test_one_predicate_decides_what_the_walk_lists.py",
         "tests/test_one_reconcile_structure.py",
         "tests/test_pins_surface.py",
+        "tests/test_plugin_contract_is_closed.py",
         "tests/test_plugin_handlers_use_the_servers_config.py",
         "tests/test_postgres_extra_dependencies.py",
         "tests/test_public_message_logged_once.py",

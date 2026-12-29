@@ -523,6 +523,14 @@ class KBSchema:
                     type_dict.pop("fields", None)
                 types_dict[type_name] = type_dict
 
+        # Which fields each protocol a type satisfies reads (ADR-0056): what a
+        # `where` clause can ask of the type.
+        from ..protocols.bindings import bindings_for_type
+
+        for type_name, info in types_dict.items():
+            if bindings := bindings_for_type(type_name, self).shown():
+                info["bindings"] = bindings
+
         # A preset can omit fields supplied by core or a plugin (#1962).
         for name in self.types:
             info = types_dict[name]

@@ -3957,6 +3957,14 @@
           },
           "document": {
             "ai_instructions": "A reference to an external document: report, filing, memo, article, etc. Always include the source URL when available. Use document_type to classify.",
+            "bindings": {
+              "temporal": {
+                "at": "date",
+                "due": "due_date",
+                "end": "end_date",
+                "start": "start_date"
+              }
+            },
             "description": "A reference document",
             "display": {
               "icon": "file",
@@ -3996,6 +4004,25 @@
           },
           "event": {
             "ai_instructions": "A specific occurrence with a known or approximate date. Always include a date. Set importance 1-10 based on significance. Use participants to link people/orgs involved.",
+            "bindings": {
+              "locatable": {
+                "jurisdiction": [
+                  "fips",
+                  "state"
+                ],
+                "place": "location",
+                "point": "coordinates"
+              },
+              "statusable": {
+                "status": "status"
+              },
+              "temporal": {
+                "at": "date",
+                "due": "due_date",
+                "end": "end_date",
+                "start": "start_date"
+              }
+            },
             "description": "Something that happened",
             "display": {
               "icon": "calendar",
@@ -4046,6 +4073,16 @@
           },
           "organization": {
             "ai_instructions": "A group, company, government body, or institution. Specify org_type (gov, ngo, corp, media, political, military, etc.) and jurisdiction where relevant.",
+            "bindings": {
+              "locatable": {
+                "jurisdiction": [
+                  "fips",
+                  "state"
+                ],
+                "place": "location",
+                "point": "coordinates"
+              }
+            },
             "description": "A group, company, institution",
             "display": {
               "icon": "building",
@@ -4065,6 +4102,16 @@
           },
           "person": {
             "ai_instructions": "An individual person. Use role to describe their primary function or position. List organizational affiliations. Set importance based on relevance to research.",
+            "bindings": {
+              "locatable": {
+                "jurisdiction": [
+                  "fips",
+                  "state"
+                ],
+                "place": "location",
+                "point": "coordinates"
+              }
+            },
             "description": "An individual",
             "display": {
               "icon": "user",
@@ -4329,6 +4376,14 @@
           },
           "document": {
             "ai_instructions": "A reference to an external document: report, filing, memo, article, etc. Always include the source URL when available. Use document_type to classify.",
+            "bindings": {
+              "temporal": {
+                "at": "date",
+                "due": "due_date",
+                "end": "end_date",
+                "start": "start_date"
+              }
+            },
             "description": "A reference document",
             "display": {
               "icon": "file",
@@ -4368,6 +4423,25 @@
           },
           "event": {
             "ai_instructions": "A specific occurrence with a known or approximate date. Always include a date. Set importance 1-10 based on significance. Use participants to link people/orgs involved.",
+            "bindings": {
+              "locatable": {
+                "jurisdiction": [
+                  "fips",
+                  "state"
+                ],
+                "place": "location",
+                "point": "coordinates"
+              },
+              "statusable": {
+                "status": "status"
+              },
+              "temporal": {
+                "at": "date",
+                "due": "due_date",
+                "end": "end_date",
+                "start": "start_date"
+              }
+            },
             "description": "Something that happened",
             "display": {
               "icon": "calendar",
@@ -4418,6 +4492,16 @@
           },
           "organization": {
             "ai_instructions": "A group, company, government body, or institution. Specify org_type (gov, ngo, corp, media, political, military, etc.) and jurisdiction where relevant.",
+            "bindings": {
+              "locatable": {
+                "jurisdiction": [
+                  "fips",
+                  "state"
+                ],
+                "place": "location",
+                "point": "coordinates"
+              }
+            },
             "description": "A group, company, institution",
             "display": {
               "icon": "building",
@@ -4437,6 +4521,16 @@
           },
           "person": {
             "ai_instructions": "An individual person. Use role to describe their primary function or position. List organizational affiliations. Set importance based on relevance to research.",
+            "bindings": {
+              "locatable": {
+                "jurisdiction": [
+                  "fips",
+                  "state"
+                ],
+                "place": "location",
+                "point": "coordinates"
+              }
+            },
             "description": "An individual",
             "display": {
               "icon": "user",
@@ -4701,6 +4795,14 @@
           },
           "document": {
             "ai_instructions": "A reference to an external document: report, filing, memo, article, etc. Always include the source URL when available. Use document_type to classify.",
+            "bindings": {
+              "temporal": {
+                "at": "date",
+                "due": "due_date",
+                "end": "end_date",
+                "start": "start_date"
+              }
+            },
             "description": "A reference document",
             "display": {
               "icon": "file",
@@ -4740,6 +4842,25 @@
           },
           "event": {
             "ai_instructions": "A specific occurrence with a known or approximate date. Always include a date. Set importance 1-10 based on significance. Use participants to link people/orgs involved.",
+            "bindings": {
+              "locatable": {
+                "jurisdiction": [
+                  "fips",
+                  "state"
+                ],
+                "place": "location",
+                "point": "coordinates"
+              },
+              "statusable": {
+                "status": "status"
+              },
+              "temporal": {
+                "at": "date",
+                "due": "due_date",
+                "end": "end_date",
+                "start": "start_date"
+              }
+            },
             "description": "Something that happened",
             "display": {
               "icon": "calendar",
@@ -4790,6 +4911,16 @@
           },
           "organization": {
             "ai_instructions": "A group, company, government body, or institution. Specify org_type (gov, ngo, corp, media, political, military, etc.) and jurisdiction where relevant.",
+            "bindings": {
+              "locatable": {
+                "jurisdiction": [
+                  "fips",
+                  "state"
+                ],
+                "place": "location",
+                "point": "coordinates"
+              }
+            },
             "description": "A group, company, institution",
             "display": {
               "icon": "building",
@@ -4809,6 +4940,16 @@
           },
           "person": {
             "ai_instructions": "An individual person. Use role to describe their primary function or position. List organizational affiliations. Set importance based on relevance to research.",
+            "bindings": {
+              "locatable": {
+                "jurisdiction": [
+                  "fips",
+                  "state"
+                ],
+                "place": "location",
+                "point": "coordinates"
+              }
+            },
             "description": "An individual",
             "display": {
               "icon": "user",
@@ -5035,6 +5176,14 @@
         },
         "document": {
           "ai_instructions": "A reference to an external document: report, filing, memo, article, etc. Always include the source URL when available. Use document_type to classify.",
+          "bindings": {
+            "temporal": {
+              "at": "date",
+              "due": "due_date",
+              "end": "end_date",
+              "start": "start_date"
+            }
+          },
           "description": "A reference document",
           "display": {
             "icon": "file",
@@ -5074,6 +5223,25 @@
         },
         "event": {
           "ai_instructions": "A specific occurrence with a known or approximate date. Always include a date. Set importance 1-10 based on significance. Use participants to link people/orgs involved.",
+          "bindings": {
+            "locatable": {
+              "jurisdiction": [
+                "fips",
+                "state"
+              ],
+              "place": "location",
+              "point": "coordinates"
+            },
+            "statusable": {
+              "status": "status"
+            },
+            "temporal": {
+              "at": "date",
+              "due": "due_date",
+              "end": "end_date",
+              "start": "start_date"
+            }
+          },
           "description": "Something that happened",
           "display": {
             "icon": "calendar",
@@ -5124,6 +5292,16 @@
         },
         "organization": {
           "ai_instructions": "A group, company, government body, or institution. Specify org_type (gov, ngo, corp, media, political, military, etc.) and jurisdiction where relevant.",
+          "bindings": {
+            "locatable": {
+              "jurisdiction": [
+                "fips",
+                "state"
+              ],
+              "place": "location",
+              "point": "coordinates"
+            }
+          },
           "description": "A group, company, institution",
           "display": {
             "icon": "building",
@@ -5143,6 +5321,16 @@
         },
         "person": {
           "ai_instructions": "An individual person. Use role to describe their primary function or position. List organizational affiliations. Set importance based on relevance to research.",
+          "bindings": {
+            "locatable": {
+              "jurisdiction": [
+                "fips",
+                "state"
+              ],
+              "place": "location",
+              "point": "coordinates"
+            }
+          },
           "description": "An individual",
           "display": {
             "icon": "user",
@@ -5353,6 +5541,14 @@
         },
         "document": {
           "ai_instructions": "A reference to an external document: report, filing, memo, article, etc. Always include the source URL when available. Use document_type to classify.",
+          "bindings": {
+            "temporal": {
+              "at": "date",
+              "due": "due_date",
+              "end": "end_date",
+              "start": "start_date"
+            }
+          },
           "description": "A reference document",
           "display": {
             "icon": "file",
@@ -5392,6 +5588,25 @@
         },
         "event": {
           "ai_instructions": "A specific occurrence with a known or approximate date. Always include a date. Set importance 1-10 based on significance. Use participants to link people/orgs involved.",
+          "bindings": {
+            "locatable": {
+              "jurisdiction": [
+                "fips",
+                "state"
+              ],
+              "place": "location",
+              "point": "coordinates"
+            },
+            "statusable": {
+              "status": "status"
+            },
+            "temporal": {
+              "at": "date",
+              "due": "due_date",
+              "end": "end_date",
+              "start": "start_date"
+            }
+          },
           "description": "Something that happened",
           "display": {
             "icon": "calendar",
@@ -5442,6 +5657,16 @@
         },
         "organization": {
           "ai_instructions": "A group, company, government body, or institution. Specify org_type (gov, ngo, corp, media, political, military, etc.) and jurisdiction where relevant.",
+          "bindings": {
+            "locatable": {
+              "jurisdiction": [
+                "fips",
+                "state"
+              ],
+              "place": "location",
+              "point": "coordinates"
+            }
+          },
           "description": "A group, company, institution",
           "display": {
             "icon": "building",
@@ -5461,6 +5686,16 @@
         },
         "person": {
           "ai_instructions": "An individual person. Use role to describe their primary function or position. List organizational affiliations. Set importance based on relevance to research.",
+          "bindings": {
+            "locatable": {
+              "jurisdiction": [
+                "fips",
+                "state"
+              ],
+              "place": "location",
+              "point": "coordinates"
+            }
+          },
           "description": "An individual",
           "display": {
             "icon": "user",
@@ -5671,6 +5906,14 @@
         },
         "document": {
           "ai_instructions": "A reference to an external document: report, filing, memo, article, etc. Always include the source URL when available. Use document_type to classify.",
+          "bindings": {
+            "temporal": {
+              "at": "date",
+              "due": "due_date",
+              "end": "end_date",
+              "start": "start_date"
+            }
+          },
           "description": "A reference document",
           "display": {
             "icon": "file",
@@ -5710,6 +5953,25 @@
         },
         "event": {
           "ai_instructions": "A specific occurrence with a known or approximate date. Always include a date. Set importance 1-10 based on significance. Use participants to link people/orgs involved.",
+          "bindings": {
+            "locatable": {
+              "jurisdiction": [
+                "fips",
+                "state"
+              ],
+              "place": "location",
+              "point": "coordinates"
+            },
+            "statusable": {
+              "status": "status"
+            },
+            "temporal": {
+              "at": "date",
+              "due": "due_date",
+              "end": "end_date",
+              "start": "start_date"
+            }
+          },
           "description": "Something that happened",
           "display": {
             "icon": "calendar",
@@ -5760,6 +6022,16 @@
         },
         "organization": {
           "ai_instructions": "A group, company, government body, or institution. Specify org_type (gov, ngo, corp, media, political, military, etc.) and jurisdiction where relevant.",
+          "bindings": {
+            "locatable": {
+              "jurisdiction": [
+                "fips",
+                "state"
+              ],
+              "place": "location",
+              "point": "coordinates"
+            }
+          },
           "description": "A group, company, institution",
           "display": {
             "icon": "building",
@@ -5779,6 +6051,16 @@
         },
         "person": {
           "ai_instructions": "An individual person. Use role to describe their primary function or position. List organizational affiliations. Set importance based on relevance to research.",
+          "bindings": {
+            "locatable": {
+              "jurisdiction": [
+                "fips",
+                "state"
+              ],
+              "place": "location",
+              "point": "coordinates"
+            }
+          },
           "description": "An individual",
           "display": {
             "icon": "user",

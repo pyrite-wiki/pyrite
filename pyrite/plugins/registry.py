@@ -11,6 +11,7 @@ Plugins register via pyproject.toml:
 
 import inspect
 import logging
+import warnings
 from collections.abc import Callable
 from importlib.metadata import EntryPoint
 from typing import Any, cast
@@ -134,6 +135,18 @@ def _filter_conforming_hooks(
                     before_hooks_with_a_drop.add(hook_name)
         filtered[hook_name] = kept
     return filtered, before_hooks_with_a_drop
+
+
+def _warn_of_withdrawn_methods(plugin: PyritePlugin) -> None:
+    """ADR-0056 D13: an extension declares slots for its types, not protocols."""
+    if hasattr(plugin, "get_protocols"):
+        warnings.warn(
+            f"Plugin '{plugin.name}': `get_protocols` is removed in 0.30. Bind the type's "
+            "fields to Pyrite's protocols with `slots` in kb.yaml or `get_type_metadata()` "
+            "(ADR-0056)",
+            DeprecationWarning,
+            stacklevel=3,
+        )
 
 
 class _PluginConformance:
@@ -317,6 +330,7 @@ class PluginRegistry:
                 try:
                     plugin = load_plugin_entry_point(ep)
                     self._plugins[plugin.name] = plugin
+                    _warn_of_withdrawn_methods(plugin)
                     logger.info("Loaded plugin: %s", plugin.name)
                 except PluginError:
                     raise
@@ -368,6 +382,7 @@ class PluginRegistry:
         # same name) must not serve a stale conformance result computed from
         # the previous instance's validators/hooks.
         self._conformance_cache.pop(plugin.name, None)
+        _warn_of_withdrawn_methods(plugin)
 
     def _conformance_for(self, plugin: PyritePlugin) -> "_PluginConformance":
         """This plugin's conforming validators/hooks, computed once and cached.

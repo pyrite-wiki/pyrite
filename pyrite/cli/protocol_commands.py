@@ -2,11 +2,14 @@
 
 import dataclasses
 import logging
+from typing import Any
 
 import typer
 from rich.table import Table
 
-from pyrite.cli.output import cli_console, literal, markup_line
+from pyrite.cli.outcome import Outcome
+from pyrite.cli.output import OUTPUT_FORMAT, cli_console, literal, markup_line
+from pyrite.exceptions import InvalidParameterError
 
 logger = logging.getLogger(__name__)
 console = cli_console()
@@ -19,6 +22,7 @@ def protocol_list():
     """List all available protocols with their fields and versions."""
     from ..models.protocols import PROTOCOL_REGISTRY
     from ..plugins import get_registry
+    from ..protocols.registry import PROTOCOLS
 
     all_protocols = get_registry().get_all_protocols()
 
@@ -33,8 +37,52 @@ def protocol_list():
         fields = ", ".join(f.name for f in dataclasses.fields(cls))
         source = "core" if name in PROTOCOL_REGISTRY else "plugin"
         table.add_row(literal(name), literal(version), literal(fields), literal(source))
+    for name, protocol in sorted(PROTOCOLS.items()):
+        if name not in all_protocols:
+            slots = ", ".join(s.name for s in protocol.slots)
+            table.add_row(literal(name), literal("0"), literal(slots), literal("core, by slots"))
 
     console.print(table)
+
+
+@protocol_app.command("show")
+def protocol_show(
+    name: str = typer.Argument(..., help="Protocol name"),
+    output_format: str = OUTPUT_FORMAT,
+):
+    """Show one protocol: its slots, the fields they bind by default, and what a clause may ask."""
+    from ..protocols.registry import PROTOCOLS
+
+    protocol = PROTOCOLS.get(name)
+    if protocol is None:
+        raise InvalidParameterError(
+            f"No protocol '{name}'; there is {', '.join(sorted(PROTOCOLS))}"
+        )
+    slots = [
+        {
+            "slot": s.name,
+            "default": s.default,
+            "satisfies": s.name in protocol.needs,
+            "takes": sorted(s.accepts),
+        }
+        for s in protocol.slots
+    ]
+    clauses = [
+        *(f"{name}.{a}" for a in protocol.attributes),
+        *(f"{name}.{o}(...)" for o in protocol.operators),
+        *(f"{name}.{o}" for o in protocol.predicates),
+    ]
+
+    def rich(out: Any, _: Any) -> None:
+        out.print(markup_line("[bold cyan]{}[/bold cyan]  {}", name, protocol.doc))
+        for slot in slots:
+            default = slot["default"] or "no default: bind it in kb.yaml `slots:`"
+            out.print(markup_line("  {}: {}", slot["slot"], default))
+        out.print(markup_line("  In a clause: {}", ", ".join(clauses) or "nothing of its own"))
+
+    return Outcome.done(
+        {"name": name, "about": protocol.doc, "slots": slots, "clauses": clauses}, rich
+    )
 
 
 @protocol_app.command("check")
@@ -45,9 +93,11 @@ def protocol_check(
     """Verify that entry types satisfy their declared protocols."""
     from ..models.core_types import get_entry_class
     from ..models.protocols import check_protocol_satisfaction
+    from ..protocols.bindings import TypeBindings, bindings_for_type
     from ..schema.core_types import CORE_TYPE_METADATA, resolve_type_metadata
 
     checks: list[tuple[str, type, list[str], object]] = []
+    bound: dict[str, TypeBindings] = {}
 
     if kb_name:
         from .context import cli_context
@@ -66,6 +116,8 @@ def protocol_check(
             for tn, ts in schema.types.items():
                 metadata = resolve_type_metadata(tn, schema)
                 protocols = metadata.get("protocols", []) or ts.protocols
+                bound[tn] = bindings_for_type(tn, schema)
+                protocols = list(dict.fromkeys([*protocols, *metadata.get("slots", {})]))
                 if protocols:
                     cls = get_entry_class(tn)
                     checks.append((tn, cls, protocols, ts))
@@ -98,11 +150,12 @@ def protocol_check(
         console.print("[dim]No types with protocol declarations found.[/dim]")
         raise typer.Exit(0)
 
+    failed: set[tuple[str, str]] = set()
     total_pass = 0
     total_fail = 0
 
     for tn, cls, protocols, ts in checks:
-        results = check_protocol_satisfaction(cls, protocols, ts)
+        results = check_protocol_satisfaction(cls, protocols, ts, bound.get(tn))
         for r in results:
             if r.satisfied:
                 total_pass += 1
@@ -111,8 +164,11 @@ def protocol_check(
                         "  [green]✓[/green] {} satisfies '{}' ({})", tn, r.protocol_name, r.method
                     )
                 )
+                if r.message:
+                    console.print(markup_line("    [yellow]{}[/yellow]", r.message))
             else:
                 total_fail += 1
+                failed.add((tn, r.protocol_name))
                 console.print(
                     markup_line(
                         "  [red]✗[/red] {} does NOT satisfy '{}': {}",
@@ -121,6 +177,16 @@ def protocol_check(
                         r.message,
                     )
                 )
+
+    # A slot that binds nothing usable in a protocol that otherwise passed.
+    for finding in (f for b in bound.values() for f in b.findings):
+        if (finding["type"], finding["protocol"]) in failed:
+            continue
+        if finding["severity"] == "error":
+            total_fail += 1
+            console.print(markup_line("  [red]✗[/red] {}", finding["message"]))
+        elif finding["severity"] == "info":
+            console.print(markup_line("  [dim]{}[/dim]", finding["message"]))
 
     console.print(
         markup_line(

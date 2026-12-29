@@ -1174,6 +1174,7 @@ READ_ONLY = [
     "pyrite list-entries",
     "pyrite orient",
     "pyrite protocol list",
+    "pyrite protocol show",
     "pyrite qa assess",
     "pyrite qa duplicates",
     "pyrite qa check-urls",

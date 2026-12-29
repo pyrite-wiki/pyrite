@@ -614,10 +614,24 @@ def schema_validate(
     if schema:
         from ..models.core_types import get_entry_class
         from ..models.protocols import check_protocol_satisfaction
+        from ..protocols.bindings import bindings_for_type
         from ..schema.core_types import resolve_type_metadata
 
         types_seen = {fm.get("type", "") for _, fm in parsed_entries}
         types_seen.discard("")
+        bound = {name: bindings_for_type(name, schema) for name in {*types_seen, *schema.types}}
+        for slots in bound.values():
+            all_errors.extend(
+                {
+                    "file": f"<type:{f['type']}>",
+                    "check": "schema_slots",
+                    "message": f["message"],
+                    "severity": "error" if f["severity"] == "error" else "warning",
+                }
+                for f in slots.findings
+                # A protocol no field fills is `protocol_satisfaction`'s, below.
+                if not (f["code"] == "slot_required" and f["severity"] == "warning")
+            )
 
         for entry_type_name in types_seen:
             metadata = resolve_type_metadata(entry_type_name, schema)
@@ -626,7 +640,7 @@ def schema_validate(
                 continue
             cls = get_entry_class(entry_type_name)
             ts = schema.get_type_schema(entry_type_name)
-            results = check_protocol_satisfaction(cls, protocols, ts)
+            results = check_protocol_satisfaction(cls, protocols, ts, bound[entry_type_name])
             for r in results:
                 if not r.satisfied:
                     all_errors.append(

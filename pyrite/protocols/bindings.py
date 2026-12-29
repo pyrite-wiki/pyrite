@@ -61,6 +61,22 @@ class TypeBindings:
     settled: frozenset[str] = frozenset()
     #: Protocols the type satisfies: a needed slot is bound to a declared field.
     satisfied: frozenset[str] = frozenset()
+    #: Those of them only the type's Python class gives the field for: no
+    #: schema says so, so another engine reading the files cannot know.
+    by_class: frozenset[str] = frozenset()
+
+    def shown(self) -> dict[str, Any]:
+        """``{protocol: {slot: field}}`` for the protocols the type satisfies."""
+        out: dict[str, Any] = {}
+        for b in self.bindings:
+            if b.protocol not in self.satisfied:
+                continue
+            held = out.get(b.protocol)
+            if held is None:
+                out[b.protocol] = b.to_dict()
+            else:
+                out[b.protocol] = [*(held if isinstance(held, list) else [held]), b.to_dict()]
+        return out
 
     def fingerprint(self) -> str:
         """A hash of every fact a projection takes from the schema."""
@@ -143,7 +159,7 @@ class _Reader:
                 **where,
             )
             return None
-        if slot.accepts and field_type not in slot.accepts:
+        if slot.accepts and field_type and field_type not in slot.accepts:
             self.report(
                 "error",
                 "slot_field_type",
@@ -210,7 +226,8 @@ def read_bindings(
 ) -> TypeBindings:
     """A type's bindings from its declaration.
 
-    ``fields`` is ``{name: field type}`` from the merged schema. A protocol
+    ``fields`` is ``{name: field type}`` from the merged schema, with ``""``
+    for a field only the type's class declares. A protocol
     named in ``slots`` counts as declared even when ``protocols`` leaves it
     out, as the ADR's own example does with ``connective``.
     """
@@ -227,6 +244,7 @@ def read_bindings(
         if name not in PROTOCOLS:
             reader.report("error", "protocol_unknown", str(name), "Pyrite has no such protocol")
     satisfied: set[str] = set()
+    by_class: set[str] = set()
     for name, protocol in PROTOCOLS.items():
         if name in declared:
             raw = declared[name]
@@ -253,6 +271,9 @@ def read_bindings(
         ]
         if held:
             satisfied.add(name)
+            sources = [src.value for s in held for src in binding.slots[s]]
+            if not any(fields.get(value) for value in sources):
+                by_class.add(name)
         elif name in protocols:
             wanted = ", ".join(
                 f"{n} ({'/'.join(str(s.value) for s in binding.slots[n])})"
@@ -262,7 +283,7 @@ def read_bindings(
             reader.report(
                 "warning", "slot_required", name, f"no declared field fills a slot: {wanted}"
             )
-    out.satisfied = frozenset(satisfied)
+    out.satisfied, out.by_class = frozenset(satisfied), frozenset(by_class)
     return out
 
 
@@ -279,13 +300,17 @@ BASE_FIELDS = {
 
 def bindings_for_type(type_name: str, kb_schema: Any) -> TypeBindings:
     """The bindings of ``type_name`` in a KB, from the merged schema."""
+    from ..models.core_types import get_entry_class
     from ..schema.core_types import resolve_type_metadata
+    from ..schema.field_aliases import declared_fields
 
     meta = resolve_type_metadata(type_name, kb_schema)
     fields: dict[str, str] = dict(BASE_FIELDS)
     if kb_schema is not None:
         for name, spec in kb_schema.type_fields(type_name).items():
             fields[name] = getattr(spec, "field_type", None) or "text"
+    for name in declared_fields(get_entry_class(type_name), type_name):
+        fields.setdefault(name, "")
     order = tuple(str(o) for o in _options(kb_schema, type_name, "priority", meta))
     slots = meta.get("slots")
     edge = _edge_type_slots(kb_schema.types.get(type_name) if kb_schema is not None else None)
