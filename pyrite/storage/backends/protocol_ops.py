@@ -41,10 +41,14 @@ class ProtocolOps:
 
     # -- writes ---------------------------------------------------------------
 
-    def _sync_protocol_rows(self, entry_id: str, kb_name: str, rows: dict[str, list[dict]]) -> None:
-        """Replace the entry's row in every protocol table, in the write's transaction."""
+    def _sync_protocol_rows(
+        self, entry_id: str, kb_name: str, rows: dict[str, list[dict]], *, new: bool = False
+    ) -> None:
+        """Replace the entry's row in every protocol table, in the write's
+        transaction. A ``new`` entry has none to take away: rows go with their
+        entry (``ON DELETE CASCADE``)."""
         key = {"entry_id": entry_id, "kb_name": kb_name}
-        for statement in tables.DELETES:
+        for statement in () if new else tables.DELETES:
             self._session.execute(text(statement), key)
         for statement, params in tables.rows_for(entry_id, kb_name, rows):
             self._session.execute(text(statement), params)

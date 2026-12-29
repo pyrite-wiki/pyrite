@@ -93,6 +93,15 @@ def _fault(clause: dict[str, Any], why: str) -> QueryClauseError:
     return QueryClauseError(why, clause=spell(clause), position=0)
 
 
+def _absent(test: str) -> str:
+    """``NOT test`` for an ``IN (SELECT ...)`` of keys, which are never null.
+
+    SQLite does not know that they are not: for ``NOT IN`` it reads every row
+    again for each entry, to look for a null. A ``CASE`` does not ask.
+    """
+    return f"(CASE WHEN {test} THEN FALSE ELSE TRUE END)"
+
+
 def spell(clause: dict[str, Any]) -> str:
     """The clause as text, for messages."""
     if "fn" in clause:
@@ -298,8 +307,7 @@ class Compiler:
             raise _fault(clause, f"`{op}` applies to `temporal` or `temporal.due`")
         counts = {"overlaps": (1, 2), "during": (1, 2), "before": (1,), "after": (1,)}[op]
         if len(args) not in counts or clause.get("named"):
-            wants = "one time, or a start and an end" if len(counts) == 2 else "one time"
-            raise _fault(clause, f"`{op}` takes {wants}")
+            raise _fault(clause, f"it is `{op}({PROTOCOLS['temporal'].operators[op]})`")
         first = self._time(clause, args[0])
         role = f"{row}.role = '{'due' if attribute == 'due' else 'span'}'"
         if op == "before":  # wholly before: it ended by the time the argument starts
@@ -327,22 +335,21 @@ class Compiler:
 
     def _location(self, clause: dict[str, Any], row: str) -> str:
         op, args = clause["op"], clause.get("args", [])
-        if clause.get("named"):
-            raise _fault(clause, f"`{op}` takes no named argument")
+        wrong = _fault(clause, f"it is `{op}({PROTOCOLS['locatable'].operators[op]})`")
+        if clause.get("named") or not args:
+            raise wrong
         if op == "in":
-            if not args:
-                raise _fault(clause, "`in` takes a jurisdiction")
             codes = ", ".join(self.params.bind(normal_name(a)) for a in args)
             return f"{row}.kind = 'jurisdiction' AND {row}.code IN ({codes})"
         if op == "within":
             box = parse_box(args)
             if box is None:
-                raise _fault(clause, "`within` takes south, west, north, east in degrees")
+                raise wrong
             return self._within(box, row)
         point = parse_point(args[:2]) if len(args) == 3 else None
         km = parse_number(args[2].lower().removesuffix("km")) if len(args) == 3 else None
         if point is None or km is None or km < 0:
-            raise _fault(clause, "`near` takes a latitude, a longitude and a distance in km")
+            raise wrong
         return self._near(point, float(km), row)
 
     def _within(self, box: tuple[float, float, float, float], row: str) -> str:
@@ -397,7 +404,7 @@ class Compiler:
     def _identity(self, clause: dict[str, Any], row: str, number: int) -> str:
         op, args, named = clause["op"], clause.get("args", []), clause.get("named", {})
         if len(args) != 1 or set(named) - {"scheme"}:
-            raise _fault(clause, f"`{op}` takes one value, and `scheme=`")
+            raise _fault(clause, f"it is `{op}({PROTOCOLS['identifiable'].operators[op]})`")
         if op == "resolves":
             scheme = f" AND {row}.scheme = {self.params.bind(named['scheme'])}" if named else ""
             return f"{row}.norm = {self.params.bind(normal_name(args[0]))}{scheme}"
@@ -408,8 +415,12 @@ class Compiler:
         ]
         if not pairs:
             return "1 = 0"
-        itself = self._keys(self.context.itself.get(number, set()))
-        return f"{row}.kind = 'identifier' AND ({' OR '.join(pairs)}) AND NOT {itself}"
+        # Of the row, not of the entry around it: that would tie the inner read
+        # to each entry, and ask it as many times as there are entries.
+        itself = self._keys(
+            self.context.itself.get(number, set()), f"{row}.entry_id", f"{row}.kb_name"
+        )
+        return f"{row}.kind = 'identifier' AND ({' OR '.join(pairs)}) AND {_absent(itself)}"
 
     def _row_test(
         self, clause: dict[str, Any], protocol: Protocol, rest: str, row: str, number: int = -1
@@ -483,7 +494,7 @@ class Compiler:
         if clause["op"] == "blocked":
             return blocked
         mine = f"SELECT 1 FROM proto_status m WHERE m.entry_id = {e}.id AND m.kb_name = {e}.kb_name"
-        return f"(NOT {blocked} AND EXISTS ({mine} AND m.settled = 0))"
+        return f"({_absent(blocked)} AND EXISTS ({mine} AND m.settled = 0))"
 
     def waiting(self, relations: list[Relation]) -> str:
         """``SELECT`` the keys that depend on an unsettled entry in view."""
@@ -562,7 +573,10 @@ class Compiler:
         only = f" WHERE {' AND '.join(f'({c})' for c in chosen)}" if chosen else ""
         named = ", ".join(f"{key} AS k{i}" for i, key in enumerate(keys))
         table = EDGES if protocol.name == "connective" else protocol.table
-        rows = f"(SELECT DISTINCT p.entry_id, p.kb_name, {named} FROM {table} p{only})"
+        # `GROUP BY` and not `DISTINCT`: of a `DISTINCT` SQLite expects few rows
+        # and gives the join no index: 4 s instead of 20 ms on 20,000 entries.
+        each = ", ".join(str(i + 1) for i in range(len(keys) + 2))
+        rows = f"(SELECT p.entry_id, p.kb_name, {named} FROM {table} p{only} GROUP BY {each})"
         return (
             f"LEFT JOIN {rows} {g} ON {g}.entry_id = {e}.id AND {g}.kb_name = {e}.kb_name",
             [f"{g}.k{i}" for i in range(len(keys))],
@@ -609,7 +623,7 @@ class Compiler:
             elif protocol.name == "connective" and not rest and clause["op"] in protocol.predicates:
                 tests.append(self._waiting(clause, number))
             elif protocol.name == "assignable" and clause["op"] == "unassigned" and not rest:
-                tests.append(f"NOT {self._exists(protocol, [])}")
+                tests.append(_absent(self._exists(protocol, [])))
             elif number in self.context.reach:
                 tests.append(self._keys(self.context.reach[number]))
             else:
@@ -626,7 +640,7 @@ class Compiler:
                     self._row_test(clause, protocol, rest, row, number)
                 )
         if self.context.exclude:
-            tests.append(f"NOT {self._keys(self.context.exclude)}")
+            tests.append(_absent(self._keys(self.context.exclude)))
         mine: list[str] = []
         for key, conditions in rows.items():
             name = key.partition(":")[0]

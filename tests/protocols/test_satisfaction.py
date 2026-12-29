@@ -72,7 +72,7 @@ def test_protocol_show_names_slots_and_clauses(env):
     )
     assert "quantifiable.value" in shown["clauses"]
     said = " ".join(env.cli("protocol", "show", "temporal", "--format", "rich").stdout.split())
-    assert "due: due_date" in said and "temporal.overlaps(...)" in said
+    assert "due: due_date" in said and "temporal.overlaps(FROM, TO)" in said
     assert "temporal" in env.cli("protocol", "list").stdout
     assert env.cli("protocol", "show", "nope").exit_code == 1
 

@@ -49,8 +49,8 @@ class Protocol:
     table: str
     columns: tuple[tuple[str, str], ...]
     attributes: dict[str, Attribute]
-    #: Operators spelled ``protocol[.attribute].name(args)``.
-    operators: tuple[str, ...] = ()
+    #: Operators spelled ``protocol[.part].name(args)``, and what each takes.
+    operators: dict[str, str] = field(default_factory=dict)
     #: Attributes the operators may be asked of, beside the protocol itself.
     parts: tuple[str, ...] = ()
     #: Predicates that take no argument, ``protocol.name``.
@@ -68,8 +68,8 @@ class Protocol:
         """What may follow ``protocol.`` in a clause, as it is written."""
         return [
             *self.attributes,
-            *(f"{o}(...)" for o in self.operators),
-            *(f"{part}.{o}(...)" for part in self.parts for o in self.operators),
+            *(f"{o}({takes})" for o, takes in self.operators.items()),
+            *(f"{part}.{o}({takes})" for part in self.parts for o, takes in self.operators.items()),
             *self.predicates,
         ]
 
@@ -107,7 +107,12 @@ PROTOCOLS: dict[str, Protocol] = {
                 year=Attribute("year"),
                 month=Attribute("month"),
             ),
-            operators=("overlaps", "before", "after", "during"),
+            operators={
+                "overlaps": "FROM, TO",
+                "before": "TIME",
+                "after": "TIME",
+                "during": "FROM, TO",
+            },
             parts=("due",),
             indexes=(("role", "start_at", "end_excl"), ("role", "end_excl")),
             default_bound=True,
@@ -207,7 +212,11 @@ PROTOCOLS: dict[str, Protocol] = {
                 ("east", REAL),
             ),
             attributes=_attrs("kind", "label", "code", "slot"),
-            operators=("within", "near", "in"),
+            operators={
+                "within": "SOUTH, WEST, NORTH, EAST",
+                "near": "LATITUDE, LONGITUDE, KM",
+                "in": "CODE, ...",
+            },
             indexes=(("kind", "code"),),
             default_bound=True,
             doc="Where: a named place, a point, an area or a jurisdiction.",
@@ -222,7 +231,10 @@ PROTOCOLS: dict[str, Protocol] = {
             table="proto_identifier",
             columns=(("text", TEXT), ("norm", TEXT), ("kind", TEXT), ("scheme", TEXT)),
             attributes=_attrs("text", "kind", "scheme"),
-            operators=("resolves", "shares_identifier_with"),
+            operators={
+                "resolves": "TEXT, scheme=NAME",
+                "shares_identifier_with": "ID, scheme=NAME",
+            },
             indexes=(("norm",), ("scheme", "norm")),
             doc="The names and identifiers it answers to.",
         ),
@@ -249,13 +261,13 @@ PROTOCOLS: dict[str, Protocol] = {
                 "origin",
                 **{"from": Attribute("source", KEY), "to": Attribute("target", KEY)},
             ),
-            operators=(
-                "links_to",
-                "linked_from",
-                "reachable",
-                "descendants_of",
-                "ancestors_of",
-            ),
+            operators={
+                "links_to": "ID, relation=NAME",
+                "linked_from": "ID, relation=NAME",
+                "reachable": "ID, relation=NAME, hops=N",
+                "descendants_of": "ID, relation=NAME",
+                "ancestors_of": "ID, relation=NAME",
+            },
             predicates=("blocked", "ready"),
             indexes=(("source_kb", "source_id"), ("target_kb", "target_id")),
             doc="Edges: links, references, relationship entries and parents.",

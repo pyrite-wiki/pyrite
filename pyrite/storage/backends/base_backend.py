@@ -465,7 +465,7 @@ class BaseBackend(ProtocolOps, ABC):
         entry_id: Any = entry_data.get("id")
         kb_name: Any = entry_data.get("kb_name")
         try:
-            self._upsert_entry_main(entry_id, kb_name, entry_data)
+            new = self._upsert_entry_main(entry_id, kb_name, entry_data)
             self._sync_tags(entry_id, kb_name, entry_data.get("tags", []))
             self._sync_sources(entry_id, kb_name, entry_data.get("sources", []))
             if entry_data.get("_kb_root"):
@@ -496,7 +496,8 @@ class BaseBackend(ProtocolOps, ABC):
             if entry_data.get("_kb_root") or "_edge_endpoints" in entry_data:
                 self._sync_edge_endpoints(entry_id, kb_name, entry_data)
             if entry_data.get("_kb_root") or "_protocol_rows" in entry_data:
-                self._sync_protocol_rows(entry_id, kb_name, entry_data.get("_protocol_rows") or {})
+                rows = entry_data.get("_protocol_rows") or {}
+                self._sync_protocol_rows(entry_id, kb_name, rows, new=new)
             self._session.commit()
         except Exception as exc:
             self._session.rollback()
@@ -514,7 +515,8 @@ class BaseBackend(ProtocolOps, ABC):
                 ) from exc
             raise
 
-    def _upsert_entry_main(self, entry_id: str, kb_name: str, entry_data: dict[str, Any]) -> None:
+    def _upsert_entry_main(self, entry_id: str, kb_name: str, entry_data: dict[str, Any]) -> bool:
+        """Write the entry's own row. True when there was none."""
         metadata = entry_data.get("metadata", {})
         metadata_json = json.dumps(metadata, cls=_SafeEncoder) if metadata is not None else "{}"
         # `aliases` has its own column (#1001, decision 5): a read spells a
@@ -591,6 +593,7 @@ class BaseBackend(ProtocolOps, ABC):
             # The table-level UPDATE bypassed the session's cached Entry.
             self._session.expire(existing)
         self._session.flush()
+        return existing is None
 
     def _insert_or_reread(self, row: dict[str, Any], key: tuple[str, str]) -> Entry | None:
         """Insert ``row``; None if it was inserted, else the row to update.

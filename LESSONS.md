@@ -352,3 +352,21 @@ grammar does not name (LESSONS, S12). An agent will do the same, so each refusal
 forms that work. `protocol show` and the refusal now list `due.before(...)`, and `reachable`
 answers with its signature. Accepting a comparison on a point in time (`temporal.due < X`) would be
 better still.
+
+## L33. Count the database's steps, not the milliseconds
+
+Four more forms were quadratic after L31, all in code with tests: `assignable.unassigned` (2.5 s on
+20,000 entries, now 55 ms), a total by year (0.6 s to 21 ms), a count by month (0.8 s to 23 ms) and
+`shares_identifier_with`. Three causes, all SQLite's own: `NOT (a, b) IN (SELECT ...)` reads every
+row again for each entry to look for a null, a `CASE` around the same test does not; a join to a
+`SELECT DISTINCT` got no index, to a `GROUP BY` it did; and one mention of the outer entry inside
+the inner read ties the two together.
+
+The first three came from the benchmark, the fourth from the test I then wrote:
+`tests/protocols/test_cost.py` asks SQLite how many steps a statement took
+(`set_progress_handler`) on 1,000 entries and on 4,000, for every operator and group key, and allows
+about four times. No clock, three seconds, the same answer on a busy machine. This is what ADR-0056
+should ask of each new operator.
+
+The projection's own cost in a rebuild is 2.7% (it was 7.4%: seven `DELETE`s for an entry that
+was not there before). The ADR estimated 0.2%.
