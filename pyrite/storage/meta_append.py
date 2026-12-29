@@ -26,6 +26,10 @@ torn line; then the lines are written and ``fsync``ed, and the folder too
 when the file was new. Bytes already in the ledger are never rewritten or
 truncated. A crash during the write leaves at most one torn last line, which
 a reader skips and reports (``parse_ledger``) and the next append closes.
+
+**A rename** (4.3) is :func:`copy_ledger`, the move of the entry's file, then
+:func:`drop_ledger`: cut short anywhere, every record is under one id or both.
+**A delete** appends :func:`deleted_record`.
 """
 
 from __future__ import annotations
@@ -38,6 +42,7 @@ import re
 import secrets
 import stat
 from collections.abc import Iterable, Mapping
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
@@ -46,8 +51,11 @@ from ..schema.meta_ledger import (
     JUDGING_KINDS,
     META_DIR,
     REQUIRED_KEYS,
+    after_boundary,
     ledger_name,
     meta_format_known,
+    open_ledger,
+    parse_ledger,
     sharing_ids,
 )
 
@@ -219,9 +227,84 @@ def append_records(
     return written
 
 
+def deleted_record(author: str, note: str) -> dict[str, Any]:
+    """The deletion boundary (ADR-0055 3a.4): whoever has the id next reads
+    none of the records before it."""
+    said = {"author": author, "kind": "work_log", "target": "entry"}
+    return {**said, "verdict": "deleted", "note": note}
+
+
+def _held(kb_root: Path, entry_id: str) -> list[str]:
+    """The lines of ``entry_id``'s ledger, a torn one included."""
+    state, text = open_ledger(kb_root, ledger_name(entry_id))
+    if state == "unreadable":
+        raise MetaWriteRefusedError(
+            f"the ledger of '{entry_id}' cannot be read as a file inside the KB",
+            "not_a_ledger_file",
+        )
+    return [line for line in (text or "").split("\n") if line]
+
+
+def _carry(kb_root: Path, old: list[str], new_id: str, new: list[str], *first: bytes) -> None:
+    """Append to ``new_id``'s ledger, after ``first``, the lines it lacks. A
+    line has its record's id in it, so an equal line is the same record."""
+    there = set(new)
+    lines = [f"{line}\n".encode() for line in old if line not in there]
+    if first or lines:
+        _append_bytes(kb_root, ledger_name(new_id), b"".join([*first, *lines]))
+
+
+def copy_ledger(kb_root: Path, old_id: str, new_id: str) -> None:
+    """Have ``new_id``'s ledger hold ``old_id``'s records too: the first step of
+    a rename, before the entry's file moves. Repeated after a crash, it adds
+    only what is not there yet. The ADR does not say what becomes of records
+    already under the new id, of an entry that is gone: a boundary closes them
+    first, as for a create (3a.4), so the renamed entry inherits none."""
+    old, new = _held(kb_root, old_id), _held(kb_root, new_id)
+    if not old and not new:
+        return
+    if old_id == new_id or sharing_ids(old_id, [new_id]):
+        raise MetaWriteRefusedError(
+            f"'{old_id}' and '{new_id}' share a ledger by letter case: it cannot be moved",
+            "shared_by_case",
+            suggestion="Rename to a third id first",
+        )
+    own = parse_ledger("\n".join(old))[0]
+    others = [r for r in after_boundary(parse_ledger("\n".join(new))[0]) if r not in own]
+    closing = {"id": new_record_id(), "ts": now_ts()}
+    closing |= deleted_record("pyrite", "entry absent when re-created")
+    _carry(kb_root, old, new_id, new, *([_line(closing)] if others else []))
+
+
+def drop_ledger(kb_root: Path, entry_id: str, *, copied_to: str) -> None:
+    """Remove ``entry_id``'s ledger: the last step of a rename. What was
+    appended to it since the copy is copied first, under its lock; an append
+    that waits for the lock is refused (``_append_bytes``), so none is lost."""
+    if not _held(kb_root, entry_id):
+        return
+    with _folder(kb_root, ledger_name(entry_id)) as (folder, leaf):
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(folder._p(leaf), flags, **folder._at(leaf))
+        try:
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            _carry(kb_root, _held(kb_root, entry_id), copied_to, _held(kb_root, copied_to))
+            folder.unlink(leaf)
+        finally:
+            os.close(fd)
+        folder.fsync()
+
+
 #: How often an append re-tries a ledger that another writer made, or
 #: removed, between this append's look and its open.
 _OPEN_TRIES = 8
+
+
+def _folder(kb_root: Path, name: str, **more: Any) -> AbstractContextManager[tuple[Any, str]]:
+    """The one opening of ``.kb/meta/`` for a write, beneath the KB's root."""
+    from ..utils.kb_files import KBFiles
+
+    return KBFiles(kb_root).folder(Path(*META_DIR, name), named=True, ledger=True, **more)
 
 
 def _append_bytes(kb_root: Path, name: str, payload: bytes) -> None:
@@ -233,12 +316,8 @@ def _append_bytes(kb_root: Path, name: str, payload: bytes) -> None:
     flags = os.O_RDWR | os.O_APPEND | nofollow
     made: list[Path] = []  # the folders this call made (.kb, .kb/meta)
     try:
-        with KBFiles(kb_root).folder(
-            Path(*META_DIR, name),
-            named=True,
-            create=True,
-            on_create=lambda path, _kind: made.append(path),
-            ledger=True,
+        with _folder(
+            kb_root, name, create=True, on_create=lambda path, _kind: made.append(path)
         ) as (folder, leaf):
             # Never a non-exclusive O_CREAT: on macOS (APFS), when several
             # writers create one absent file through a folder descriptor at
@@ -279,6 +358,11 @@ def _append_bytes(kb_root: Path, name: str, payload: bytes) -> None:
                     )
                 if fcntl is not None:
                     fcntl.flock(fd, fcntl.LOCK_EX)
+                    if not os.fstat(fd).st_nlink:
+                        raise MetaWriteRefusedError(
+                            f".kb/meta/{name} is gone: its entry has another id now",
+                            "not_a_ledger_file",
+                        )
                 try:
                     size = os.fstat(fd).st_size
                     data = payload
