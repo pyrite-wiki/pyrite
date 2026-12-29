@@ -109,6 +109,90 @@ def test_a_write_to_an_unreadable_row_finds_nothing(state):
         assert [r[3] for r in rows(sql)] == [9, 1, 1]
 
 
+NEW = "(id, kb_name, entry_id, who, value) VALUES (2, 'open', 'mine', 'eve', 9)"
+
+
+@pytest.mark.parametrize("readable", [{"open"}, {"open", "secret"}])
+@pytest.mark.parametrize(
+    "statement",
+    [
+        f"INSERT OR REPLACE INTO demo_vote {NEW}",
+        f"REPLACE INTO demo_vote {NEW}",
+        f"INSERT INTO demo_vote {NEW}",
+        "UPDATE OR REPLACE demo_vote SET id = 2 WHERE entry_id = 'a'",
+        "UPDATE demo_vote SET id = 2 WHERE entry_id = 'a'",
+    ],
+)
+def test_a_conflict_clause_replaces_no_row_of_a_kb_the_caller_does_not_write(
+    state, statement, readable
+):
+    """The clause of the statement outranks the trigger's own INSERT."""
+    with state.bound(None, None) as sql:
+        before = rows(sql)
+    with pytest.raises(ConflictError), state.bound(readable, {"open"}) as sql:
+        sql.execute(statement)
+    with state.bound(None, None) as sql:
+        assert rows(sql) == before
+
+
+def test_nor_through_a_unique_index(tmp_path):
+    once = {**VOTE, "indexes": [{"columns": ["who"], "unique": True}]}
+    state = PluginState(tmp_path / "other.db", "demo", [once])
+    state.ensure()
+    with state.bound(None, None) as sql:
+        sql.execute(ADD, ("secret", "s1", "ann", 1))
+    replace = ADD.replace("INSERT", "INSERT OR REPLACE")
+    with pytest.raises(ConflictError), state.bound({"open"}, {"open"}) as sql:
+        sql.execute(replace, ("open", "a", "ann", 2))
+    with state.bound(None, None) as sql:
+        assert rows(sql) == [("secret", "s1", "ann", 1)]
+
+
+def test_a_conflict_clause_works_on_rows_the_caller_writes(state):
+    with state.bound({"open"}, {"open"}) as sql:
+        sql.execute(ADD.replace("INSERT", "INSERT OR REPLACE"), ("open", "a", "ann", 5))
+        assert rows(sql) == [("open", "a", "ann", 5)]
+        sql.execute(ADD.replace("INSERT", "INSERT OR IGNORE"), ("open", "a", "ann", 6))
+        assert rows(sql) == [("open", "a", "ann", 5)]
+
+
+def test_a_row_of_no_kb_is_not_written(tmp_path):
+    loose = {**VOTE, "columns": [{**c, "nullable": True} for c in VOTE["columns"][1:]]}
+    loose["columns"].insert(0, VOTE["columns"][0])
+    state = PluginState(tmp_path / "other.db", "demo", [loose])
+    state.ensure()
+    with state.bound({"open"}, {"open"}) as sql:
+        with pytest.raises(Forbidden):
+            sql.execute(ADD, (None, "a", "ann", 1))
+        sql.execute(ADD, ("open", "a", "ann", 1))
+        with pytest.raises(Forbidden):
+            sql.execute("UPDATE demo_vote SET kb_name = NULL")
+
+
+@pytest.mark.parametrize("before", ["", " ", ";", "/* a */ ", "-- a\n", "\ufeff", "/**/;\n --\n"])
+@pytest.mark.parametrize("explain", ["EXPLAIN", "explain query plan"])
+def test_no_statement_is_explained(state, before, explain):
+    """The plan names what the views stand for, which is what keeps it out of reach."""
+    with state.bound({"open"}, {"open"}) as sql:
+        with pytest.raises(Forbidden):
+            sql.execute(f"{before}{explain} SELECT * FROM demo_vote")
+        if before != "\ufeff":
+            assert rows(sql, f"{before}SELECT count(*) FROM demo_vote") == [(1,)]
+
+
+@pytest.mark.parametrize("spell", [str, str.upper, lambda name: f'"{name}"'])
+def test_a_name_that_is_kept_for_the_views_is_refused(state, spell):
+    with state.bound({"open"}, {"open"}) as sql:
+        real, mine = spell(sql._real), spell(f"{sql._real}_x".replace('"', ""))
+        for statement in (
+            f"WITH {mine} AS (SELECT * FROM {real}.demo_vote) SELECT * FROM {mine}",
+            f"SELECT * FROM {real}.demo_vote",
+            f"DELETE FROM {real}.demo_vote",
+        ):
+            with pytest.raises(Forbidden):
+                sql.execute(statement)
+
+
 def test_an_error_rolls_the_call_back(state):
     with pytest.raises(ConflictError), state.bound(None, None) as sql:
         sql.execute(ADD, ("open", "c", "ann", 1))
@@ -155,6 +239,25 @@ def test_a_change_set_is_scoped_like_everything_else(state):
         sql.execute("UPDATE demo_vote SET value = 7 WHERE entry_id = 's1'")
     with state.bound({"open"}, {"open"}, change_set="cs1") as sql:
         assert rows(sql) == [("open", "a", "ann", 1)]
+
+
+@pytest.mark.parametrize(
+    "borrow",
+    [
+        f"INSERT INTO demo_vote {NEW}",
+        "UPDATE demo_vote SET id = 2 WHERE entry_id = 'a'",
+    ],
+)
+def test_a_change_set_cannot_borrow_the_key_of_a_row_out_of_reach(state, borrow):
+    """Row 2 is of ``secret``. A row that took its key in a change set, changed
+    there once more, would replace it when the change set lands."""
+    with state.bound({"open"}, {"open"}, change_set="cs1") as sql:
+        sql.execute(borrow)
+        sql.execute("UPDATE demo_vote SET value = 5")
+        sql.execute("DELETE FROM demo_vote WHERE id = 2")
+    state.land("cs1")
+    with state.bound({"secret"}, set()) as sql:
+        assert rows(sql) == [("secret", "s1", "ann", 1), ("secret", "s1", "bob", 1)]
 
 
 def test_a_new_shape_waits_for_the_operator(state, tmp_path):

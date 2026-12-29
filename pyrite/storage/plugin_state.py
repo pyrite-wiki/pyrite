@@ -9,12 +9,14 @@ How: each call gets a connection of its own whose main database is empty. The
 plugin's file is attached under a random name, and each declared table is a
 temporary view with ``INSTEAD OF`` triggers. SQLite's authorizer refuses every
 other table, every schema change and every pragma. The SQL is never parsed
-here. It is a scope, not a sandbox: a plugin is Python in this process
+here: only its first word is read, since a plan would print the random name.
+It is a scope, not a sandbox: a plugin is Python in this process
 (ADR-0040 section 5).
 """
 
 from __future__ import annotations
 
+import re
 import secrets
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -29,6 +31,11 @@ _SHADOW = "__change"
 #: Authorizer actions a plugin's statement may take on its own views.
 _WRITES = (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE)
 _FREE = (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE)
+#: The first word of a statement a plugin may run, after comments and empty statements.
+_STATEMENT = re.compile(
+    r"(?>[\s;]|--[^\n]*\n|/\*.*?\*/)*+(?:select|insert|update|delete|replace|with|values)\b",
+    re.DOTALL | re.IGNORECASE,
+)
 
 
 class PluginTablesBehindError(PluginError):
@@ -191,15 +198,31 @@ class StateHandle:
         listed = ", ".join(cols)
         seen = "1" if readable is None else "kb_name IN (SELECT kb FROM temp._reads)"
         may = "1" if writable is None else "{}.kb_name IN (SELECT kb FROM temp._writes)"
-        refuse = "SELECT RAISE(ABORT, 'PYRITE_FORBIDDEN') WHERE NOT ({});"
+        # Not `NOT`: a row whose KB is null is in no KB the caller writes.
+        refuse = "SELECT RAISE(ABORT, 'PYRITE_FORBIDDEN') WHERE ({}) IS NOT TRUE;"
         new, old = refuse.format(may.format("NEW")), refuse.format(may.format("OLD"))
         if change_set is None:
             view = f"SELECT {listed} FROM {real} WHERE {seen}"
+            # The conflict clause of the plugin's statement outranks these, so
+            # `OR REPLACE` would delete the row in the way, whosever it is.
+            unique = [i["columns"] for i in table.get("indexes") or () if i.get("unique")]
+            same = " OR ".join(
+                "(" + " AND ".join(f"held.{c} = NEW.{c}" for c in on) + ")"
+                for on in ([key], *unique)
+            )
+            taken = (
+                f"SELECT RAISE(ABORT, 'PYRITE_TAKEN') FROM {real} AS held WHERE ({same}) "
+                f"AND (({seen}) AND {may.format('held')}) IS NOT TRUE"
+            )
             insert = (
+                f"{taken}; "
                 f"INSERT INTO {real} ({listed}) VALUES ({', '.join('NEW.' + c for c in cols)});"
             )
             sets = ", ".join(f"{c} = NEW.{c}" for c in cols)
-            update = f"UPDATE {real} SET {sets} WHERE {key} IS OLD.{key};"
+            update = (
+                f"{taken} AND held.{key} IS NOT OLD.{key}; "
+                f"UPDATE {real} SET {sets} WHERE {key} IS OLD.{key};"
+            )
             delete = f"DELETE FROM {real} WHERE {key} IS OLD.{key};"
         else:
             mark = "'" + change_set.replace("'", "''") + "'"
@@ -212,15 +235,16 @@ class StateHandle:
                 f"UNION ALL SELECT {made} FROM {shadow} WHERE _set = {mark} AND NOT _gone "
                 f"AND ({seen})"
             )
-            values = ", ".join("NEW." + c for c in cols)
-            insert = (
-                f"INSERT INTO {shadow} (_set, _base, _gone, {listed}) "
-                f"VALUES ({mark}, NULL, 0, {values});"
-            )
+            # A key is given by the table alone: a row that named another's here
+            # would be that row to the next statement, and at the landing.
+            made_of = "INSERT INTO {} (_set, _base, _gone, {}) SELECT {}, {}, 0, {}"
+            values = ", ".join("NULL" if c == key else "NEW." + c for c in cols)
+            insert = made_of.format(shadow, listed, mark, "NULL", values) + ";"
+            values = ", ".join(f"OLD.{key}" if c == key else "NEW." + c for c in cols)
             sets = ", ".join(f"{c} = NEW.{c}" for c in cols if c != key)
             update = (
-                f"INSERT INTO {shadow} (_set, _base, _gone, {listed}) "
-                f"SELECT {mark}, OLD.{key}, 0, {values} WHERE OLD.{key} > 0 AND NOT EXISTS "
+                made_of.format(shadow, listed, mark, f"OLD.{key}", values)
+                + f" WHERE OLD.{key} > 0 AND NOT EXISTS "
                 f"(SELECT 1 FROM {shadow} WHERE _set = {mark} AND _base = OLD.{key}); "
                 f"UPDATE {shadow} SET {sets} WHERE _set = {mark} "
                 f"AND (_base = OLD.{key} OR _row = -OLD.{key});"
@@ -262,11 +286,14 @@ class StateHandle:
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> list[dict[str, Any]]:
         """Run one statement and return its rows."""
+        if not _STATEMENT.match(sql) or self._real in sql.lower():
+            raise Forbidden("A plugin's SQL reads and writes its own declared tables only")
         try:
             return [dict(row) for row in self._conn.execute(sql, params).fetchall()]
         except sqlite3.IntegrityError as exc:
             if "PYRITE_FORBIDDEN" in str(exc):
                 raise Forbidden("Not permitted to write a row of that KB") from exc
+            # PYRITE_TAKEN too: a row in the way is told alike, whosever it is.
             raise ConflictError("A row with that key is already there") from exc
         except sqlite3.DatabaseError as exc:
             if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_AUTH:
