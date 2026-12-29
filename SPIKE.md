@@ -196,6 +196,20 @@ there at index time. Reversal: cheap.
 that used the old name stopped blocking anything. Declarations are now merged by the edge they name,
 not by the last one read. Reversal: cheap.
 
+**S21. A claim is judged on the file, inside the write.** Options: ask the index first, as today, or
+compare in the file under the lock. The index can be behind, and a type that declares no `assignee`
+has none there. `contract.claims()` is the one rule for both engines; what the holder has already is
+no change and no error. Reversal: cheap, one function.
+
+**S22. The right to write is decided before any hook runs, and a delete is tried first.** Hooks can
+have effects, so a request that will be refused must not reach one. That needs `dry_run` on
+`entry.delete` and `entry.claim`: the price is a second look at the file. Reversal: medium, the host
+is built round it.
+
+**S23. The meta ledger moves with a rename and is closed by a delete**, only where the KB has a ledger
+or opted in to meta. Copy, move the entry, remove the old one, so that a stop leaves two and never
+none. An id used again starts after the boundary. Reversal: cheap.
+
 ## Measurements
 
 `spike/bench.py`, a synthetic KB of 20,000 entries (jobs, payments, notes; dates, amounts, links), one
@@ -206,7 +220,8 @@ hand" is what a caller does on `dev`: list everything and filter in Python.
 
 | | `dev` | this branch, no slots | this branch, slots |
 |---|---|---|---|
-| rebuild, s | 145.6 | 157.9 | 159.3 |
+| rebuild, s, first run | 145.6 | 157.9 | 159.3 |
+| rebuild, s, on the finished branch | 151.7 | - | 159.9 |
 | sync, nothing changed / 1 file / 1%, s | 1.58 / 1.72 / 2.75 | 1.67 / 1.69 / 3.16 | 1.71 / 1.78 / 3.19 |
 | index size, MB | 47.3 | 49.9 | 51.0 |
 | listing of 50 / by type / count | 25 / 22 / 9 | 25 / 20 / 9 | 24 / 19 / 8 |
@@ -219,8 +234,10 @@ hand" is what a caller does on `dev`: list everything and filter in Python.
 | two hops from an entry | - | 94 | 92 |
 | text search among the overdue | - | 47 | 45 |
 
-The rebuild was measured before the projection stopped deleting rows of entries that are new. Its
-own share of a rebuild's CPU was 7.4% and is 2.7% since (this repository's KB: 2.3%).
+The first run was before the projection stopped deleting rows of entries that are new. Its own share
+of a rebuild's CPU was 7.4% and is 2.7% since (this repository's KB: 2.3%). The second run had both
+rebuilds side by side and one test process beside them; its reads are within a tenth of the first's,
+but for a sync of 1%: 2.78 on `dev`, 3.69 here. The report has the second run's numbers.
 
 **Postgres** (the same KB, rows written one by one by the backend, without the parse)
 
@@ -245,6 +262,10 @@ Payments by payer on Postgres is the one outlier: 15 times SQLite's.
   settles the last one.
 - **`get_orphans` is quadratic** (0.45 s on 1,250 entries, 7.7 s on 5,000). Its SQL is `dev`'s,
   unchanged; not measured there.
+- **`ids pin` and `kb meta move|inline` write files themselves** and are not on the interface; with
+  `PYRITE_ENGINE` set they are refused before a file changes.
+- **Two writers in one instant, outside a git work tree:** no lock is held, so both can be told they
+  wrote. The answer's `locked` says which case it was (L38).
 - **`locatable` on Postgres** uses a GiST index on `box`, without PostGIS: distances are computed on
   the sphere for the rows the index leaves.
 
@@ -284,5 +305,5 @@ One security finding withheld.
 
 ## Access
 
-Pyrite: read and push work. fes2: read works; push not tried yet (if refused, Rust changes go to
-`spike/fes2-patches/`). Other ecosystem repositories are private and are not used here.
+Pyrite: read and push work. fes2: read works; no Rust change was needed to compare, so nothing was
+pushed there and no push was tried. Other ecosystem repositories are private and are not used here.

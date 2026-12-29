@@ -1,8 +1,8 @@
 # Spike report: Pyrite on an engine interface, with protocols as its query layer
 
 **Draft: the numbers marked `@@` are still being measured.** Experimental, not for merge. Branch `feature/experimental-pyrite-engine-rewrite-spike`, from
-`origin/dev` at `06f7bef`. Working notes are in `SPIKE.md` (state, decisions S1 to S20) and
-`LESSONS.md` (L1 to L33).
+`origin/dev` at `06f7bef`. Working notes are in `SPIKE.md` (state, decisions S1 to S23) and
+`LESSONS.md` (L1 to L38).
 
 ## What was learned, in one page
 
@@ -86,17 +86,17 @@ whole table, Postgres included, is in `SPIKE.md`, "Measurements".
 
 | SQLite, milliseconds | `dev` | with protocol tables |
 |---|---|---|
-| rebuild, seconds | @@RB@@ | @@RS@@ |
-| sync of nothing / of 1%, seconds | 1.6 / 2.8 | 1.7 / 3.2 |
-| listing of 50 / count / text search | 25 / 9 / 56 | 24 / 8 / 53 |
-| overdue and open | 1,139 (list all, filter in Python) | 21 |
-| open jobs by assignee | 1,128 (the same) | 21 |
-| total by unit and purpose | 535 (the same) | 13 |
-| two hops from an entry | - | 92 |
-| text search among the overdue | - | 45 |
+| rebuild, seconds | 152 | 160 |
+| sync of nothing / of 1%, seconds | 1.5 / 2.8 | 1.8 / 3.7 |
+| listing of 50 / count / text search | 26 / 9 / 58 | 25 / 9 / 55 |
+| overdue and open | 1,143 (list all, filter in Python) | 23 |
+| open jobs by assignee | 1,164 (the same) | 23 |
+| total by unit and purpose | 572 (the same) | 13 |
+| two hops from an entry | - | 93 |
+| text search among the overdue | - | 46 |
 
-Every read `dev` has costs the same. The projection itself is 2.7% of a rebuild (ADR-0056 guessed
-0.2%); the index grows by 8%.
+Every read `dev` has costs the same. A rebuild is about 5% slower, of which the projection itself is
+2.7% (ADR-0056 guessed 0.2%); a sync of 1% half a second to a second; the index grows by 8%.
 
 **Try it**, from a clean clone:
 
