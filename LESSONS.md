@@ -329,6 +329,8 @@ What it showed:
   record, so the subsets live in the surface: that is where they belong;
 - only a caller in the operator's own process is told a path of the machine. The engine is told
   the reach and never says a path outside the KB, so the rule moved up to the surface, in one line;
+- the REST routes take their services by injection, so there it is one override and nothing else:
+  17 requests, two callers, 34 of 34 equal (`tests/engine/test_rest_on_the_line.py`);
 - stats, tasks, QA and the KB registry have no operation. `orient` needs none: `KBService`'s own
   body runs on a session, since it is counts, tags and a listing with the schema around them
   (`pyrite/services/on_engine.py`, equal over CLI and MCP, and it answers on fes2). A plugin's

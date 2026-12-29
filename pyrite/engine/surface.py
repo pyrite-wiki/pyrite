@@ -210,6 +210,7 @@ class EngineService:
         status: str | None = None,
         min_importance: int | None = None,
         where: Any = None,
+        include_archived: bool = False,
     ) -> dict[str, Any]:
         clauses: list[Any] = list(where.where or []) if where is not None else []
         if isinstance(clauses, str):
@@ -223,6 +224,7 @@ class EngineService:
             "types": [entry_type] if entry_type else None,
             "tags": [tag] if tag else None,
             "where": clauses or None,
+            "archived": True if include_archived else None,
         }
         return {k: v for k, v in given.items() if v is not None}
 
