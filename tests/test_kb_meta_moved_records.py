@@ -449,6 +449,8 @@ def test_a_value_moved_under_a_reserved_name_is_named_until_it_is_back(
     assert f"`review.{name}` cannot be declared meta" in read["validate"]
     if beside:
         assert _held(read["kb_meta"]["skipped"]) == want
+    else:
+        assert read["kb_meta"] is None  # nothing in effect: the type is not opted in
     (row,) = [r for r in read["health"] if r["finding"] == "skipped"]
     assert _held(row["items"]) == want
 
@@ -494,6 +496,28 @@ def test_a_record_with_no_restore_hint_is_named_by_its_value(tmp_path, name, dat
     old = _record("r-dev", MOVER, BOTH_OUT, data)
     kb = _kb(tmp_path, ("review.agent", f"review.{name}"), BARE, [old])
     assert _held(_run(kb, "inline")["skipped"]) == [(f"review.{name}", "r-dev")]
+
+
+def test_a_sub_key_a_later_record_gives_is_not_named_as_lost(tmp_path):
+    """The dev record names another field, so its `agent` is unread; a check
+    recorded since gives `agent`, and only `source_key` is still missing."""
+    kb = _kb(
+        tmp_path,
+        ("review.agent", "review.source_key"),
+        BARE,
+        [_moved_on_dev("source_key"), _record("r-real", "ana", BOTH_OUT, {"agent": "opus"})],
+    )
+    meta = _read(tmp_path, kb)["kb_meta"]
+    assert meta["fields"] == {"review": {"agent": "opus"}}
+    assert _held(meta["skipped"]) == [("review.source_key", "r-dev")]
+
+
+def test_a_field_filter_narrows_what_inline_says_of_a_reserved_name(tmp_path):
+    kb = _kb(
+        tmp_path, ("review.agent", "review.moved", "other_note"), BARE, [_moved_on_dev("moved")]
+    )
+    assert _run(kb, "inline", "other_note")["skipped"] == []
+    assert _held(_run(kb, "inline", "review")["skipped"]) == [("review.moved", "r-dev")]
 
 
 def test_a_reserved_name_no_record_holds_is_not_reported(tmp_path):
