@@ -150,16 +150,35 @@ class TestGetWantedPages:
         assert "missing-page" in wanted_ids
         assert "also-missing" in wanted_ids
 
+    @pytest.mark.control(reason="creating the target already resolves a wanted page")
     def test_wanted_pages_empty_when_all_resolved(self, wikilink_env):
-        """No wanted pages when all link targets exist."""
-        results = wikilink_env["svc"].get_wanted_pages(kb_name="test-events", readable_kbs=UNSCOPED)
-        # Sample events don't have body wikilinks to missing entries
-        assert isinstance(results, list)
+        from pyrite.services.kb_service import KBService
 
+        kb = KBService(wikilink_env["config"], wikilink_env["db"])
+        svc = wikilink_env["svc"]
+        kb.create_entry("test-events", "source", "Source", "note", body="See [[needed]].")
+        wanted = svc.get_wanted_pages(kb_name="test-events", readable_kbs=UNSCOPED)
+        assert [page["target_id"] for page in wanted] == ["needed"]
+
+        kb.create_entry("test-events", "needed", "Needed", "note")
+        assert svc.get_wanted_pages(kb_name="test-events", readable_kbs=UNSCOPED) == []
+
+    @pytest.mark.control(reason="wanted pages are already filtered by target KB")
     def test_wanted_pages_respects_kb_filter(self, wikilink_env):
-        results = wikilink_env["svc"].get_wanted_pages(kb_name="test-events", readable_kbs=UNSCOPED)
-        for r in results:
-            assert r["target_kb"] == "test-events"
+        from pyrite.services.kb_service import KBService
+
+        kb = KBService(wikilink_env["config"], wikilink_env["db"])
+        kb.create_entry(
+            "test-events",
+            "source",
+            "Source",
+            "note",
+            body="See [[missing-event]] and [[test-research:missing-person]].",
+        )
+
+        for name, target in (("test-events", "missing-event"), ("test-research", "missing-person")):
+            pages = wikilink_env["svc"].get_wanted_pages(kb_name=name, readable_kbs=UNSCOPED)
+            assert [(page["target_kb"], page["target_id"]) for page in pages] == [(name, target)]
 
     def test_wanted_pages_includes_ref_count(self, wikilink_env):
         """Each wanted page has ref_count and referenced_by."""

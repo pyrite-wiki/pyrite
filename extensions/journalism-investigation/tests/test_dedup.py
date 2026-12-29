@@ -154,6 +154,7 @@ class TestFindDuplicatesFuzzy:
                 assert 0.80 <= dup["confidence"] < 1.0
         assert found
 
+    @pytest.mark.control(reason="the threshold already separates a weak match from a non-match")
     def test_below_threshold_not_detected(self, multi_kb_db):
         multi_kb_db.upsert_entry(
             {
@@ -173,11 +174,12 @@ class TestFindDuplicatesFuzzy:
                 "body": "",
             }
         )
-        groups = find_duplicates(multi_kb_db, threshold=0.85)
-        # These titles are very different — should not be grouped
-        for g in groups:
-            ids = {g["canonical"]["id"]} | {d["id"] for d in g["duplicates"]}
-            assert not ("alpha-inc" in ids and "beta-llc" in ids)
+        groups = find_duplicates(multi_kb_db, threshold=0.2)
+        assert len(groups) == 1
+        (match,) = groups[0]["duplicates"]
+        assert {groups[0]["canonical"]["id"], match["id"]} == {"alpha-inc", "beta-llc"}
+        assert match["match_type"] == "fuzzy"
+        assert find_duplicates(multi_kb_db, threshold=0.85) == []
 
 
 class TestFindDuplicatesFiltering:
@@ -218,6 +220,7 @@ class TestFindDuplicatesFiltering:
             for d in g["duplicates"]:
                 assert d["id"] != "john-event"
 
+    @pytest.mark.control(reason="different names already stay separate until a title matches")
     def test_no_duplicates_returns_empty(self, multi_kb_db):
         multi_kb_db.upsert_entry(
             {
@@ -228,20 +231,21 @@ class TestFindDuplicatesFiltering:
                 "body": "",
             }
         )
-        multi_kb_db.upsert_entry(
-            {
-                "id": "different-person",
-                "kb_name": "kb2",
-                "title": "Completely Different Name",
-                "entry_type": "person",
-                "body": "",
-            }
-        )
+        other = {
+            "id": "different-person",
+            "kb_name": "kb2",
+            "title": "Completely Different Name",
+            "entry_type": "person",
+            "body": "",
+        }
+        multi_kb_db.upsert_entry(other)
+        assert find_duplicates(multi_kb_db) == []
+
+        multi_kb_db.upsert_entry({**other, "title": "Unique Person Alpha"})
         groups = find_duplicates(multi_kb_db)
-        # These are too different to match
-        for g in groups:
-            ids = {g["canonical"]["id"]} | {d["id"] for d in g["duplicates"]}
-            assert not ("unique-person" in ids and "different-person" in ids)
+        assert len(groups) == 1
+        (match,) = groups[0]["duplicates"]
+        assert {groups[0]["canonical"]["id"], match["id"]} == {"unique-person", "different-person"}
 
 
 class TestCreateSameAsLinks:

@@ -725,12 +725,19 @@ class TestLLMRubricInAssessEntry:
         assert "llm_available" in result
         assert result["llm_available"] is False
 
+    @pytest.mark.control(reason="a tier 2 finding already has a distinct rule on a judged KB")
     def test_llm_issues_distinct_rule_name(self, qa_env):
-        """LLM issues use 'llm_rubric_violation' rule, distinct from 'rubric_violation'."""
+        """The failed judgment item must reach the assessment under the LLM rule."""
+        item = "Entry body explains the why, not just the what"
+        kb = qa_env["kb_config"]
+        (kb.path / "kb.yaml").write_text(
+            f"name: test-kb\nevaluation_rubric:\n  - {item}\n", encoding="utf-8"
+        )
+        kb.invalidate_schema_cache()
         llm_response = json.dumps(
             [
                 {
-                    "item": "Entry body explains the why, not just the what",
+                    "item": item,
                     "pass": False,
                     "confidence": 0.8,
                     "reasoning": "lacks explanation",
@@ -741,7 +748,5 @@ class TestLLMRubricInAssessEntry:
         qa = QAService(qa_env["config"], qa_env["db"], llm_service=mock_llm)
         result = qa.assess_entry("good-note", "test-kb", tier=2, readable_kbs=UNSCOPED)
 
-        for issue in result["issues"]:
-            if issue.get("rubric_item") == "Entry body explains the why, not just the what":
-                assert issue["rule"] == "llm_rubric_violation"
-                assert issue["rule"] != "rubric_violation"
+        rules = [issue["rule"] for issue in result["issues"] if issue.get("rubric_item") == item]
+        assert rules == ["llm_rubric_violation"]

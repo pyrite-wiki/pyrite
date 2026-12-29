@@ -1,7 +1,6 @@
-"""Tests verifying that formerly-silent except blocks now log messages."""
+"""Tests for logging and recovery when an operation fails."""
 
 import asyncio
-import json
 import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -76,59 +75,7 @@ def test_kb_service_schema_to_agent_logs_warning(caplog):
 
 
 # ---------------------------------------------------------------------------
-# 3. pyrite/server/endpoints/entries.py — WebSocket broadcast failures
-#    (test that the logger exists and the module-level logger name is correct)
-# ---------------------------------------------------------------------------
-
-
-def test_entries_ws_broadcast_logger_exists():
-    """entries.py module should have a logger configured."""
-    logger = logging.getLogger("pyrite.server.endpoints.entries")
-    assert logger is not None
-
-    # Verify the debug message would be logged at debug level
-    with patch.object(logger, "debug") as mock_debug:
-        logger.debug("WebSocket broadcast failed (client may have disconnected)")
-        mock_debug.assert_called_once()
-
-
-# ---------------------------------------------------------------------------
-# 4. pyrite/server/endpoints/clipper.py — WebSocket broadcast failure
-# ---------------------------------------------------------------------------
-
-
-def test_clipper_ws_broadcast_logger_exists():
-    """clipper.py module should have a logger configured."""
-    logger = logging.getLogger("pyrite.server.endpoints.clipper")
-    assert logger is not None
-
-    with patch.object(logger, "debug") as mock_debug:
-        logger.debug("WebSocket broadcast failed (client may have disconnected)")
-        mock_debug.assert_called_once()
-
-
-# ---------------------------------------------------------------------------
-# 5. pyrite/cli/__init__.py — field value int coercion
-# ---------------------------------------------------------------------------
-
-
-def test_cli_field_coercion_logs_debug(caplog):
-    """Non-numeric --field values should log a debug message."""
-    cli_logger = logging.getLogger("pyrite.cli")
-
-    with caplog.at_level(logging.DEBUG, logger="pyrite.cli"):
-        # Simulate the code path from cli/__init__.py
-        v = "not-a-number"
-        try:
-            v = int(v)
-        except ValueError:
-            cli_logger.debug("Could not coerce field value to int: %s", v)
-
-    assert "Could not coerce field value to int: not-a-number" in caplog.text
-
-
-# ---------------------------------------------------------------------------
-# 6. pyrite/formats/importers/csv_importer.py — importance parse failure
+# 3. pyrite/formats/importers/csv_importer.py — importance parse failure
 # ---------------------------------------------------------------------------
 
 
@@ -148,7 +95,7 @@ def test_csv_importer_passes_a_non_number_importance_on_to_the_rule():
 
 
 # ---------------------------------------------------------------------------
-# 7. pyrite/services/collection_query.py — query parameter parse failures
+# 4. pyrite/services/collection_query.py — query parameter parse failures
 # ---------------------------------------------------------------------------
 
 
@@ -193,29 +140,23 @@ def test_collection_query_from_dict_offset_logs_debug(caplog):
 
 
 # ---------------------------------------------------------------------------
-# 8. pyrite/services/qa_service.py — metadata schema version parse failure
+# 5. pyrite/services/qa_service.py — metadata schema version parse failure
 # ---------------------------------------------------------------------------
 
 
-def test_qa_service_schema_version_parse_logs_debug(caplog):
-    """Malformed JSON metadata should log debug when parsing schema version."""
-    qa_logger = logging.getLogger("pyrite.services.qa_service")
+@pytest.mark.control(reason="QA already falls back to version zero for malformed index metadata")
+def test_qa_schema_version_falls_back_for_malformed_metadata():
+    from pyrite.services.qa_service import _validation_fields
 
-    with caplog.at_level(logging.DEBUG, logger="pyrite.services.qa_service"):
-        # Simulate the code path with bad JSON
-        metadata = "not-valid-json"
-        if isinstance(metadata, str):
-            try:
-                meta_dict = json.loads(metadata)
-                int(meta_dict.get("_schema_version", 0))
-            except (json.JSONDecodeError, ValueError):
-                qa_logger.debug("Could not parse metadata schema version")
-
-    assert "Could not parse metadata schema version" in caplog.text
+    entry = {"id": "note", "kb_name": "test-kb"}
+    _, version, problem = _validation_fields({**entry, "metadata": '{"_schema_version": 2}'})
+    assert (version, problem) == (2, None)
+    _, version, problem = _validation_fields({**entry, "metadata": "not-valid-json"})
+    assert (version, problem) == (0, None)
 
 
 # ---------------------------------------------------------------------------
-# 9. pyrite/storage/connection.py — sqlite-vec extension not available
+# 6. pyrite/storage/connection.py — sqlite-vec extension not available
 # ---------------------------------------------------------------------------
 
 
