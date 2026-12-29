@@ -21,6 +21,7 @@ from pyrite.plugin_api import (
     EntryNotFoundError,
     InvalidParameterError,
     ValidationError,
+    checker_entry_of,
 )
 
 Key = tuple[str, str]  # (KB, id)
@@ -914,22 +915,23 @@ def _as_checkers_see(call: Call, kb: str, ids: set[str]) -> dict[str, dict[str, 
             if row["relation"]:
                 said[row["id"]].append({"relation": row["relation"]})
     return {
-        name: {
-            "id": name,
-            "kb_name": kb,
-            "title": hit["title"],
-            "body": hit["body"],
-            "status": hit["fields"].get("status", "proposed"),
-            # `entry.get` leaves out what the file does; a listed hit has it filled.
-            "metadata": {
+        name: checker_entry_of(
+            {
+                "id": name,
+                "kb_name": kb,
                 "title": hit["title"],
-                "status": "proposed",
-                "priority": "medium",
-                **hit["fields"],
+                "body": hit["body"],
+                "status": hit["fields"].get("status", "proposed"),
+                # `entry.get` leaves out what the file does; a listed hit has it filled.
+                "metadata": {
+                    "title": hit["title"],
+                    "status": "proposed",
+                    "priority": "medium",
+                    **hit["fields"],
+                },
             },
-            "_tag_count": len(hit["fields"].get("tags", ())),
-            "_links": said[name],
-            "_outlink_count": len(said[name]),  # of relations: a checker asks if any
-        }
+            hit["fields"].get("tags", []),
+            said[name],  # the relations: a checker asks if there are any
+        )
         for name, hit in found.items()
     }

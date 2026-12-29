@@ -62,7 +62,7 @@ def print_aggregate(answer: dict[str, Any], notes: list[str], output_format: str
         return
     by = answer["by"]
     amounts = any("unit" in g for g in answer["groups"])
-    table = Table(title=f"{answer['fn']}({answer['path']})")
+    table = Table(title=markup_line("{}({})", answer["fn"], answer["path"]))
     for name in [*by, *(["unit", "kind"] if amounts else []), "count", "value"]:
         table.add_column(name, justify="right" if name in ("count", "value") else "left")
     for group in answer["groups"]:
@@ -70,7 +70,8 @@ def print_aggregate(answer: dict[str, Any], notes: list[str], output_format: str
         cells += [group.get("unit"), group.get("kind")] if amounts else []
         value = group["value"] if "refused" not in group else f"- ({group['refused']})"
         cells += [group["count"], value]
-        table.add_row(*(literal("" if c is None else str(c)) for c in cells))
+        cells = [literal("" if cell is None else cell) for cell in cells]
+        table.add_row(*cells)
     console.print(table)
     if answer["truncated"]:
-        console.print(f"Only the first {len(answer['groups'])} groups are shown.")
+        console.print(markup_line("Only the first {} groups are shown.", len(answer["groups"])))

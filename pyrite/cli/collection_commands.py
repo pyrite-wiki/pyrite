@@ -8,7 +8,7 @@ from ..services.access_policy import UNSCOPED
 from .arguments import typer_bounds
 from .context import cli_context
 from .outcome import Outcome
-from .output import OUTPUT_FORMAT, cli_console, emit, literal, validate_output_format
+from .output import OUTPUT_FORMAT, cli_console, emit, literal, markup_line, validate_output_format
 
 collections_app = typer.Typer(help="Collection management")
 console = cli_console()
@@ -84,11 +84,13 @@ def collection_entries(
         )
 
     def rich(out, _data) -> None:
-        table = Table(title=f"{total} in {literal(collection_id)}")
+        table = Table(title=markup_line("{} in {}", total, collection_id))
         for name in ("ID", "Title", "Type"):
             table.add_column(name)
         for row in rows:
-            table.add_row(*(literal(str(row.get(k) or "")) for k in ("id", "title", "entry_type")))
+            table.add_row(
+                literal(row["id"]), literal(row.get("title") or ""), literal(row["entry_type"])
+            )
         out.print(table)
 
     return Outcome.done({"collection": collection_id, "entries": rows, "total": total}, rich)

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import Request
+from fastapi.responses import JSONResponse
 
 from .schemas import AggregateResponse
 
@@ -16,13 +17,19 @@ WHERE_HELP = (
 )
 AGG_HELP = (
     "Answer one aggregate over the matching entries instead of the rows: "
-    "`count(*) by status`, `sum(quantifiable.value) by temporal.year`"
+    "`count(*) by status`, `sum(quantifiable.value) by temporal.year`. The answer is then "
+    "`{fn, path, by, groups, truncated, warnings?}`, each group `{key, count, value}` with "
+    "`unit` and `kind` for an amount."
 )
 
 
 def aggregate_response(request: Request, answer: dict[str, Any], notes: list[str]) -> Any:
-    """``answer`` in the format the client asked for."""
+    """``answer`` in the format the client asked for. A response of its own: the
+    routes keep the one schema they declare for their rows, which generated
+    clients have as a type; AGG_HELP says what this one holds."""
     from .api import negotiate_response
 
     payload = {**answer, "warnings": notes} if notes else answer
-    return negotiate_response(request, payload) or AggregateResponse(**payload)
+    return negotiate_response(request, payload) or JSONResponse(
+        AggregateResponse(**payload).model_dump(mode="json")
+    )

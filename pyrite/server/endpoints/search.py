@@ -21,7 +21,7 @@ from ..arguments import query_bounds
 from ..authz import authorize
 from ..clauses import AGG_HELP, WHERE_HELP, aggregate_response
 from ..errors import error_response
-from ..schemas import AggregateResponse, SearchResponse, SearchResult
+from ..schemas import SearchResponse, SearchResult
 
 router = APIRouter(tags=["Search"])
 
@@ -33,11 +33,7 @@ router = APIRouter(tags=["Search"])
 # for what a search response owes its caller (#56). The web client already
 # declares the nullable result fields optional (web/src/lib/api/types.ts), so
 # omitting them rather than nulling them matches the contract it was written to.
-@router.get(
-    "/search",
-    response_model=SearchResponse | AggregateResponse,
-    response_model_exclude_none=True,
-)
+@router.get("/search", response_model=SearchResponse, response_model_exclude_none=True)
 @limiter.limit("100/minute")
 def search(
     request: Request,
@@ -120,7 +116,7 @@ def search(
     warnings: list[str] = []
 
     in_view: dict[str, Any] = {"kb_name": kb, "kb_names": None if kb else scope.as_set()}
-    clauses = svc.protocol_query(where, agg, **in_view)
+    clauses = svc.protocol_query(where, agg, **in_view) if where or agg else None
     if clauses is not None and clauses.agg:
         answer = svc.aggregate_search(
             clauses,

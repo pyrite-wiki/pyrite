@@ -277,6 +277,13 @@ class OverlaySearchBackend:
     def set_protocol_stamp(self, kb_name: str, bindings: dict[str, str]) -> None:
         self._diff_backend.set_protocol_stamp(kb_name, bindings)
 
+    def stamp_first(self, kb_name: str, entry_type: str, binding: str) -> None:
+        main: Any = self._main
+        if entry_type not in main.protocol_stamp(kb_name) and not main.protocol_held(
+            kb_name, entry_type
+        ):
+            self._diff_backend.stamp_first(kb_name, entry_type, binding)
+
     def protocol_kb_names(self) -> set[str]:
         main: Any = self._main
         return main.protocol_kb_names() | self._diff_backend.protocol_kb_names()
@@ -1366,6 +1373,6 @@ _WRITES_REFUSED = frozenset(
      "insert_new_repo", "add_workspace_repo", "delete_repo", "delete_repo_by_id", "remove_workspace_repo", "link_kb_to_repo",
      "set_repo_upstream", "update_repo_synced", "update_workspace_role", "transaction",
      "_init_connection", "_run_migrations", "_create_plugin_tables",
-     "_create_table_from_def", "_record_private_policy", "_prepare_schema",
+     "_create_protocol_tables", "_create_table_from_def", "_record_private_policy", "_prepare_schema",
      "_repair_schema", "_dispose_after_failed_open"}
 )  # fmt: skip

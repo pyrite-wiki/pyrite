@@ -6,14 +6,7 @@ Extracted from api.py to reduce file size and improve organization.
 
 from typing import Any, Literal
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    ValidationInfo,
-    field_validator,
-    model_serializer,
-)
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 # =============================================================================
 # Knowledge Bases
@@ -651,14 +644,7 @@ class EntryListResponse(BaseModel):
     limit: int
     offset: int
     #: Why a ``where`` may have matched nothing; absent when there is nothing to say.
-    warnings: list[str] | None = None
-
-    @model_serializer(mode="wrap")
-    def _without_null_warnings(self, handler: Any) -> dict[str, Any]:
-        out: dict[str, Any] = handler(self)
-        if out.get("warnings") is None:
-            out.pop("warnings", None)
-        return out
+    warnings: list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class AggregateResponse(BaseModel):
@@ -674,14 +660,7 @@ class AggregateResponse(BaseModel):
     groups: list[dict[str, Any]]
     #: More groups exist than are listed.
     truncated: bool
-    warnings: list[str] | None = None
-
-    @model_serializer(mode="wrap")
-    def _without_null_warnings(self, handler: Any) -> dict[str, Any]:
-        out: dict[str, Any] = handler(self)
-        if out.get("warnings") is None:
-            out.pop("warnings", None)
-        return out
+    warnings: list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class EntryTypesResponse(BaseModel):

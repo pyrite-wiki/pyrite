@@ -2007,16 +2007,7 @@ class IndexManager:
         self._stamp_written(data)
 
     def _stamp_written(self, data: dict[str, Any]) -> None:
-        """A KB's first entry of a type has its rows under today's slots; with
-        others there, only a sync can say so (``_protocol_stale_paths``)."""
-        kb_name, entry_type = data["kb_name"], data["entry_type"]
-        backend = self.db.backend
-        stamp = backend.protocol_stamp(kb_name)
-        if entry_type in stamp:
-            return
-        held = self.db.count_entries(kb_name=kb_name, entry_type=entry_type, include_archived=True)
-        if held == 1:
-            backend.set_protocol_stamp(kb_name, {**stamp, entry_type: data["_protocol_stamp"]})
+        self.db.backend.stamp_first(data["kb_name"], data["entry_type"], data["_protocol_stamp"])
 
     def row_for(
         self, entry: Entry, kb_name: str, file_path: Path, *, content_hash: str

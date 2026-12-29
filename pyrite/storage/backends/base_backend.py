@@ -420,10 +420,10 @@ class BaseBackend(ProtocolOps, ABC):
 
     _session: Session
 
-    _SORT_COLUMNS = {
-        *("title", "updated_at", "created_at", "entry_type"),
-        *("date", "importance", "id"),
-    }
+    #: What a surface offers to sort by.
+    _SORT_COLUMNS = {"title", "updated_at", "created_at", "entry_type"}
+    #: What the engine interface may ask for as well.
+    _ENGINE_SORTS = {"date", "importance", "id"}
 
     # =====================================================================
     # Raw SQL helpers — subclasses must provide these
@@ -1107,7 +1107,8 @@ class BaseBackend(ProtocolOps, ABC):
         query = self._with_protocols(query, where, kb_name, kb_names)
         query = query.distinct()
 
-        col = sort_by if sort_by in self._SORT_COLUMNS else "updated_at"
+        known = sort_by in self._SORT_COLUMNS or sort_by in self._ENGINE_SORTS
+        col = sort_by if known else "updated_at"
         sort_col = getattr(Entry, col)
         if sort_order.lower() == "asc":
             query = query.order_by(sort_col.asc())

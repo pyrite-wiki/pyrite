@@ -56,11 +56,29 @@ class ProtocolOps:
             self._session.execute(text(statement), params)
 
     def protocol_stamp(self, kb_name: str) -> dict[str, str]:
-        """``{type: fingerprint}`` the KB's rows were derived under."""
-        rows = self._exec(
-            f"SELECT bindings FROM {tables.STAMP} WHERE kb_name = :kb", {"kb": kb_name}
-        )
-        return json.loads(rows[0]["bindings"] or "{}") if rows else {}
+        """``{type: fingerprint}`` the KB's rows were derived under. On the
+        session, as the rest of a write is."""
+        said = self._session.execute(
+            text(f"SELECT bindings FROM {tables.STAMP} WHERE kb_name = :kb"), {"kb": kb_name}
+        ).scalar()
+        return json.loads(said or "{}")
+
+    def stamp_first(self, kb_name: str, entry_type: str, binding: str) -> None:
+        """A KB's first entry of a type has its rows under today's slots; with
+        others there, only a sync can say so (``_protocol_stale_paths``)."""
+        stamp = self.protocol_stamp(kb_name)
+        if entry_type not in stamp and self.protocol_held(kb_name, entry_type) == 1:
+            self.set_protocol_stamp(kb_name, {**stamp, entry_type: binding})
+
+    def protocol_held(self, kb_name: str, entry_type: str) -> int:
+        """How many entries of the type the KB has: 0, 1, or 2 for more."""
+        return self._session.execute(
+            text(
+                "SELECT COUNT(*) FROM (SELECT 1 FROM entry WHERE kb_name = :kb "
+                "AND entry_type = :type LIMIT 2) held"
+            ),
+            {"kb": kb_name, "type": entry_type},
+        ).scalar()
 
     def set_protocol_stamp(self, kb_name: str, bindings: dict[str, str]) -> None:
         params = {

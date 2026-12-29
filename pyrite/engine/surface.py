@@ -141,7 +141,16 @@ class EngineService:
             raise EntryNotFoundError(f"Entry '{entry_id}' not found")
         return held[0]
 
-    def read_entry(self, entry_id: str, kb_name: str | None = None, **_: Any) -> dict[str, Any]:
+    # A method that must be told what the caller reads must be told here too: the
+    # session decides, and a call that forgets is found by the same test
+    # (tests/test_link_reads_pass_a_scope.py).
+
+    def read_entry(
+        self, entry_id: str, kb_name: str | None = None, *, readable_kbs: Any, **_: Any
+    ) -> dict[str, Any]:
+        return self._read(entry_id, kb_name)
+
+    def _read(self, entry_id: str, kb_name: str | None) -> dict[str, Any]:
         kb = self._kb_of(entry_id, kb_name)
         answer = self.session.call("entry.get", kb=kb, id=entry_id, links=True)
         row = self._row(answer["entry"])
@@ -168,20 +177,26 @@ class EngineService:
                     unreadable.append({"entry_id": entry_id, "kb_name": kb, **told})
         return rows
 
-    def split_gone_kb_pairs(self, ids: list[tuple[str, str]], **_: Any) -> Any:
+    def split_gone_kb_pairs(self, ids: list[tuple[str, str]], *, readable_kbs: Any) -> Any:
         return ids, []
 
     def get_entry(self, entry_id: str, kb_name: str | None = None, **_: Any) -> Any:
         try:
-            return self.read_entry(entry_id, kb_name)
+            return self._read(entry_id, kb_name)
         except EntryNotFoundError:
             return None
 
     def require_entry(self, entry_id: str, kb_name: str | None = None, **_: Any) -> dict[str, Any]:
-        return self.read_entry(entry_id, kb_name)
+        return self._read(entry_id, kb_name)
 
     def get_backlinks(
-        self, entry_id: str, kb_name: str, *, link_origin: str = "wikilink", **_: Any
+        self,
+        entry_id: str,
+        kb_name: str,
+        *,
+        readable_kbs: Any,
+        link_origin: str = "wikilink",
+        **_: Any,
     ):
         links = self.session.call(
             "index.links", kb=kb_name, id=entry_id, direction="in", origin=link_origin

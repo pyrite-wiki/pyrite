@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from ..protocols.tables import STAMP
 from .models import KB
 
 if TYPE_CHECKING:
@@ -265,6 +266,10 @@ class KBOpsMixin:
             self.session.delete(kb)
         self.session.execute(
             text("DELETE FROM kb_permission WHERE kb_name = :kb_name"), {"kb_name": name}
+        )
+        # What its protocol rows were derived under. The rows go with their entries.
+        self.session.execute(
+            text(f"DELETE FROM {STAMP} WHERE kb_name = :kb_name"), {"kb_name": name}
         )
         self.session.commit()
 

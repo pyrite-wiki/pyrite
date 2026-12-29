@@ -21,6 +21,7 @@ from .exceptions import (
 from .models.base import Entry
 from .models.core_types import DocumentEntry, EventEntry, NoteEntry, PersonEntry
 from .plugins.capabilities import Capability
+from .services.checker_entry import checker_entry_of
 
 #: Grows by addition; a name leaves after a release that warned.
 API_VERSION = "0"
@@ -43,4 +44,5 @@ __all__ = [
     "PyriteError",
     "Session",
     "ValidationError",
+    "checker_entry_of",
 ]

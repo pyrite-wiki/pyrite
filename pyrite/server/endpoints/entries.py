@@ -40,7 +40,6 @@ from ..api import (
 from ..authz import authorize, read_scope
 from ..clauses import AGG_HELP, WHERE_HELP, aggregate_response
 from ..schemas import (
-    AggregateResponse,
     CreateEntryRequest,
     CreateResponse,
     EntryDeleteResponse,
@@ -70,7 +69,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Entries"])
 
 
-@router.get("/entries", response_model=EntryListResponse | AggregateResponse)
+@router.get("/entries", response_model=EntryListResponse)
 @limiter.limit("100/minute")
 def list_entries(
     request: Request,

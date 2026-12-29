@@ -87,7 +87,13 @@ class ServiceOnEngine(EngineService):
         return [group["key"]["type"] for group in groups]
 
     def orient_overview(
-        self, *, detail: str | None = None, limit: int | None = 50, offset: int = 0, **_: Any
+        self,
+        *,
+        readable_kbs: Any,
+        detail: str | None = None,
+        limit: int | None = 50,
+        offset: int = 0,
+        **_: Any,
     ) -> dict[str, Any]:
         self._orient_detail(detail)
         kbs = [

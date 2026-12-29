@@ -395,6 +395,11 @@ GRANT_BINDINGS: dict[tuple[str, str], tuple[int, str]] = {
         1,
         "test_mcp_binds_only_the_kbs_the_caller_reads_for_every_tool",
     ),
+    # A session's readable set, which the engine has just computed for its caller.
+    ("pyrite/engine/native.py", "NativeEngine.execute"): (
+        1,
+        "test_a_check_beside_the_engines_own_reads_what_the_session_reads",
+    ),
     ("pyrite/server/api.py", "NobodyActingMiddleware.__call__"): (
         1,
         "reading: resets to None, the deny value, at the start of every request; the "

@@ -2,7 +2,7 @@
 
 Experimental, not for merge. Branch `feature/experimental-pyrite-engine-rewrite-spike`, from
 `origin/dev` at `06f7bef`. Working notes are in `SPIKE.md` (state, decisions S1 to S23) and
-`LESSONS.md` (L1 to L41).
+`LESSONS.md` (L1 to L42).
 
 ## What was learned, in one page
 

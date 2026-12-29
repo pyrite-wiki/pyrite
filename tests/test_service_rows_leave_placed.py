@@ -58,10 +58,13 @@ PLACING = frozenset(
 
 _COUNT = "a count, not a row"
 _NAMES = "names only (types, tags), no row"
+_GROUPS = "groups: values of the fields they are by, a count and a total; `file_path` is no field"
 _TASK = "task fields selected by name (no file_path column)"
 
 #: "Class.method" -> why the raw return carries no file location.
 ROW_FREE: dict[str, str] = {
+    "KBService.aggregate": _GROUPS,
+    "SearchService.aggregate": _GROUPS,
     "KBService.claim_entry": "a claim result: the task's id, status and holder",
     "KBService.count_entries": _COUNT,
     "KBService.delete_entry": (
@@ -384,7 +387,19 @@ def _calls(k, s, t):
     """ "Class.method" -> {cell: a call of it in the world} (for ``ROW_FREE``).
     A method that takes an entry is called on every entry type
     (``TYPED_ENTRIES``); one that takes a KB reads the KB holding them all."""
+
+    def over(by):
+        return k.protocol_query(None, f"count(*) by {by}", kb_name="k")
+
     return {
+        "KBService.aggregate": {
+            by: (lambda by=by: k.aggregate(over(by), kb_name="k"))
+            for by in ("type", "title", "file_path")
+        },
+        "SearchService.aggregate": {
+            by: (lambda by=by: s.aggregate(over(by), "alone", kb_name="k"))
+            for by in ("type", "title", "file_path")
+        },
         "KBService.claim_entry": _on_two_types(lambda i: k.claim_entry(i, "k", "someone")),
         "KBService.count_entries": {"kb": lambda: k.count_entries("k")},
         "KBService.delete_entry": _on_two_types(

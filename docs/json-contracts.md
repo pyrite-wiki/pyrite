@@ -4171,10 +4171,12 @@ An aggregate answers with no rows:
 An amount is a decimal string, and its groups are always split by unit and kind, so two currencies
 are never added. A kind that is not summable has `value: null` and `refused` with the reason.
 
-| Code | When | Retry |
-|---|---|---|
-| `QUERY_CLAUSE` | a clause does not parse, names no protocol, field or operator, or has a value of the wrong kind. The message names the clause and the character. REST: 422 | no |
-| `ENGINE_UNSUPPORTED` | the engine behind the interface has no such operation, or would mean something else by it. Never an approximate answer | no |
+Two error codes, neither retryable:
+
+- `QUERY_CLAUSE`: a clause does not parse, names no protocol, field or operator, or has a value of
+  the wrong kind. The message names the clause and the character. REST: 422.
+- `ENGINE_UNSUPPORTED`: the engine behind the interface has no such operation, or would mean
+  something else by it. Never an approximate answer.
 
 An answer's notices (`warnings`) say what it cannot show by itself: a protocol no type in view
 satisfies, an index made under other slots than today's, and, with `agg`, the values left out of

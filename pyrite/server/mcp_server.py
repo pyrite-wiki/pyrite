@@ -846,6 +846,8 @@ class PyriteMCPServer:
     """
 
     VALID_TIERS = ROLES
+    #: The service on the engine interface, when ``PYRITE_ENGINE`` is set.
+    _on_engine: Any = None
 
     def __init__(
         self,
@@ -886,7 +888,6 @@ class PyriteMCPServer:
             logger.warning("Could not clean the workspace remotes at start", exc_info=True)
         self.svc = KBService(self.config, self.db, registry=self.registry)
         self.graph_svc = GraphService(self.db)
-        self._on_engine: Any = None
         if os.environ.get("PYRITE_ENGINE"):  # experimental spike: the tools on the engine line
             from .on_engine import ServiceForEach
 

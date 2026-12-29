@@ -18,6 +18,7 @@ from pyrite.exceptions import (
     KBNotFoundError,
     PyriteError,
 )
+from pyrite.services.acting import may_read_kb
 from tests._world import build_world
 from tests.engine.conftest import READ, WRITE, write
 
@@ -170,6 +171,21 @@ def test_no_driver_error_crosses(operator, engine):
     engine._db.execute_sql("DROP TABLE entry_tag")
     with pytest.raises(PyriteError):
         operator.call("index.query", tags=["x"])
+
+
+def test_a_check_beside_the_engines_own_reads_what_the_session_reads(peer, engine, monkeypatch):
+    """A check in core or a plugin asks `may_read_kb`: here it answers as the session does."""
+    seen = {}
+
+    def listed(params, readable):
+        seen.update({kb: may_read_kb(kb) for kb in engine.kb_names()})
+        return {"kbs": []}
+
+    monkeypatch.setattr(engine, "_kb_list", listed)
+    peer.call("kb.list")
+    assert seen["open"] is True
+    assert [kb for kb, may in seen.items() if not may] == ["secret"], seen
+    assert not may_read_kb("open"), "the grant outlived its request"
 
 
 def test_a_fault_of_the_engines_own_is_one_failed_request():

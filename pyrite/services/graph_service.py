@@ -9,6 +9,11 @@ from typing import Any
 from ..storage.database import PyriteDB
 
 
+def _origin(link_origin: str) -> dict[str, str]:
+    """Named only when it is not the default: written links are what a link read is."""
+    return {} if link_origin == "wikilink" else {"link_origin": link_origin}
+
+
 class GraphService:
     """Service for graph and link operations."""
 
@@ -36,7 +41,7 @@ class GraphService:
             depth=depth,
             limit=limit,
             readable_kbs=readable_kbs,
-            link_origin=link_origin,
+            **_origin(link_origin),
         )
 
     def get_refs_to(self, entry_id: str, kb_name: str) -> list[dict[str, Any]]:
@@ -64,7 +69,7 @@ class GraphService:
             limit=limit,
             offset=offset,
             readable_kbs=readable_kbs,
-            link_origin=link_origin,
+            **_origin(link_origin),
         )
 
     def get_outlinks(
@@ -77,7 +82,7 @@ class GraphService:
     ) -> list[dict[str, Any]]:
         """Get entries that this entry links TO; an unreadable target reads as missing."""
         return self.db.get_outlinks(
-            entry_id, kb_name, readable_kbs=readable_kbs, link_origin=link_origin
+            entry_id, kb_name, readable_kbs=readable_kbs, **_origin(link_origin)
         )
 
     def get_edge_endpoints(self, entry_id: str, kb_name: str) -> list[dict[str, Any]]:

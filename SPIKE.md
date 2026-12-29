@@ -29,7 +29,7 @@ checkout. They are installed now and stay on.
 | 5a | An extension on the interface alone | done: `social`, the one most tied to the database | `extensions/social/.../on_engine.py`, equal to the original over 4 grant sets |
 | 5b | Core surfaces on the interface alone | CLI: 13 commands; MCP: 10 core read tools (`orient` among them) for every caller; REST: 17 read requests, in a test only. Bodies unchanged, on either engine | `PYRITE_ENGINE=native` or `fes`; `pyrite/engine/surface.py`, `tests/engine/test_surface.py`, `test_mcp_on_the_line.py`, `test_rest_on_the_line.py`; L19, L30 |
 | 6 | ADR-0060 questions 6 to 10 | evidence for all five | S13, S14, S16, `tests/engine/test_host.py`, `test_plugin_state.py`, L12, L13 |
-| - | Measurements; invariant tests; two fresh reviews (32 findings: fixed, in "Known limits", or withheld) | done | "Measurements" and "What fails when ..." below; L34 to L41 |
+| - | Measurements; invariant tests; two fresh reviews (32 findings: fixed, in "Known limits", or withheld) | done | "Measurements" and "What fails when ..." below; L34 to L42 |
 | - | Report | `SPIKE-REPORT.md`; the last numbers are being taken | |
 
 **Try it:** `echo '{"op":"kb.list","caller":{"grants":null}}' | .venv/bin/python -m pyrite.engine <folder of KBs>`
@@ -287,8 +287,8 @@ No behaviour a test pins has been replaced. Classifications added, as those test
 | Test | Added | Why |
 |---|---|---|
 | `test_layer_boundaries.py` | `pyrite/engine/native.py` below the surfaces | it is the engine; the rest of the package may not (`tests/engine/test_the_line.py`) |
-| `test_kb_reads_are_one_function.py` | the engine's scan, read through `KBFiles` | a new reader; list size 68 to 74, with the two places a KB is opened by folder alone, one whole entry, and the other engine's own scratch files |
-| `test_server_paths_are_placed_by_one_constructor.py` | sites named `path` | clause paths and KB-relative paths; size 85 to 115. A clause's key is called `path`: a poor name in this repository |
+| `test_kb_reads_are_one_function.py` | the engine's scan, read through `KBFiles` | a new reader; list size 68 to 73, with the two places a KB is opened by folder alone, one whole entry, and the other engine's own scratch files |
+| `test_server_paths_are_placed_by_one_constructor.py` | sites named `path` | clause paths and KB-relative paths; size 85 to 117. A clause's key is called `path`: a poor name in this repository |
 | `test_every_entry_point_passes_the_policy.py` | `Host.tool` reads a tool's handler | reached by no surface; access is asked of the caller's grants below the plugin (ADR-0059). ADR-0060 would make this the one chokepoint |
 | `experimental_surface.py` | `extensions/*/tests/test_*_on_engine.py` are security tests | they hold what each grant set may see |
 | `test_create_refuses_managed_fields.py` | the native engine's create | the same pipeline |
@@ -297,6 +297,11 @@ No behaviour a test pins has been replaced. Classifications added, as those test
 | `test_cli_numeric_options_declare_a_range.py` | `backlinks --origin` is text | a choice |
 | `test_corrupt_index_refusal.py` | the two places a plugin's own table file is opened | not the index |
 | `test_index_schema_drift.py` | a plugin's SQL refused, and the other engine's socket; `_db_search` is now `_classified` (a search and its total share it) | not faults of the index |
+| `test_read_grant_is_the_callers.py` | the native engine binds the grant, for the session's KBs | one place, with a deny-side test (`tests/engine/test_session.py`) |
+| `test_service_rows_leave_placed.py` | two `aggregate` methods | groups, a count and a total; called by `file_path` too, which is no field |
+| `test_unloadable_file_is_never_written.py` | the engine's scan and its delete's dry run | a reader that lists what it cannot load; a load that writes nothing |
+| `test_alembic_upgrade_path.py` | tables named `proto_` are not compared | derived: made by the open, never migrated |
+| `test_csv_spreadsheet_safe.py`, `test_cli_output_is_inert.py` | an aggregate as CSV and as a table | new output, with a formula case |
 | `test_requested_effect_exit_code.py` | `protocol show`, `collections entries` are read-only; `backlinks` answers though its warning cannot | new commands; an engine without derived edges |
 | `characterization/goldens`, MCP schema snapshots | new options, one new code each; `bindings` in `kb_schema` and `kb_orient` | additions only |
 
