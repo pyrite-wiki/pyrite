@@ -27,14 +27,13 @@ from ..exceptions import (
     caller_owned,
     outside_text,
 )
-from ..protocols.query import ProtocolQuery
-from ..protocols.where import aggregate
 from ..storage.errors import storage_error_from
 from ..storage.virtual_tables import EMBEDDED_PARTS, KEYWORD_SEARCHED_PARTS
 from ..utils.kb_files import entries_for_caller
 from .importance_reading import attach_importance_warnings
 
 if TYPE_CHECKING:
+    from ..protocols.query import ProtocolQuery
     from ..storage.database import PyriteDB
 
 logger = logging.getLogger(__name__)
@@ -574,6 +573,8 @@ class SearchService:
         words = self.sanitize_fts_query(text)
         relaxed = self._relax_to_or(text)
         if relaxed:
+            from ..protocols.where import aggregate
+
             count = replace(clauses, agg=aggregate("count(*)"), notes=[])
             if not any(group["count"] for group in over(words, count)["groups"]):
                 words = relaxed

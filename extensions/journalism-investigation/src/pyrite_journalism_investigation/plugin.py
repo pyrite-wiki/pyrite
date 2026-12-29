@@ -8,7 +8,6 @@ from pyrite.exceptions import public_text
 from pyrite.plugins.capabilities import Capability
 from pyrite.services.body_bounds import MARKER_SCHEMAS
 
-from . import on_engine
 from .entry_types import (
     AccountEntry,
     AssetEntry,
@@ -32,6 +31,7 @@ from .queries import (
     query_sources,
     query_timeline,
 )
+from .slots import get_type_metadata
 from .utils import parse_meta
 from .validators import validate_investigation_entry
 
@@ -196,7 +196,7 @@ class JournalismInvestigationPlugin:
     def get_type_metadata(self) -> dict[str, dict]:
         """The slots each type binds (ADR-0056 section 4), and aliases for keys
         older files spell another way (ADR-0045 decision 8)."""
-        metadata = on_engine.get_type_metadata()
+        metadata = get_type_metadata()
         for t in ("investigation_event", "transaction", "legal_action"):
             metadata[t]["field_aliases"] = {"participants": "actors"}
         return metadata

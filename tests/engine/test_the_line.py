@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -34,3 +36,18 @@ def test_the_interface_knows_no_storage_and_no_surface(path):
 def test_the_native_engine_calls_no_surface_and_no_plugin():
     reached = imported(ENGINE / NATIVE)
     assert not {n for n in reached if n.split(".")[0] in ("server", "cli", "plugins")}
+
+
+@pytest.mark.parametrize("asked", ["--version", "--help"])
+def test_a_start_of_the_cli_loads_no_engine_and_no_query_compiler(asked):
+    """Every command pays for what a start loads; `test_cli_startup_budget.py`
+    counts modules, and the count passes on one Python and fails on another."""
+    script = (
+        "import sys\nfrom pyrite.cli import main\nsys.argv = ['pyrite', sys.argv[1]]\n"
+        "try:\n    main()\nexcept SystemExit:\n    pass\n"
+        "print('\\nLOADED', *(m for m in sys.modules if m.startswith(('pyrite.engine', 'pyrite.protocols'))))"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", script, asked], capture_output=True, text=True, timeout=60
+    )
+    assert done.stdout.splitlines()[-1].split() == ["LOADED"], done.stderr
