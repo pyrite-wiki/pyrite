@@ -739,7 +739,7 @@ def register_browse_commands(app: typer.Typer) -> None:
         Add a link with `pyrite link` or `pyrite create --link`.
         """
         with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
-            from ..exceptions import PyriteError
+            from ..exceptions import EngineUnsupportedError, PyriteError
             from ..services.graph_service import GraphService
             from ..utils.errors import cli_error_from
 
@@ -755,9 +755,12 @@ def register_browse_commands(app: typer.Typer) -> None:
                     entry_id, kb_name, readable_kbs=UNSCOPED, link_origin=origin or "wikilink"
                 )
                 if origin is None:  # ADR-0056 D19: say so where the default will change it
-                    every = graph_svc.get_backlinks(
-                        entry_id, kb_name, readable_kbs=UNSCOPED, link_origin="all"
-                    )
+                    try:
+                        every = graph_svc.get_backlinks(
+                            entry_id, kb_name, readable_kbs=UNSCOPED, link_origin="all"
+                        )
+                    except EngineUnsupportedError:  # no such edges there, so no change to tell of
+                        every = links
                     if more := len(every) - len(links):
                         typer.echo(
                             f"Warning: {more} more refer to this entry by a field, a parent or a "

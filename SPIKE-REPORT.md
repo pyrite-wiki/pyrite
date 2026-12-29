@@ -2,7 +2,7 @@
 
 Experimental, not for merge. Branch `feature/experimental-pyrite-engine-rewrite-spike`, from
 `origin/dev` at `06f7bef`. Working notes are in `SPIKE.md` (state, decisions S1 to S23) and
-`LESSONS.md` (L1 to L40).
+`LESSONS.md` (L1 to L41).
 
 ## What was learned, in one page
 
@@ -108,14 +108,15 @@ git clone -b feature/experimental-pyrite-engine-rewrite-spike https://github.com
 python3 -m venv .venv && .venv/bin/pip install -e ".[all,dev]" $(printf -- '-e %s ' extensions/*/)
 ```
 
-A KB with dates and money in it, asked through protocols:
+A KB with dates and money in it, asked through protocols (no embeddings: they take minutes and
+nothing here needs them):
 
 ```bash
 export PYRITE_DATA_DIR=/tmp/spike-data; .venv/bin/python spike/bench.py make /tmp/spike-kb 500
 ```
 
 ```bash
-.venv/bin/pyrite kb add /tmp/spike-kb/slots --name demo && .venv/bin/pyrite index sync
+.venv/bin/pyrite kb add /tmp/spike-kb/slots/bench --name demo && .venv/bin/pyrite index sync --no-embed
 ```
 
 ```bash
@@ -129,7 +130,7 @@ export PYRITE_DATA_DIR=/tmp/spike-data; .venv/bin/python spike/bench.py make /tm
 The engine with nothing around it, one JSON request a line:
 
 ```bash
-echo '{"op":"index.query","caller":{"grants":null},"params":{"where":"statusable.open","limit":2}}' | .venv/bin/python -m pyrite.engine /tmp/spike-kb
+echo '{"op":"index.query","caller":{"grants":null},"params":{"where":"statusable.open","limit":2}}' | .venv/bin/python -m pyrite.engine /tmp/spike-kb/slots
 ```
 
 Pyrite's own commands on the interface, on either engine (`fes` needs a fes2 build, next):
@@ -143,7 +144,7 @@ git clone https://github.com/markramm/fes2 && (cd fes2 && cargo build --release 
 ```
 
 ```bash
-PYRITE_ENGINE=fes PYRITE_FES=$PWD/fes2/target/release/fes .venv/bin/pyrite search gardens --mode keyword
+PYRITE_ENGINE=fes PYRITE_FES=$PWD/fes2/target/release/fes .venv/bin/pyrite search garden --mode keyword --limit 2 --fields id,title
 ```
 
 The scoreboard:
@@ -507,6 +508,8 @@ Keep the picture. Change these:
 - **The fresh reviewer and the vector author.** People who had not seen the reasoning found more per
   hour than anything else: 18 failures in the first run of the vectors, and 32 faults
   in the review, with every vector green (L34).
+- **Following my own instructions from a clean clone.** Four faults in six commands, one of them in
+  the code: a search with no KB named answered "nothing" on the interface (L41).
 - **State files.** The session was cut by context limits several times. `SPIKE.md`, `LESSONS.md` and
   the log were enough each time.
 - **Two engines on one set of vectors**, from the start and not at the end.

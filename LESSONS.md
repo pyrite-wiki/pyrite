@@ -471,3 +471,13 @@ need not part.
 so it fell back to text, where "5" is above "1e9". A fallback from a typed comparison to an untyped
 one gives a plausible answer to another question. It is refused now, for `<` and `>`; `=` on text that
 happens to be digits is still text.
+
+## L41. The instructions were the last test, and the only one done by hand
+
+Every test green, both suites of vectors green, and the report's six commands from a clean clone failed
+four times: two paths were wrong, the index spent minutes on embeddings nobody asked for, and
+`search` with no KB answered "nothing" on the interface. That last one was a fault in the code. All
+tests of the surface put their KBs in the configuration; a person types `pyrite kb add`, which writes
+the registry in the index, and the engine was never told of it. An engine that is given too few KBs
+cannot know it, so nothing complained: the caller of `open_engine` has to be right. Run the
+instructions at the first milestone, as a stranger would, not after the last.

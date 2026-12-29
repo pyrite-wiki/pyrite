@@ -29,7 +29,7 @@ checkout. They are installed now and stay on.
 | 5a | An extension on the interface alone | done: `social`, the one most tied to the database | `extensions/social/.../on_engine.py`, equal to the original over 4 grant sets |
 | 5b | Core surfaces on the interface alone | CLI: 13 commands; MCP: 10 core read tools (`orient` among them) for every caller; REST: 17 read requests, in a test only. Bodies unchanged, on either engine | `PYRITE_ENGINE=native` or `fes`; `pyrite/engine/surface.py`, `tests/engine/test_surface.py`, `test_mcp_on_the_line.py`, `test_rest_on_the_line.py`; L19, L30 |
 | 6 | ADR-0060 questions 6 to 10 | evidence for all five | S13, S14, S16, `tests/engine/test_host.py`, `test_plugin_state.py`, L12, L13 |
-| - | Measurements; invariant tests; two fresh reviews (32 findings: fixed, in "Known limits", or withheld) | done | "Measurements" and "What fails when ..." below; L34 to L40 |
+| - | Measurements; invariant tests; two fresh reviews (32 findings: fixed, in "Known limits", or withheld) | done | "Measurements" and "What fails when ..." below; L34 to L41 |
 | - | Report | `SPIKE-REPORT.md`; the last numbers are being taken | |
 
 **Try it:** `echo '{"op":"kb.list","caller":{"grants":null}}' | .venv/bin/python -m pyrite.engine <folder of KBs>`
@@ -297,7 +297,7 @@ No behaviour a test pins has been replaced. Classifications added, as those test
 | `test_cli_numeric_options_declare_a_range.py` | `backlinks --origin` is text | a choice |
 | `test_corrupt_index_refusal.py` | the two places a plugin's own table file is opened | not the index |
 | `test_index_schema_drift.py` | a plugin's SQL refused, and the other engine's socket; `_db_search` is now `_classified` (a search and its total share it) | not faults of the index |
-| `test_requested_effect_exit_code.py` | `protocol show`, `collections entries` are read-only | new commands |
+| `test_requested_effect_exit_code.py` | `protocol show`, `collections entries` are read-only; `backlinks` answers though its warning cannot | new commands; an engine without derived edges |
 | `characterization/goldens`, MCP schema snapshots | new options, one new code each; `bindings` in `kb_schema` and `kb_orient` | additions only |
 
 ## Security

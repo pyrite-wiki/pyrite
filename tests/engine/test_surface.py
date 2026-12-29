@@ -13,7 +13,7 @@ import re
 import pytest
 
 from pyrite.config import KBConfig
-from pyrite.engine.surface import VARIABLE
+from pyrite.engine.surface import VARIABLE, EngineService, absent
 from tests._world import build_world
 
 KB = """name: k
@@ -148,6 +148,64 @@ def test_what_the_interface_has_no_word_for_is_refused_by_name(tmp_path, monkeyp
             (done.output + str(done.exception)).split()
         )
         assert "INTERNAL_ERROR" not in done.output
+        if args[:2] in (["tags", "-k"], ["search", "x"]):
+            assert json.loads(done.stdout.splitlines()[0])["error_code"] == "ENGINE_UNSUPPORTED"
         assert (root / "a.md").read_bytes() == note
     finally:
         world.close()
+
+
+@pytest.mark.parametrize(
+    "asked",
+    ["search gardens --mode keyword", "list-entries", "tags", "timeline", "recent", "get a"],
+)
+def test_a_kb_only_the_registry_knows_is_read_when_no_kb_is_named(tmp_path, monkeypatch, asked):
+    """`kb add` writes the registry and not config.yaml. Found by following the
+    report's own instructions: a search answered that there was nothing."""
+    root = tmp_path / "k"
+    root.mkdir()
+    (root / "kb.yaml").write_text(KB)
+    (root / "a.md").write_text(
+        "---\nid: a\ntype: event\ntitle: A\ndate: 2024-01-02\ntags: [t]\n---\n\ngardens\n"
+    )
+    world = build_world(tmp_path, kbs=[], settings={"auto_embed": False}, rest=False)
+    try:
+        monkeypatch.delenv(VARIABLE, raising=False)
+        for line in (["kb", "add", str(root), "--name", "k"], ["index", "sync", "--no-embed"]):
+            assert world.cli(*line).exit_code == 0
+        services = world.cli(*asked.split())
+        monkeypatch.setenv(VARIABLE, "native")
+        line = world.cli(*asked.split())
+    finally:
+        world.close()
+    said = [plain(json.loads(done.stdout), root) for done in (services, line)]
+    assert said[0] == said[1]
+    assert '"a"' in json.dumps(said[0]) or '"t"' in json.dumps(said[0])
+
+
+def test_an_engine_without_derived_edges_still_answers_backlinks(tmp_path, monkeypatch):
+    """The word about the coming default asks for every edge. An engine that
+    refuses that question has not refused the one the caller asked."""
+    root = tmp_path / "k"
+    root.mkdir()
+    (root / "kb.yaml").write_text(KB)
+    for name, body in (("a", "x"), ("b", "see [[a]]")):
+        (root / f"{name}.md").write_text(
+            f"---\nid: {name}\ntype: note\ntitle: {name}\n---\n{body}\n"
+        )
+    asked = EngineService.get_backlinks
+
+    def without(self, *args, link_origin="wikilink", **more):
+        if link_origin == "all":
+            raise absent("all")
+        return asked(self, *args, link_origin=link_origin, **more)
+
+    monkeypatch.setattr(EngineService, "get_backlinks", without)
+    monkeypatch.setenv(VARIABLE, "native")
+    kbs = [KBConfig(name="k", path=root, kb_type="generic")]
+    world = build_world(tmp_path, kbs=kbs, settings={"auto_embed": False}, rest=False)
+    try:
+        done = world.cli("backlinks", "a", "-k", "k")
+    finally:
+        world.close()
+    assert [e["id"] for e in json.loads(done.stdout)["entries"]] == ["b"], done.output

@@ -11,13 +11,20 @@ from __future__ import annotations
 from typing import Any
 
 from ..engine.host import model
-from ..engine.surface import EngineService
+from ..engine.surface import EngineService, open_engine
 from ..exceptions import EntryNotFoundError
 from ..schema.provenance import relation_warning
 from .kb_service import KBService, _norm_relation, _same_target, check_link_spec
 
 
 class ServiceOnEngine(EngineService):
+    @classmethod
+    def opened(cls, config: Any, db: Any) -> ServiceOnEngine:
+        """Over the KBs of ``config`` and those only the registry in ``db`` knows:
+        `kb add` writes there, and an engine cannot tell it was given too few."""
+        db.merge_registered_kbs(config)
+        return cls(open_engine(config, db), config)
+
     orient = KBService.orient
     _orient_detail = KBService.__dict__["_orient_detail"]
     _operational_contracts = KBService.__dict__["_operational_contracts"]

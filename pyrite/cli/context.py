@@ -198,7 +198,7 @@ def cli_context(
     config, db, svc = _init_base(kbs, output_format, require_folder)
     try:
         if on_engine():
-            with _on_engine(config, db) as (no_db, engine_service):
+            with _on_engine(config, db, output_format) as (no_db, engine_service):
                 yield config, no_db, engine_service
         else:
             yield config, db, svc
@@ -207,21 +207,29 @@ def cli_context(
 
 
 def engine_service(config: PyriteConfig, db: PyriteDB) -> Any:
-    from ..engine.surface import open_engine
     from ..services.on_engine import ServiceOnEngine
 
-    return ServiceOnEngine(open_engine(config, db), config)
+    return ServiceOnEngine.opened(config, db)
 
 
 @contextmanager
-def _on_engine(config: PyriteConfig, db: PyriteDB) -> Generator[tuple[Any, Any], None, None]:
+def _on_engine(
+    config: PyriteConfig, db: PyriteDB, output_format: str | None
+) -> Generator[tuple[Any, Any], None, None]:
     """The command's ``db`` and ``svc`` when ``PYRITE_ENGINE`` is set: no
-    database, and a service that speaks the engine interface (experimental)."""
+    database, and a service that speaks the engine interface (experimental).
+    What the engine cannot answer is printed as any refusal is."""
     from ..engine.surface import NoDatabase
+    from ..exceptions import EngineUnsupportedError
+    from ..utils.errors import cli_error_from
 
     service = engine_service(config, db)
     try:
         yield NoDatabase(), service
+    except EngineUnsupportedError as exc:
+        if output_format is None:
+            raise
+        cli_error_from(exc, output_format)
     finally:
         service.close()
 
