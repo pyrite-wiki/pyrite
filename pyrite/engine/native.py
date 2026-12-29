@@ -515,7 +515,7 @@ class NativeEngine:
         scope = {"readable_kbs": readable, "link_origin": p["origin"]}
         if p["direction"] in ("out", "both"):
             rows = self._db.get_outlinks(p["id"], p["kb"], **scope)
-            out["out"] = [to_link(r) for r in rows]
+            out["out"] = [to_link(_reference(r, p["kb"], readable)) for r in rows]
         if p["direction"] in ("in", "both"):
             rows = self._db.get_backlinks(p["id"], p["kb"], **scope)
             out["in"] = [to_link(r) for r in rows]
@@ -565,6 +565,15 @@ class NativeEngine:
         config.refuse_writes()
         self._get(p["id"], p["kb"])
         return {"record": self._append(config, p["id"], p["record"]), "warnings": []}
+
+
+def _reference(row: dict[str, Any], kb: str, readable: Any) -> dict[str, Any]:
+    """The far end of a derived edge of ``kb``. One out of the caller's reach is
+    the text of its field, as one that no KB has is (ADR-0059)."""
+    at = row["kb_name"]
+    if row.get("origin", "wikilink") == "wikilink" or readable is None or at in readable:
+        return row
+    return {**row, "kb_name": kb, "id": f"{at}:{row['id']}", "resolved_in_kbs": []}
 
 
 def _kind_of(root: Path) -> str:

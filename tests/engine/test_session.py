@@ -6,7 +6,9 @@ import json
 
 import pytest
 
+from pyrite.config import KBConfig
 from pyrite.engine import OPERATIONS, Caller, Session
+from pyrite.engine.native import NativeEngine
 from pyrite.engine.wire import answer
 from pyrite.exceptions import (
     ConflictError,
@@ -16,7 +18,8 @@ from pyrite.exceptions import (
     KBNotFoundError,
     PyriteError,
 )
-from tests.engine.conftest import WRITE
+from tests._world import build_world
+from tests.engine.conftest import READ, WRITE, write
 
 #: One valid request per operation, for the walks below.
 REQUESTS = {
@@ -181,3 +184,19 @@ def test_a_fault_of_the_engines_own_is_one_failed_request():
 
     said = answer(Broken(), {"op": "kb.list", "params": {}, "caller": {"grants": None}})
     assert (said["ok"], said["exit"], said["error_code"]) == (False, 1, "INTERNAL_ERROR"), said
+
+
+def test_a_reference_out_of_reach_is_the_text_of_its_field(tmp_path, kbs):
+    """One answer whether or not a KB has the name (ADR-0059)."""
+    write(kbs["open"], "ref", "deal", buyer="secret:s1", seller="[[secret:s1]]")
+    said = []
+    for names in (["open", "secret"], ["open"]):
+        config = [KBConfig(name=n, path=kbs[n]) for n in names]
+        settings = {"auto_embed": False}
+        made = build_world(tmp_path / str(len(names)), kbs=config, settings=settings, rest=False)
+        peer = Session(NativeEngine(made.config, made.db), Caller(grants={"open": READ}))
+        said.append(peer.call("index.links", kb="open", id="ref", origin="all")["out"])
+        made.close()
+    assert said[0] == said[1]
+    assert not any(link["resolved"] for link in said[0])
+    assert {(link["kb"], link["id"]) for link in said[0]} == {("open", "secret:s1")}
