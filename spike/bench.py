@@ -170,12 +170,16 @@ def _on_postgres(url: str, sent: list, seconds: dict, times: int) -> dict:
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
-    from pyrite.storage.backends.postgres_backend import PostgresBackend, ensure_schema
+    from pyrite.storage.backends.postgres_backend import (
+        PostgresBackend,
+        ensure_schema,
+        postgres_url,
+    )
     from pyrite.storage.models import KB, Base
 
     with psycopg2.connect(url) as conn, conn.cursor() as cur:
         cur.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public; CREATE EXTENSION vector")
-    engine = create_engine(url)
+    engine = create_engine(postgres_url(url))
     Base.metadata.create_all(engine)
     ensure_schema(engine)
     session = sessionmaker(bind=engine)()
@@ -222,7 +226,7 @@ def _asked(svc, search, backend=None) -> dict:
             return svc.protocol_query(where, agg, kb_name="bench")
         from pyrite.protocols.query import ProtocolQuery
 
-        return ProtocolQuery.parse(where, agg)
+        return ProtocolQuery.parse(where, agg, now="2026-01-01T00:00:00")
 
     at = backend or svc
 
