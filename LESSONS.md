@@ -298,3 +298,15 @@ spike. Worth taking to `dev` by itself.
 The same agent found that `sort: date` and `sort: importance` were ordered by update time, with no
 word of it. A saved view on `dev` that says `sort: date` has the same fault: `collection_query`
 allows the column and the backend's own list does not. Fixed here, with a vector.
+
+## L29. The ends of an edge were the missing piece, and grouping showed why
+
+`connective.from` and `connective.to` (one entry's asserted edge, `=` and `in`, and as group keys)
+answer three of the gaps in L25 and L27 at once: payments by who paid, "which edges" and not only
+"which entries", and links of many entries in one call. software-kb's grouped backlog went from
+877 ms to 38 (today's tool: 62) by asking once for all edges, grouped by both ends.
+
+It needed a rule ADR-0056 does not state: **the group keys of one protocol are read from one row,
+and from the row the clauses on that protocol chose**. Before, `count(*) by quantifiable.unit where
+quantifiable.unit = USD` also counted the entry's EUR amount, because the clause picked entries and
+the group read all their rows. `by from, to` gave every pair of a payer with a payee.

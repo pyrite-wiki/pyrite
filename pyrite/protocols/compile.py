@@ -526,31 +526,57 @@ class Compiler:
             return f"(NULLIF({e}.metadata, '')::jsonb ->> {self.params.bind(name)})"
         return f"json_extract({e}.metadata, {self.params.bind(f'$.{chr(34)}{name}{chr(34)}')})"
 
-    def group(
-        self, clause: dict[str, Any], path: str, number: int, joined: Protocol | None
-    ) -> tuple[list[str], str]:
-        """``(joins, key)`` for one ``by`` path. An entry with several values
-        (tags, a list, two dates) is counted once in each of their groups."""
+    def key(self, clause: dict[str, Any], protocol: Protocol, rest: str, row: str) -> str:
+        """An attribute of the protocol's row ``row``, to group by."""
+        attribute = protocol.attributes.get(rest)
+        if attribute is None or (protocol.name == "quantifiable" and rest == "value"):
+            raise _fault(clause, self._unknown(protocol, rest))
+        column = f"{row}.{attribute.column}"
+        if attribute.type == KEY:  # an entry's whole name, as a clause takes it
+            return f"({column}_kb || ':' || {column}_id)"
+        if protocol.name == "temporal" and rest in ("year", "month"):
+            return f"substr({row}.start_at, 1, {4 if rest == 'year' else 7})"
+        if protocol.name == "statusable" and rest == "status" and self.context.done_keys:
+            return self._effective(row, "entry_id", column)
+        return column
+
+    def group_rows(
+        self,
+        clause: dict[str, Any],
+        protocol: Protocol,
+        rests: list[str],
+        number: int,
+        tree: list[dict[str, Any]],
+    ) -> tuple[str, list[str]]:
+        """``(join, keys)`` for the ``by`` paths of one protocol: they are read
+        from one row, and from the row the clauses on that protocol are about."""
         e, g = self.context.alias, f"g{number}"
-        protocol, rest = protocol_of(path)
-        if protocol is not None:
-            attribute = protocol.attributes.get(rest)
-            if attribute is None or (protocol.name == "quantifiable" and rest == "value"):
-                raise _fault(clause, self._unknown(protocol, rest))
-            row = "a" if joined is protocol else "p"
-            key = f"{row}.{attribute.column}"
-            if attribute.type == KEY:  # an entry's whole name, as a clause takes it
-                key = f"({row}.{attribute.column}_kb || ':' || {row}.{attribute.column}_id)"
-            if protocol.name == "temporal" and rest in ("year", "month"):
-                key = f"substr({row}.start_at, 1, {4 if rest == 'year' else 7})"
-            if joined is protocol:
-                return [], key
-            table = EDGES if protocol.name == "connective" else protocol.table
-            only = " WHERE p.role = 'span'" if protocol.name == "temporal" else ""
-            rows = f"(SELECT DISTINCT p.entry_id, p.kb_name, {key} AS k FROM {table} p{only})"
-            return [
-                f"LEFT JOIN {rows} {g} ON {g}.entry_id = {e}.id AND {g}.kb_name = {e}.kb_name"
-            ], f"{g}.k"
+        keys = [self.key(clause, protocol, rest, "p") for rest in rests]
+        chosen = ["p.role = 'span'"] if protocol.name == "temporal" else []
+        for at, one in enumerate(tree):
+            same, rest = protocol_of(one["path"])
+            about_the_entry = at in self.context.reach or (
+                not rest
+                and (
+                    one["op"] == "unassigned"
+                    or (protocol.name == "connective" and one["op"] in protocol.predicates)
+                )
+            )
+            if same is protocol and not about_the_entry and rest != "due":
+                chosen.append(self._row_test(one, protocol, rest, "p", at))
+        only = f" WHERE {' AND '.join(f'({c})' for c in chosen)}" if chosen else ""
+        named = ", ".join(f"{key} AS k{i}" for i, key in enumerate(keys))
+        table = EDGES if protocol.name == "connective" else protocol.table
+        rows = f"(SELECT DISTINCT p.entry_id, p.kb_name, {named} FROM {table} p{only})"
+        return (
+            f"LEFT JOIN {rows} {g} ON {g}.entry_id = {e}.id AND {g}.kb_name = {e}.kb_name",
+            [f"{g}.k{i}" for i in range(len(keys))],
+        )
+
+    def group(self, clause: dict[str, Any], path: str, number: int) -> tuple[list[str], str]:
+        """``(joins, key)`` for one ``by`` path that is a field. An entry with
+        several values (tags, a list) is counted once in each of their groups."""
+        e, g = self.context.alias, f"g{number}"
         name = path.removeprefix("metadata.")
         if name == "tags":
             return [
@@ -711,10 +737,21 @@ def aggregate_sql(
         joins.append(f"JOIN {protocol.table} a ON a.entry_id = e.id AND a.kb_name = e.kb_name")
     if shape.amounts:
         keys += ["a.unit", "a.kind", "a.scale", "a.summable"]
+    found: dict[str, str] = {}
     for number, path in enumerate(shape.by):
-        join, key = compiler.group(agg, path, number, protocol)
-        joins += join
-        keys.append(key)
+        of, rest_of = protocol_of(path)
+        if of is None:
+            join, found[path] = compiler.group(agg, path, number)
+            joins += join
+        elif of is protocol:
+            found[path] = compiler.key(agg, of, rest_of, "a")
+        elif path not in found:
+            paths = [other for other in shape.by if protocol_of(other)[0] is of]
+            rests = [protocol_of(other)[1] for other in paths]
+            one_join, several = compiler.group_rows(agg, of, rests, number, tree)
+            joins.append(one_join)
+            found.update(zip(paths, several, strict=True))
+    keys += [found[path] for path in shape.by]
     tests, mine = compiler.where(tree, joined=protocol.name if protocol else None)
     if protocol is not None and protocol.name == "temporal":
         mine.append("a.role = 'span'")

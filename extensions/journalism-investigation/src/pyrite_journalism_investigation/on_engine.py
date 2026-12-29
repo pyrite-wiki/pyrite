@@ -367,36 +367,32 @@ def _totals(
     index left groups out.
 
     One row a currency, and one with no currency that counts the payments the
-    sum left out. Types that spell their fields alike are one query. Rows are
-    added here only where the index cannot: across such queries, and across
-    two spellings of one reference (``acme``, ``[[acme]]``).
+    sum left out. A type may state more than one amount; the payment's is the
+    first it binds, so types that bind it alike are one query.
     """
     amounts = _bound(types, "quantifiable")
     alike = defaultdict(list)
-    for name, ends in _edges(types, PAYS).items():
-        value = amounts[name][0]["value"] if name in amounts else ""
-        alike[ends, value].append(name)
+    for name in _edges(types, PAYS):
+        alike[amounts[name][0]["value"] if name in amounts else ""].append(name)
+    mine, other = ("connective.from", "connective.to")[:: 1 if way == "outbound" else -1]
+    by = f" by {other}" if by_other else ""
     totals: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
     counts: dict[tuple[str, str], int] = defaultdict(int)
     truncated = False
-    for (ends, value), names in alike.items():
-        mine, other = ends if way == "outbound" else ends[::-1]
-        by = f" by {other}" if by_other else ""
-        # A payment with one end missing is no payment, here as in the paths.
-        written = {"path": other, "op": ">", "value": "", "text": True}
-        where = [_one_of("type", names), _refers(mine, [entity]), written, *when]
+    for value, names in alike.items():
+        where = [_one_of("type", names), _is("connective.relation", PAYS), _is(mine, entity), *when]
         counted = call.index.query(where=where, agg=f"count(*){by}", kb=kb)
         truncated = truncated or counted["truncated"]
         for group in counted["groups"]:
-            counts[_id(group["key"].get(other)), ""] += group["count"]
+            counts[_party(group["key"].get(other), kb), ""] += group["count"]
         if not value:
             continue
-        where.append({"path": "quantifiable.slot", "op": "=", "value": value})
+        where.append(_is("quantifiable.slot", value))
         summed = call.index.query(where=where, agg=f"sum(quantifiable.value){by}", kb=kb)
         truncated = truncated or summed["truncated"]
         for group in summed["groups"]:
             if group["value"] is not None:
-                party = _id(group["key"].get(other))
+                party = _party(group["key"].get(other), kb)
                 totals[party, group["unit"]] += Decimal(group["value"])
                 counts[party, group["unit"]] += group["count"]
                 counts[party, ""] -= group["count"]
@@ -497,10 +493,12 @@ def _with_members(
     call: Call, kb: str, types: dict[str, Any], organizations: Iterable[str]
 ) -> set[str]:
     found = set()
-    for name, (_, organization) in _edges(types, MEMBER).items():
-        for some in _batches(organizations):
-            for hit in _entries(call, kb, [name], [_refers(organization, some)]):
-                found.add(_id(hit["fields"].get(organization)))
+    names = sorted(_edges(types, MEMBER))
+    for some in _batches(organizations) if names else ():
+        where = [_one_of("type", names), _is("connective.relation", MEMBER)]
+        where.append(_one_of("connective.to", some))
+        counted = call.index.query(where=where, agg="count(*) by connective.to", kb=kb)
+        found |= {_party(group["key"]["connective.to"], kb) for group in counted["groups"]}
     return found
 
 
@@ -666,9 +664,13 @@ def _one_of(path: str, values: Iterable[str]) -> dict[str, Any]:
     return {"path": path, "op": "in", "args": list(values)}
 
 
-def _refers(field: str, ids: Iterable[str]) -> dict[str, Any]:
-    """``field`` names one of ``ids``, in either spelling a file uses."""
-    return _one_of(field, [spelled for i in ids for spelled in (i, f"[[{i}]]")])
+def _is(path: str, value: str) -> dict[str, Any]:
+    return {"path": path, "op": "=", "value": value}
+
+
+def _party(name: str | None, kb: str) -> str:
+    """An entry of ``kb`` by its id, one of another KB as ``kb:id``."""
+    return str(name or "").removeprefix(f"{kb}:")
 
 
 def _between(from_date: str, to_date: str) -> list[dict[str, Any]]:

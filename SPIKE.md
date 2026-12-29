@@ -25,10 +25,10 @@ checkout. They are installed now and stay on.
 | 1g | journalism and software-kb reads through protocols | done: software-kb 15 of 15 read tools; journalism 7 (sources, claims and evidence have no protocol that fits) | `extensions/{software-kb,journalism-investigation}/.../on_engine.py`, each compared with today's tools; L25, L27 |
 | 2 | Engine interface, native engine behind it | done, first version | `pyrite/engine/`, `tests/engine/` |
 | 3 | fes2 behind the same interface | done: 16 of 17 operations | `pyrite/engine/fes.py`, `tests/engine/test_fes.py`, `spike/fes-notes.md`; set `PYRITE_FES` to a fes2 binary; L26 |
-| 4 | Conformance: writes, protocol queries, refusals, authorization | done, 147 cases, both engines | `conformance/operations/`, `conformance/adapters/engine`, `side_by_side.py`; L24 |
+| 4 | Conformance: writes, protocol queries, refusals, authorization | done, 148 cases, both engines | `conformance/operations/`, `conformance/adapters/engine`, `side_by_side.py`; L24 |
 | 5a | An extension on the interface alone | done: `social`, the one most tied to the database | `extensions/social/.../on_engine.py`, equal to the original over 4 grant sets |
 | 5b | Core surfaces on the interface alone | CLI done: 12 commands, bodies unchanged, on either engine; MCP and REST not tried | `PYRITE_ENGINE=native` or `fes`; `pyrite/engine/surface.py`, `tests/engine/test_surface.py`; L19 |
-| 6 | ADR-0060 questions 6 to 10 | 7 to 10 built; 6 in progress | S13, S14, `tests/engine/test_host.py`, `test_plugin_state.py`, L12, L13 |
+| 6 | ADR-0060 questions 6 to 10 | evidence for all five | S13, S14, S16, `tests/engine/test_host.py`, `test_plugin_state.py`, L12, L13 |
 | - | Measurements, invariant tests, reviews, report | to do | |
 
 **Try it:** `echo '{"op":"kb.list","caller":{"grants":null}}' | .venv/bin/python -m pyrite.engine <folder of KBs>`
@@ -149,6 +149,21 @@ the engine, medium for a plugin.
 **S15. `social` is ported beside the original, not over it.** Its tests drive a fake database
 connection, so replacing it would mean rewriting them. The two are held to the same answers
 instead (`extensions/social/tests/test_social_on_engine.py`).
+
+**S16. The unscoped handles (ADR-0060 question 6): narrow `kb_service`, withdraw the rest.**
+Measured by running four extensions' own tests with `ctx.kb_service` replaced by the caller's
+session (`spike/narrow_kb_service.py`):
+
+| Handle | Uses in the five extensions | With the caller's session in its place |
+|---|---|---|
+| `ctx.kb_service`, its methods | create, update, get, on 37 handles | 804 of 804 tests pass |
+| `ctx.kb_service.db` and `.config` | 5 lines, one extension: "is this KB writable", "does this entry exist" | 15 tests fail when refused. Both questions are operations already: `kb.list` (`read_only`), `entry.get` |
+| `UNSCOPED` | 5 calls, all in extensions' CLI commands | not needed: the CLI's session is the operator's (`Caller.operator()`) |
+| `search_semantic` with no KB | none | withdraw |
+| `ctx.config`'s KB listing | 4 places, to choose a default KB | `kb.list`, which lists only what the caller may see. Today the first *configured* KB wins even when the caller cannot read it (L27) |
+
+So the ADR's recommendation holds, and can be stricter: narrow `kb_service` and take `.db` and
+`.config` off it. Those two are the whole leak. Reversal: cheap.
 
 ## Open questions for Mark
 

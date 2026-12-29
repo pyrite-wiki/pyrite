@@ -1,5 +1,5 @@
 {
-  "why": "`connective.from` and `connective.to` are the two ends of the edges an entry asserts: a payment is found by who paid, a stake by who holds it. The entry found is the one that says so, not either end.",
+  "why": "`connective.from` and `connective.to` are the two ends of the edges an entry asserts: a payment is found by who paid, a stake by who holds it. The entry found is the one that says so, not either end. A group is read from the same edge the clauses chose.",
   "fixture": "graph",
   "files": {
     "stakes/kb.yaml": [
@@ -85,6 +85,11 @@
       "op": "index.aggregate",
       "params": {"agg": "count(*) by connective.to", "where": "type = stake"},
       "expect": {"result": {"groups": {"$unordered": [{"key": {"connective.to": "stakes:mill"}, "value": 1}, {"key": {"connective.to": "stakes:shop"}, "value": 1}]}}}
+    },
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "count(*) by connective.from, connective.to", "where": "connective.relation = feeds", "kb": "stakes"},
+      "expect": {"result": {"groups": {"$exactly": [{"key": {"connective.from": "stakes:mill", "connective.to": "stakes:shop"}, "count": 1, "value": 1}]}}}
     }
   ]
 }

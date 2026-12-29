@@ -170,6 +170,40 @@ def test_walks(backend):
     assert found(backend, "connective.linked_from(d, relation=owned_by)") == {"c"}
 
 
+def test_a_group_is_of_the_row_the_clauses_chose(backend):
+    """`pair` has an amount in each of two units; `a` asserts two edges. The
+    keys of one group come from one row, and from the one the clause is about."""
+    two = world.schema(
+        {
+            "types": {
+                "pair": {
+                    "fields": {"fee": {"type": "number"}, "loan": {"type": "number"}},
+                    "slots": {
+                        "quantifiable": [
+                            {"value": "fee", "unit": {"const": "EUR"}},
+                            {"value": "loan", "unit": {"const": "USD"}, "kind": {"const": "loan"}},
+                        ]
+                    },
+                }
+            }
+        }
+    )
+    entry = {"id": "pair", "type": "pair", "fields": {"fee": 5000, "loan": 10}}
+    backend.upsert_entry(world.row(entry, kb_schema=two))
+    graph(backend, [("a", "owns", "b"), ("a", "funds", "c")], "a b c")
+
+    def keys(agg, where):
+        return [tuple(g["key"].values()) for g in total(backend, agg, where)]
+
+    by_amount = "count(*) by quantifiable.unit, quantifiable.slot"
+    assert keys(by_amount, "type = pair") == [("EUR", "fee"), ("USD", "loan")]
+    assert keys(by_amount, "quantifiable.unit = USD") == [("USD", "loan")]
+    ends = "count(*) by connective.from, connective.to"
+    assert keys(ends, "connective.relation = owns") == [("test:a", "test:b")]
+    assert found(backend, "connective.from = a and connective.to in ('test:c', b)") == {"a"}
+    assert found(backend, "connective.to = a") == set()
+
+
 def test_descendants_follow_every_spelling_of_a_part(backend):
     for name, parent in (("epic", None), ("story", "epic"), ("task", "story")):
         fields = {"parent": parent} if parent else {}

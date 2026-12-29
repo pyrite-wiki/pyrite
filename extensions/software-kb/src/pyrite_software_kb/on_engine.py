@@ -11,7 +11,7 @@ holds the two to the same answers and names each difference.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from functools import partial
 from typing import Any, ClassVar
 
@@ -312,8 +312,9 @@ def _by_status(call: Call, clause: dict[str, Any]) -> dict[str, int]:
 
 # -- edges ----------------------------------------------------------------------
 #
-# The algebra says which entries have an edge, never which edges they have, so
-# whatever needs to know both ends reads one entry's links at a time.
+# All edges of a few relations are one aggregate, grouped by both ends. Where
+# there are more than it answers (1,000), and for one entry's edges with their
+# order, each entry's own links are read.
 
 INVERSE = {
     "supersedes": "superseded_by",
@@ -331,17 +332,38 @@ def edges(call: Call, *relations: str) -> dict[Key, list[End]]:
     """Every edge that says one of ``relations`` or its inverse, from both ends,
     an entry's own before those that name it."""
     words = {*relations, *(INVERSE[r] for r in relations)}
+    said = [_in("connective.relation", sorted(words)), _is("connective.origin", "wikilink")]
+    ends = ("connective.from", "connective.relation", "connective.to")
+    answer = call.index.query(agg=f"count(*) by {', '.join(ends)}", where=said, archived=True)
+    if answer["truncated"]:
+        found = list(_edges_one_by_one(call, words))
+    else:
+        found = [
+            (_key(a), relation, _key(b))
+            for a, relation, b in (tuple(g["key"][e] for e in ends) for g in answer["groups"])
+        ]
+    known = entries(
+        call, {k for a, _, b in found for k in (a, b)}, {"title": "title", "type": "type"}
+    )
     mine, theirs = defaultdict(list), defaultdict(list)
-    columns = {"title": "title", "type": "type"}
-    for source in table(call, columns, [_in("connective.relation", sorted(words))]):
+    for here, relation, there in found:
+        a, b = (known.get(k) or {"title": None, "type": None} for k in (here, there))
+        mine[here].append((relation, there, b["title"], b["type"]))
+        theirs[there].append((INVERSE[relation], here, a["title"], a["type"]))
+    return {key: mine[key] + theirs[key] for key in {*mine, *theirs}}
+
+
+def _edges_one_by_one(call: Call, words: set[str]) -> Iterator[tuple[Key, str, Key]]:
+    for source in table(call, {}, [_in("connective.relation", sorted(words))]):
         here = (source["kb_name"], source["id"])
         for link in _links(call, here, "out")["out"]:
             if link["relation"] in words:
-                there = (link["kb"], link["id"])
-                mine[here].append((link["relation"], there, link["title"], link["type"]))
-                back = INVERSE[link["relation"]]
-                theirs[there].append((back, here, source["title"], source["type"]))
-    return {key: mine[key] + theirs[key] for key in {*mine, *theirs}}
+                yield here, link["relation"], (link["kb"], link["id"])
+
+
+def _key(name: str) -> Key:
+    kb, _, entry_id = name.partition(":")
+    return kb, entry_id
 
 
 def ends_of(call: Call, key: Key, relations: Mapping[str, Any]) -> list[End]:
