@@ -415,3 +415,16 @@ where the report is read, not only that there is one.
 The "behind its slots" notice was wrong at once on a new KB: rows came from single writes, and only
 a sync set the stamp. The first write of a type sets it now. Anything derived needs two tests: one
 that builds the index by single writes and one that builds it by a sync.
+
+## L37. A UNION ALL of two text types costs Postgres its statistics
+
+One question was slow on Postgres alone: payments by payer, 394 ms on 20,000 entries against
+SQLite's 26. The edge table is `link` UNION ALL `proto_edge`; `link` spells its ids `varchar`, my table
+spelled them `text COLLATE "C"`. The two are equal to every query, but the planner then keeps the
+union as an opaque subquery, guesses 2 rows where there are 3,000, and joins by looping: every row
+against every row. With the same spelling on both sides it is a hash join.
+
+L33's test watched SQLite only. `tests/backends/test_protocol_cost.py` does the same for Postgres:
+`EXPLAIN (ANALYZE)` on 1,000 entries and on 4,000, and the rows each plan touches may grow about four
+times. It fails on the old spelling and names the clause. ADR-0056 promises both databases; an
+operator's cost has to be tested on both.

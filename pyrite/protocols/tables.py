@@ -15,7 +15,7 @@ from ..exceptions import InvalidParameterError
 from .registry import DERIVED_TABLES, INT, PROTOCOLS, REAL, REPORT_COLUMNS, REPORTS, TEXT
 
 #: Raise when a table, a column or what a projection stores changes.
-LAYOUT = 2
+LAYOUT = 3
 STAMP = "proto_stamp"
 
 #: Which types a KB's stamp was computed for are the KB's, not the database's:
@@ -29,8 +29,12 @@ def _column(name: str, kind: str, dialect: str) -> str:
     if dialect == "postgresql":
         # Bytewise order: an interval's text sorts in time order only there.
         spelled = {TEXT: 'text COLLATE "C"', INT: "bigint", REAL: "double precision"}[kind]
-        if name.endswith(("_id", "_kb")):
-            spelled = "text"  # joined to `entry`'s columns, in their collation
+        # As `entry` and `link` spell them: Postgres keeps no statistics through
+        # a UNION ALL whose halves differ in type or collation, and loops.
+        if name.endswith(("_id", "_kb")) or name == "relation":
+            spelled = "varchar"
+        elif name == "origin":
+            spelled = "text"
     else:
         spelled = {TEXT: "TEXT", INT: "INTEGER", REAL: "REAL"}[kind]
     return f"{name} {spelled}"
@@ -45,8 +49,8 @@ def _create(table: str, dialect: str) -> list[str]:
     names, indexes = _TABLES[table]
     columns = ", ".join(_column(name, kind, dialect) for name, kind in names)
     out = [
-        f"CREATE TABLE IF NOT EXISTS {table} (entry_id text NOT NULL, kb_name text NOT NULL, "
-        f"{columns}, FOREIGN KEY (entry_id, kb_name) REFERENCES entry (id, kb_name) "
+        f"CREATE TABLE IF NOT EXISTS {table} (entry_id varchar NOT NULL, "
+        f"kb_name varchar NOT NULL, {columns}, FOREIGN KEY (entry_id, kb_name) REFERENCES entry (id, kb_name) "
         "ON DELETE CASCADE)",
         f"CREATE INDEX IF NOT EXISTS ix_{table}_entry ON {table} (entry_id, kb_name)",
     ]

@@ -102,25 +102,39 @@ def entries() -> list[dict]:
     return [*world.deals(120), *orgs, *jobs]
 
 
-def grown(folder, times: int) -> PyriteDB:
-    """The entries, and ``times`` copies of every row the index made of them."""
-    db = PyriteDB(folder / f"{times}.db")
-    db.register_kb("test", "generic", str(folder), "")
+def fill(backend) -> None:
     schema = KBSchema.from_dict({**world.SCHEMA, "types": {**world.SCHEMA["types"], **JOB}})
     for entry in entries():
-        db.backend.upsert_entry(world.row(entry, kb_schema=schema))
-    raw = db.session.connection().connection.driver_connection
-    raw.execute("PRAGMA foreign_keys = OFF")
-    copies = f"(WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < {times}) SELECT n FROM c)"
+        backend.upsert_entry(world.row(entry, kb_schema=schema))
+
+
+def copy_rows(execute, columns_of, first: int, last: int) -> None:
+    """Copies ``first`` to ``last`` of every row the index made of the entries."""
+    copies = (
+        f"(WITH RECURSIVE c(n) AS (SELECT {first} UNION ALL SELECT n + 1 FROM c "
+        f"WHERE n < {last}) SELECT n FROM c) AS copies"
+    )
     names = {"id", "entry_id", "source_id", "target_id"}
     for table in ("entry", "entry_tag", "link", *DERIVED_TABLES):
-        columns = [r[1] for r in raw.execute(f"PRAGMA table_info({table})")]
-        if table == "link":
-            columns.remove("id")
+        columns = [c for c in columns_of(table) if c != "id" or table == "entry"]
+        columns = [c for c in columns if c != "search_vector"]
         said = ", ".join(f"{c} || '~' || n" if c in names else c for c in columns)
-        raw.execute(
-            f"INSERT INTO {table} ({', '.join(columns)}) SELECT {said} FROM {table}, {copies}"
+        key = {"entry": "id", "link": "source_id"}.get(table, "entry_id")
+        execute(
+            f"INSERT INTO {table} ({', '.join(columns)}) SELECT {said} FROM {table}, {copies} "
+            f"WHERE {key} NOT LIKE '%~%'"
         )
+
+
+def grown(folder, times: int) -> PyriteDB:
+    db = PyriteDB(folder / f"{times}.db")
+    db.register_kb("test", "generic", str(folder), "")
+    fill(db.backend)
+    raw = db.session.connection().connection.driver_connection
+    raw.execute("PRAGMA foreign_keys = OFF")
+    copy_rows(
+        raw.execute, lambda t: [r[1] for r in raw.execute(f"PRAGMA table_info({t})")], 1, times
+    )
     raw.commit()
     return db
 
