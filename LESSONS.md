@@ -182,3 +182,31 @@ a hook or a validator there. That tripled the requests, and made every create im
 which cannot show a create without doing it. Now the host asks only when somebody is listening.
 What is left is real: a KB whose type has a hook or validator cannot be created in through fes2
 until it has `create --dry-run` that shows the file.
+
+## L21. "Nothing above the line touches the index" can be watched, not only read off imports
+
+Python announces every file it opens and every database it connects to (`sys.addaudithook`), and
+SQLite every statement. `tests/engine/test_invariants.py` runs 25 commands and fails when one of
+those comes with no engine on the stack. A plugin written to cheat is caught reading a file,
+writing one, connecting, and using a connection it kept. An import check sees none of that.
+
+It found one thing at once: **every command opens Pyrite's index before it does anything, also
+when the engine is fes2**, because the list of registered KBs is in it (`get_config_and_db`,
+`merge_registered_kbs`). That is state that cannot be rebuilt, kept in the store that can. ADR-0039
+(#1486) already decides that the registry is the operator's file; the engine line depends on it.
+
+## L22. Two columns of the index are not derived
+
+After a series of writes, a forced rebuild gives equal rows in every table, protocol tables
+included, but for `created_at` and `updated_at`: an entry whose file has neither gets the moment
+it is indexed. A rebuild makes every such entry new, and `recent` forgets its order. Known as
+#670 for `orient`; the rule "derived state is derived" is what it breaks.
+
+## L23. The CLI's own conformance adapter, on the line
+
+`PYRITE_ENGINE=native`, level L0+, no change to the adapter or a vector: 217 passed, the usual 9
+gaps, 3 real failures (`orient` twice, `ids pin` once: no operation, and `ids pin` writes files
+from above the line today). `PYRITE_ENGINE=fes`: 171 passed at first; six more once the stand-in
+listed links as a read does. What stays is 34 `meta` cases (fes2 rebuilds declared meta in a shape
+of its own, and the adapter says so rather than translate), the same three, and one title. fes2
+passes three id cases that Pyrite has on its gaps list (#2579).

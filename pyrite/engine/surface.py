@@ -132,6 +132,8 @@ class EngineService:
         answer = self.session.call("entry.get", kb=kb, id=entry_id, links=True)
         row = self._row(answer["entry"])
         row["outlinks"] = [_link_row(link) for link in answer["links"]["out"]]
+        if not answer["entry"].get("native"):
+            row["links"] = [_written(link) for link in answer["links"]["out"]]
         row["backlinks"] = [self._backlink_row(link) for link in answer["links"]["in"]]
         return row
 
@@ -443,6 +445,16 @@ def _link_row(link: Mapping[str, Any]) -> dict[str, Any]:
         "resolved": link["resolved"],
     }
     return row | (link.get("native") or {})
+
+
+def _written(link: Mapping[str, Any]) -> dict[str, Any]:
+    """One of an entry's ``links``: what a read lists, whichever way it was written."""
+    return {
+        "target_id": link["id"],
+        "target_kb": link["kb"],
+        "relation": link["relation"],
+        "note": link.get("note") or "",
+    }
 
 
 def _spread(row: dict[str, Any]) -> None:
