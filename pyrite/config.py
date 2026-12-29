@@ -1218,6 +1218,18 @@ def _refuse_unresolvable(path: Path) -> None:
         return
 
 
+def _path_in_config(value: Any, base_dir: Path | None) -> Path:
+    """A path ``config.yaml`` names, a relative one taken from ``base_dir``.
+
+    ``base_dir`` is the directory that holds the file, so one config names the
+    same folders wherever the command runs (#2495). ``~`` is expanded before
+    the join, which would otherwise keep it as a folder name. Without a base
+    (data that came from no file) the working directory decides.
+    """
+    path = Path(value).expanduser()
+    return path if base_dir is None else base_dir / path
+
+
 @dataclass
 class PyriteConfig:
     """
@@ -1716,14 +1728,15 @@ class PyriteConfig:
         return result
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "PyriteConfig":
-        """Create from dictionary (YAML loaded)."""
+    def from_dict(cls, data: dict[str, Any], base_dir: Path | None = None) -> "PyriteConfig":
+        """Create from dictionary (YAML loaded). ``base_dir`` is the directory
+        of the file it came from: see :func:`_path_in_config`."""
         knowledge_bases = []
         for kb_data in data.get("knowledge_bases", []):
             knowledge_bases.append(
                 KBConfig(
                     name=kb_data["name"],
-                    path=Path(kb_data["path"]),
+                    path=_path_in_config(kb_data["path"], base_dir),
                     kb_type=kb_data.get("kb_type", "generic"),
                     description=kb_data.get("description", ""),
                     read_only=kb_data.get("read_only", False),
@@ -1747,7 +1760,7 @@ class PyriteConfig:
             repositories.append(
                 Repository(
                     name=repo_data["name"],
-                    path=Path(repo_data["path"]),
+                    path=_path_in_config(repo_data["path"], base_dir),
                     remote=repo_data.get("remote"),
                     branch=repo_data.get("branch", "main"),
                     auto_sync=repo_data.get("auto_sync", True),
@@ -1763,7 +1776,7 @@ class PyriteConfig:
             subscriptions.append(
                 Subscription(
                     url=sub_data["url"],
-                    local_path=Path(sub_data["local_path"]),
+                    local_path=_path_in_config(sub_data["local_path"], base_dir),
                     auto_sync=sub_data.get("auto_sync", True),
                     sync_interval=sub_data.get("sync_interval", 3600),
                     repo=sub_data.get("repo"),
@@ -1810,7 +1823,7 @@ class PyriteConfig:
 
         settings_kwargs: dict[str, Any] = {}
         if settings_data.get("index_path"):
-            settings_kwargs["index_path"] = Path(settings_data["index_path"])
+            settings_kwargs["index_path"] = _path_in_config(settings_data["index_path"], base_dir)
         settings = Settings(
             **settings_kwargs,
             default_editor=settings_data.get("default_editor", os.environ.get("EDITOR", "vim")),
@@ -2285,7 +2298,7 @@ def load_config(*, create_dir: bool = True) -> PyriteConfig:
         ignored: list[str] = []
         if not trusted:
             data, ignored = _restrict_untrusted(data, config_file)
-        config = PyriteConfig.from_dict(data)
+        config = PyriteConfig.from_dict(data, base_dir=config_file.parent)
         if not trusted:
             root = config_file.parent.parent.resolve()
             config._confine_root = root

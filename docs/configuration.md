@@ -38,6 +38,12 @@ different directories, Pyrite prints a one-line warning to stderr once per
 process naming the directory `config.yaml` was read from and stating that
 `PYRITE_CONFIG_DIR` was ignored.
 
+**A relative path in `config.yaml` starts at the directory that holds the
+file**, wherever you run Pyrite: a KB's `path`, `settings.index_path`, a
+repository's `path` and a subscription's `local_path`. So a repo-local
+`.pyrite/config.yaml` names the checkout's `kb/` folder as `../kb`. A path typed
+on the command line starts at the working directory.
+
 **A repo-local `.pyrite/config.yaml` (3) is not trusted.** It may have come with
 a cloned or downloaded tree, so Pyrite reads only what stays inside that tree:
 `knowledge_bases` whose paths resolve inside it (keys `name`, `path`,
