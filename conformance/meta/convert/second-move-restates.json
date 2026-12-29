@@ -1,37 +1,33 @@
 {
-  "description": "steps has no closed split list, so an item's value_hash covers every key. An earlier move took steps[0].done out (r-1, hashed with owner still in the item); this move takes owner out, which changes the hash. value_hash stays as ADR-0055 defines it: the move restates r-1 under the new hash, superseding it (it then reads as history, never stale), before its own record (#2571 B3, maintainer option (b)).",
+  "description": "A mapping's value_hash covers every key (no split list), so moving one sub-key changes it. An earlier move took provenance.agent_confidence out (r-1, hashed with reviewer still in the mapping); this move takes reviewer out, which changes the hash. value_hash stays as ADR-0055 defines it: the move restates r-1 under the new hash, superseding it (it then reads as history, never stale), before its own record (#2571 B3, maintainer option (b)). A list's items never need this: a sub-key of one may be declared only on a split list, which the hash leaves out (3a.3, #3021).",
   "input": {
-    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsteps:\n  - id: s1\n    text: Measure\n    owner: ana\n---\nThe river rose.\n",
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nprovenance:\n  by: ana\n  reviewer: bo\n---\nThe river rose.\n",
     "declared": [
-      "steps[].done",
-      "steps[].owner"
+      "provenance.agent_confidence",
+      "provenance.reviewer"
     ],
-    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:steps\",\"note\":\"\",\"value_hash\":\"sha256:e6a357f8e9d6f481cb6588adcd66361eb6c1b193ed80feda9a53f0267f0ebabb\",\"data\":{\"source_key\":\"steps\",\"item_index\":0,\"item_id\":\"s1\",\"done\":true}}\n"
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:provenance\",\"note\":\"\",\"value_hash\":\"sha256:ae16e84edf9a85c87b697f1af5b4c39eb897d8cfc837f78eed2302f1194bfad4\",\"data\":{\"source_key\":\"provenance\",\"agent_confidence\":0.8}}\n"
   },
   "expected": {
-    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsteps:\n  - id: s1\n    text: Measure\n---\nThe river rose.\n",
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nprovenance:\n  by: ana\n---\nThe river rose.\n",
     "records": [
       {
         "kind": "verification",
-        "target": "field:steps",
-        "value_hash": "sha256:d3c72cb38974f9dec21ae9adcfae78dfac9a7adec4d1f55cb8325d5a9f6eb7ba",
+        "target": "field:provenance",
+        "value_hash": "sha256:c803b373db7c0b1fcc73367ef38cf71aefcfc186ec2d3a06d6606bd259553845",
         "supersedes": "r-1",
         "data": {
-          "source_key": "steps",
-          "item_index": 0,
-          "item_id": "s1",
-          "done": true
+          "source_key": "provenance",
+          "agent_confidence": 0.8
         }
       },
       {
         "kind": "verification",
-        "target": "field:steps",
-        "value_hash": "sha256:d3c72cb38974f9dec21ae9adcfae78dfac9a7adec4d1f55cb8325d5a9f6eb7ba",
+        "target": "field:provenance",
+        "value_hash": "sha256:c803b373db7c0b1fcc73367ef38cf71aefcfc186ec2d3a06d6606bd259553845",
         "data": {
-          "source_key": "steps",
-          "item_index": 0,
-          "item_id": "s1",
-          "owner": "ana"
+          "source_key": "provenance",
+          "reviewer": "bo"
         }
       }
     ],

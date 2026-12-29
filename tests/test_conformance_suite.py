@@ -888,7 +888,12 @@ def test_a_level_the_suite_does_not_run_is_a_usage_error(level, message):
         # A field name is any identifier, not only ASCII (the contract does not restrict it).
         ("provenance.confiança", None),
         ("título", None),
-        ("évaluation[].note", None),
+        # A list with no split list, never-meta or not (3a.3, #3021).
+        ("évaluation[].note", "not_on_split_list"),
+        ("steps[].done", "not_on_split_list"),
+        ("metadata.steps[].done", "not_on_split_list"),
+        ("steps[0].done", "indexed_path"),
+        ("steps", None),
         ("sources[].vérifié", "not_on_split_list"),
         ("2nd_pass", "unparsable"),
     ],
