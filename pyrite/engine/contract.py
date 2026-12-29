@@ -10,11 +10,13 @@ that ADR left out: ``kb``, because no caller can use an index without knowing
 which KBs, types and slots it has. There is no lock port: a write locks,
 checks, splices, publishes and indexes as one operation (SPIKE.md S1).
 
-What the lock is worth is the engine's to say, in ``locked``. Without one the
-file is still compared with what was read before it is replaced, but these are
-two steps: of two writers in the same instant both can be told they wrote, and
-one write is lost. Pyrite's own engine takes no lock in a KB outside a git work
-tree, so an ``if_hash`` and a claim there are as good as that and no better.
+An edit or a claim that changed the file says in ``locked`` whether it held a
+lock. Without one the file is still compared with what was read before it is
+replaced, but those are two steps: of two writers in the same instant both can
+be told that they wrote, and one write is lost. Pyrite's own engine takes no
+lock in a KB outside a git work tree, so an ``if_hash`` there is that good and
+no better, and a claim has one winner only among processes that share an index.
+A lock binds those who take it: an editor, or another engine, does not.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from ..exceptions import InvalidParameterError, PyriteError
+from ..exceptions import ConflictError, InvalidParameterError, PyriteError
 
 VERSION = "0"
 
@@ -178,9 +180,12 @@ OPERATIONS: dict[str, Operation] = _ops(
             "holder": Param("text", required=True),
             "from_status": Param("text", required=True),
             "to_status": Param("text", required=True),
+            "if_hash": _HASH,
+            "dry_run": _DRY,
         },
         ("entry", "changed", "warnings"),
-        "compare and set the holder; CONFLICT when someone else holds it",
+        "compare and set the holder; CONFLICT when someone else holds it, or the file's status "
+        "is another one (no status is `open`); what the holder has already is no change",
     ),
     Operation(
         "index.query",
@@ -373,6 +378,24 @@ def config_fault(config: Any) -> PyriteError | None:
     except PyriteError as exc:
         return exc
     return None
+
+
+def claims(p: Mapping[str, Any], fields: Mapping[str, Any], text_hash: str) -> bool:
+    """Whether the claim ``p`` changes a file with these fields. It refuses by
+    raising: who holds an entry, and its status, are the file's to say, for a
+    type that declares neither too. Any further rule is above the line."""
+    name, status = p["id"], fields.get("status")
+    status = "open" if status in (None, "") else str(status)
+    holder = str(fields.get("assignee") or "")
+    if p["if_hash"] not in (None, text_hash):
+        raise ConflictError(f"'{name}' changed: its content_hash is not the one given")
+    if holder not in ("", p["holder"]):
+        raise ConflictError(f"'{name}' is held by '{holder}'")
+    if holder and status == p["to_status"]:
+        return False
+    if status != p["from_status"]:
+        raise ConflictError(f"'{name}' is '{status}', not '{p['from_status']}'")
+    return True
 
 
 def _edit_fault(edit: Any) -> str | None:

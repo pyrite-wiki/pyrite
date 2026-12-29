@@ -34,11 +34,12 @@ from ..storage.errors import storage_error_from
 from ..storage.file_operations import Append, Remove, ReplaceBody, Set, Unset
 from ..storage.index import content_hash
 from ..storage.repository import KBRepository
+from ..utils.file_lock import NotInGitRepository, lock_dir_for
 from ..utils.frontmatter import Frontmatter, split_frontmatter
 from ..utils.json_utils import SafeEncoder
 from ..utils.kb_files import KBFiles
 from ..utils.yaml import load_yaml, read_kb_yaml
-from .contract import OPERATIONS, Caller, config_fault
+from .contract import OPERATIONS, Caller, claims, config_fault
 from .records import to_link, to_record, without_native
 
 _SORT = {
@@ -237,6 +238,12 @@ class NativeEngine:
                 out[key] = value
         return out
 
+    def _edited(self, result: Any, p: dict[str, Any]) -> dict[str, Any]:
+        out = self._written(result, p["kb"], p["dry_run"])
+        if result.changed and not p["dry_run"]:
+            out["locked"] = result.locked
+        return out
+
     def _entry_create(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
         spec = {**p["fields"], "entry_type": p["type"], "body": p["body"]}
         if p["id"]:
@@ -263,7 +270,7 @@ class NativeEngine:
             expected_hash=p["if_hash"],
             dry_run=p["dry_run"],
         )
-        return self._written(result, p["kb"], p["dry_run"])
+        return self._edited(result, p)
 
     def _guard(self, p: dict[str, Any]) -> None:
         held = self._get(p["id"], p["kb"]).get("content_hash")
@@ -292,14 +299,42 @@ class NativeEngine:
         }
 
     def _entry_claim(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
-        self._get(p["id"], p["kb"])
+        self._svc.require_kb(p["kb"]).refuse_writes()
+        row, held = self._get(p["id"], p["kb"]), self._read(p["id"], p["kb"])
+
+        def judge(raw: bytes) -> bool:
+            return claims(p, _written_fields(raw.decode()), content_hash(raw))
+
+        def write(dry_run: bool) -> dict[str, Any]:
+            result = self._svc._update(
+                p["id"],
+                p["kb"],
+                {"status": p["to_status"], "assignee": p["holder"]},
+                restrict=False,
+                precondition=lambda _entry, _path, raw: judge(raw),
+                dry_run=dry_run,
+            )
+            return self._edited(result, {**p, "dry_run": dry_run})
+
+        # The index row is a second mutex, for processes that share an index
+        # outside git. It has nothing to swap for a type that declares no status.
+        unswappable = row.get("status") is None and p["from_status"] != "open"
+        taken = not claims(p, held["fields"], held["content_hash"])
+        if p["dry_run"] or unswappable or taken:
+            return write(p["dry_run"])
         result = self._svc.claim_entry(
-            p["id"], p["kb"], p["holder"], from_status=p["from_status"], to_status=p["to_status"]
+            p["id"],
+            p["kb"],
+            p["holder"],
+            from_status=p["from_status"],
+            to_status=p["to_status"],
+            judge=judge,
         )
         if not result.get("claimed"):
+            write(dry_run=True)  # raises what is wrong with the claim itself
             raise ConflictError(str(result.get("error") or f"'{p['id']}' could not be claimed"))
-        entry = self._read(p["id"], p["kb"])
-        return {"entry": entry, "changed": True, "warnings": []}
+        out = {"entry": self._read(p["id"], p["kb"]), "changed": True, "warnings": []}
+        return {**out, "locked": _locks(row["file_path"])}
 
     # -- index ------------------------------------------------------------
 
@@ -474,6 +509,14 @@ def _frontmatter(text: str) -> tuple[dict[str, Any], str]:
     if not isinstance(split, Frontmatter):
         return {}, text
     return json.loads(json.dumps(load_yaml(split.text) or {}, cls=SafeEncoder)), split.body
+
+
+def _locks(path: str) -> bool:
+    """Whether a write of this file is made under a lock (``publish_entry_text``)."""
+    try:
+        return lock_dir_for(path) is not None
+    except NotInGitRepository:
+        return False
 
 
 def _written_fields(text: str) -> dict[str, Any]:

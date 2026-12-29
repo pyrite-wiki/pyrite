@@ -104,10 +104,6 @@ DECIDED_INSIDE: dict[Site, Entry] = {
         "one entry whole: the path the repository found, before and after it is parsed, so "
         "record and hash are of the same bytes; read through KBFiles.read_bytes",
     ),
-    ("pyrite/engine/native.py", "_kind_of"): (
-        {"KBFiles.read_bytes": 1},
-        "the `kb_type` of a KB opened by folder alone, read through KBFiles.read_bytes",
-    ),
     ("pyrite/engine/native.py", "NativeEngine._entry_scan"): (
         {"KBFiles.read_bytes": 1},
         "the engine's scan: names the repository listed, read through KBFiles.read_bytes",
@@ -841,7 +837,7 @@ LOCAL_ONLY: dict[Site, Entry] = {
 }
 
 SIZES = {
-    "DECIDED_INSIDE": 74,
+    "DECIDED_INSIDE": 73,
     "SAME_ANSWER": 26,
     "NOT_A_KB_FILE": 72,
     "LOCAL_ONLY": 7,

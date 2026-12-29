@@ -78,7 +78,7 @@ from ..schema.meta_fields import opted_in_at_all
 from ..schema.meta_ledger import JUDGING_KINDS
 from ..utils.frontmatter import Frontmatter, split_frontmatter
 from ..utils.yaml import load_yaml, read_kb_yaml
-from .contract import Caller, config_fault
+from .contract import Caller, claims, config_fault
 
 #: fes2 closes a connection it has not heard from for 60 s.
 IDLE_SECONDS = 45
@@ -109,7 +109,8 @@ SUPPORTS: dict[str, str] = {
     "when the file changes meanwhile",
     "entry.delete": "no warning about the links that are left, and a record of the delete stays in "
     "`.kb/meta/<id>.jsonl`",
-    "entry.claim": "a task only from open to claimed, and not a task that has children",
+    "entry.claim": "a task only from open to claimed, and not a task that has children; a "
+    "`dry_run` only of what is refused or changes nothing",
     "index.query": "keyword text over title, summary, tags, aliases and body, in plain words, "
     "phrases and one of AND, OR, NOT; `where` as far as fes2 can say it; not where more than "
     f"{MAX_LEFT_OUT} entries are archived and `archived` is not set",
@@ -123,6 +124,9 @@ SUPPORTS: dict[str, str] = {
     "meta.read": "not where the KB declares `meta_fields`: fes2 rebuilds meta in another shape",
     "meta.append": "records about the entry that need no `value_hash`",
 }
+
+
+_NO_PREVIEW = "its dry run of a change gives the changed lines and the new hash, not the entry"
 
 
 def unsupported(why: str) -> EngineUnsupportedError:
@@ -731,11 +735,12 @@ class FesEngine:
         asked["ops"] = [{op: _operand(op, name, value, row["body"])} for op, name, value in ops]
         done = self._write(caller, "patch", {**asked, "dry_run": p["dry_run"]})
         if p["dry_run"] and done["changed"]:
-            raise unsupported(
-                "its dry run of an edit gives the changed lines and the new hash, not the entry"
-            )
-        entry = _record(self._get(caller, p["kb"], p["id"]))
-        return {"entry": entry, "changed": bool(done["changed"]), "warnings": warnings}
+            raise unsupported(_NO_PREVIEW)
+        out = {"entry": _record(self._get(caller, p["kb"], p["id"])), "warnings": warnings}
+        # Its lock is on the KB, against other writers of its own only.
+        return {**out, "changed": bool(done["changed"])} | (
+            {"locked": True} if done["changed"] else {}
+        )
 
     def _ruled(self, kb: str, kind: str) -> bool:
         """Whether Pyrite judges changes to this type by rules fes2 does not have."""
@@ -752,20 +757,21 @@ class FesEngine:
         """fes2's compare-and-set of the whole file, on the file this read."""
         kb, holder = p["kb"], p["holder"]
         row = self._get(caller, kb, p["id"])
-        status, before = row["fields"].get("status"), str(row["fields"].get("assignee") or "")
-        if before != holder:
-            _may_hold(before, caller)
+        if not claims(p, row["fields"], row["content_hash"]):
+            return {"entry": _record(row), "changed": False, "warnings": []}
+        held = bool(row["fields"].get("assignee"))
+        if not held:
             _may_hold(holder, caller)
-        if status != p["from_status"] and not (status is None and p["from_status"] == "open"):
-            raise ConflictError(f"Entry '{p['id']}' is '{status}', not '{p['from_status']}'")
         if self._ruled(kb, row["entry_type"]):
-            if (p["from_status"], p["to_status"]) != ("open", "claimed") or before:
+            if (p["from_status"], p["to_status"]) != ("open", "claimed") or held:
                 raise unsupported("it does not keep a task's state machine")
             if self._derived(caller, [kb]):
                 raise unsupported("it does not know a task that its children have finished")
         after = row["fields"] | {"status": p["to_status"], "assignee": holder}
         warnings = self._judged(kb, row["entry_type"], row["fields"], after)
         self._stays(kb, row, after)
+        if p["dry_run"]:
+            raise unsupported(_NO_PREVIEW)
         ops = [
             {"Set": {"field": "status", "value": p["to_status"]}},
             {"Set": {"field": "assignee", "value": holder}},
@@ -773,7 +779,7 @@ class FesEngine:
         asked = {"kb": kb, "id": p["id"], "ops": ops, "expect_hash": row["content_hash"]}
         self._write(caller, "patch", asked)
         entry = _record(self._get(caller, kb, p["id"]))
-        return {"entry": entry, "changed": True, "warnings": warnings}
+        return {"entry": entry, "changed": True, "warnings": warnings, "locked": True}
 
     # -- index --------------------------------------------------------------
 

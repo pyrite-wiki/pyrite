@@ -5861,6 +5861,7 @@ class KBService:
         via: Sequence[str] = (),
         ops: Sequence[Any] = (),
         holder: str | None = None,
+        judge: Callable[[bytes], Any] | None = None,
     ) -> dict[str, Any]:
         """Claim an Assignable + Statusable entry: move it from ``from_status``
         to ``to_status`` under ``assignee``, for one caller at most.
@@ -5900,7 +5901,9 @@ class KBService:
         only that holder moves the claim on, so every check this claim
         passes (the index compare-and-set, the change set's read, the file
         write) also matches it, and a claim someone else took in between is
-        refused, naming them. A plain claim passes none.
+        refused, naming them. A plain claim passes none. ``judge`` is a
+        caller's own condition on the file's bytes, held as the status is: it
+        is asked first, and refuses by raising.
 
         Returns:
             Dict with claimed=True on success, or error details.
@@ -5908,7 +5911,7 @@ class KBService:
         refusal = self._refuse_claim_of_complete_task(entry_id, kb_name)
         if refusal:
             return refusal
-        check = self._claim_precondition(entry_id, kb_name, assignee, from_status, holder)
+        check = self._claim_precondition(entry_id, kb_name, assignee, from_status, holder, judge)
         change_set = getattr(self.db, "is_change_set", False)
         try:
             # A claim is a write: a file its declared type cannot load is
@@ -6029,10 +6032,11 @@ class KBService:
         assignee: str,
         from_status: str,
         holder: str | None = None,
+        judge: Callable[[bytes], Any] | None = None,
     ) -> _ClaimCheck:
         """What a claim requires of the file, as ``_update``'s precondition
         (``_ClaimCheck``)."""
-        return _ClaimCheck(self._index_mgr, entry_id, kb_name, assignee, from_status, holder)
+        return _ClaimCheck(self._index_mgr, entry_id, kb_name, assignee, from_status, holder, judge)
 
     def _claim_file(self, entry_id: str, kb_name: str) -> tuple[Path, bytes, Entry] | None:
         """The entry's file as a claim reads it: path, bytes and the entry
@@ -6914,8 +6918,10 @@ class _ClaimCheck:
         assignee: str,
         from_status: str,
         holder: str | None = None,
+        judge: Callable[[bytes], Any] | None = None,
     ):
         self._index_mgr = index_mgr
+        self._judge = judge
         self._entry_id = entry_id
         self._kb_name = kb_name
         self._assignee = assignee
@@ -6929,6 +6935,8 @@ class _ClaimCheck:
         self.current_holder = ""
 
     def __call__(self, entry: Entry, path: Path, raw: bytes) -> dict[str, Any]:
+        if self._judge is not None:
+            self._judge(raw)
         row = self._index_mgr.row_for(entry, self._kb_name, path, content_hash=content_hash(raw))
         file_holder = row.get("assignee") or ""
         try:
