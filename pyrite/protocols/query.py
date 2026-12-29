@@ -13,6 +13,7 @@ from typing import Any
 
 from . import graph
 from .compile import Context, Grouping, aggregate_sql, grouping, predicate, protocol_of
+from .registry import KEY
 from .relations import Relations
 from .where import aggregate, clauses
 
@@ -79,7 +80,16 @@ class ProtocolQuery:
         notes: list[str] = []
         for number, clause in enumerate(self.tree):
             protocol, rest = protocol_of(clause["path"])
-            if protocol is None or rest:
+            if protocol is None:
+                continue
+            if (end := protocol.attributes.get(rest)) is not None and end.type == KEY:
+                named = clause["value"] if clause["op"] == "=" else clause.get("args") or []
+                context.ends[number] = {
+                    key
+                    for text in ([named] if isinstance(named, str) else named)
+                    for key in graph.named_key(text, reader, kbs)
+                }
+            if rest:
                 continue
             if protocol.name == "connective" and clause["op"] in graph.WALKS:
                 context.reach[number], more = graph.traverse(clause, reader, self.relations, kbs)

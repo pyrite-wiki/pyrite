@@ -148,7 +148,7 @@ the engine, medium for a plugin.
 
 **S15. `social` is ported beside the original, not over it.** Its tests drive a fake database
 connection, so replacing it would mean rewriting them. The two are held to the same answers
-instead (`extensions/social/tests/test_on_engine.py`).
+instead (`extensions/social/tests/test_social_on_engine.py`).
 
 ## Open questions for Mark
 
@@ -170,7 +170,7 @@ No behaviour a test pins has been replaced. Classifications added, as those test
 | `test_kb_reads_are_one_function.py` | the engine's scan, read through `KBFiles` | a new reader; list size 68 to 71, with the two places a KB is opened by folder alone |
 | `test_server_paths_are_placed_by_one_constructor.py` | sites named `path` | clause paths and KB-relative paths; size 85 to 115. A clause's key is called `path`: a poor name in this repository |
 | `test_every_entry_point_passes_the_policy.py` | `Host.tool` reads a tool's handler | reached by no surface; access is asked of the caller's grants below the plugin (ADR-0059). ADR-0060 would make this the one chokepoint |
-| `experimental_surface.py` | `extensions/*/tests/test_on_engine.py` are security tests | they hold what each grant set may see |
+| `experimental_surface.py` | `extensions/*/tests/test_*_on_engine.py` are security tests | they hold what each grant set may see |
 | `test_create_refuses_managed_fields.py` | the native engine's create | the same pipeline |
 | `test_requested_effect_exit_code.py` | `protocol show`, `collections entries` are read-only | new commands |
 | `characterization/goldens`, MCP schema snapshots | new options, one new code each | additions only |

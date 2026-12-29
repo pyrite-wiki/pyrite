@@ -167,3 +167,17 @@ def test_no_driver_error_crosses(operator, engine):
     engine._db.execute_sql("DROP TABLE entry_tag")
     with pytest.raises(PyriteError):
         operator.call("index.query", tags=["x"])
+
+
+def test_a_fault_of_the_engines_own_is_one_failed_request():
+    """Before, it ended the process, and every request after it went unanswered."""
+
+    class Broken:
+        def kb_names(self):
+            return ["k"]
+
+        def __getattr__(self, name):
+            raise ZeroDivisionError("a fault of its own")
+
+    said = answer(Broken(), {"op": "kb.list", "params": {}, "caller": {"grants": None}})
+    assert (said["ok"], said["exit"], said["error_code"]) == (False, 3, "INTERNAL_ERROR"), said

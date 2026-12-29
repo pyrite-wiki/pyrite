@@ -4144,6 +4144,11 @@ agg    := fn "(" path ")" ["by" path ("," path)*]        fn: count, sum, avg, mi
 `pyrite protocol show NAME` prints a protocol's slots and what a clause may ask of it. There is no
 `or` and no `not`. Several `--where` are joined by `and`.
 
+`connective.from`, `.to`, `.relation` and `.origin` are about the edges an entry itself asserts, so
+`connective.from = acme and connective.relation = paid` finds the payments, not the payer. An end
+takes `=` or `in`, and an id or `kb:id`. `links_to`, `linked_from` and `reachable` find the entries
+at the ends.
+
 A listing or search answers as it does without clauses. When the clauses leave entries out for a
 reason the caller should know (a KB with no type bound to the protocol, a field nobody declares),
 `warnings` says so.

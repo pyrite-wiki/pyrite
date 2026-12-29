@@ -4,7 +4,7 @@ Everything here goes through the ``Call`` a plugin is handed: entries through
 ``call.session`` and ``call.index``, votes and the reputation log through
 ``call.state``. It imports nothing of Pyrite but ``pyrite.plugin_api``, so it
 runs on any engine. ``plugin.py`` is the same extension on the database;
-``tests/test_on_engine.py`` holds the two to the same answers.
+``tests/test_social_on_engine.py`` holds the two to the same answers.
 """
 
 from __future__ import annotations

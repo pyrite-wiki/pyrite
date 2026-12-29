@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 TEXT, INT, REAL = "text", "integer", "real"
+#: An entry's name in a clause; two columns, ``<column>_id`` and ``<column>_kb``.
+KEY = "entry"
 
 TIME_TYPES = frozenset({"date", "datetime", "text", "number"})
 TEXT_TYPES = frozenset({"text", "select"})
@@ -229,7 +231,11 @@ PROTOCOLS: dict[str, Protocol] = {
                 ("origin", TEXT),
                 ("field", TEXT),
             ),
-            attributes=_attrs("relation", "origin"),
+            attributes=_attrs(
+                "relation",
+                "origin",
+                **{"from": Attribute("source", KEY), "to": Attribute("target", KEY)},
+            ),
             operators=(
                 "links_to",
                 "linked_from",

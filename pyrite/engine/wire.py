@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 #: Exit codes: 1 refused, 2 the request itself is wrong, 3 the engine failed.
 _USAGE = {"INVALID_PARAMETER", "QUERY_CLAUSE", "QUERY_SYNTAX"}
-_FAILED = {"STORAGE_ERROR", "PLUGIN_ERROR", "INTERNAL"}
+_FAILED = {"STORAGE_ERROR", "PLUGIN_ERROR", "INTERNAL_ERROR"}
 
 
 def exit_code(error_code: str) -> int:
@@ -35,13 +35,14 @@ def exit_code(error_code: str) -> int:
     return 3 if error_code in _FAILED else 1
 
 
-def refusal(exc: PyriteError) -> dict[str, Any]:
+def refusal(exc: Exception) -> dict[str, Any]:
     """``exc`` in the one error envelope."""
+    code = getattr(exc, "error_code", "INTERNAL_ERROR")
     body: dict[str, Any] = {
         "ok": False,
-        "exit": exit_code(exc.error_code),
+        "exit": exit_code(code),
         "error": public_text(exc, log=logger),
-        "error_code": exc.error_code,
+        "error_code": code,
         "retryable": bool(getattr(exc, "retryable", False)),
         **refusal_fields(exc),
     }
@@ -60,7 +61,11 @@ def answer(engine: Engine, request: Any) -> dict[str, Any]:
                 raise InvalidParameterError(f"`{name}` is a JSON object")
         held = Caller.from_json(caller)
         result = Session(engine, held).call(str(request.get("op")), params or {})
-    except PyriteError as exc:
+        # The rule that keeps an engine replaceable: what crosses is JSON.
+        return {"ok": True, "result": json.loads(json.dumps(result)), "exit": 0}
+    except Exception as exc:
+        # A fault of the engine's own is one failed request, not the end of the
+        # process and of every request after it.
+        if not isinstance(exc, PyriteError):
+            logger.error("The engine failed", exc_info=exc)
         return refusal(exc)
-    # The rule that keeps an engine replaceable: what crosses is JSON.
-    return {"ok": True, "result": json.loads(json.dumps(result)), "exit": 0}

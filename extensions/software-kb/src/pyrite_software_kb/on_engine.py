@@ -4,7 +4,7 @@
 columns, in what order. One function runs all of them. What follows it is the
 part that stays code, each piece for the reason its docstring gives. Nothing
 here imports Pyrite beyond ``pyrite.plugin_api``, so it runs on any engine.
-``plugin.py`` is the same reads on the database; ``tests/test_on_engine.py``
+``plugin.py`` is the same reads on the database; ``tests/test_software_on_engine.py``
 holds the two to the same answers and names each difference.
 """
 

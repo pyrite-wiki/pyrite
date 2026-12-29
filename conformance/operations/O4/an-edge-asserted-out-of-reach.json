@@ -44,6 +44,18 @@
       "op": "index.query",
       "params": {"where": "connective.origin = relationship"},
       "expect": {"result": {"hits": {"$unordered": ["secret-stake"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.from = 'open:twin'"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$exactly": []}, "total": 0}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.from = 'open:twin'"},
+      "expect": {"result": {"hits": {"$unordered": ["secret-stake"], "$by": "id"}, "total": 1}}
     }
   ]
 }

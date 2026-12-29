@@ -12,7 +12,7 @@ finds its entries by what a type is bound to, not by its name:
 So a type this extension has never heard of joins by a ``slots:`` line in
 ``kb.yaml``. The extension's own types are bound the same way, as data, in
 ``get_type_metadata``: the only place here that names them. ``plugin.py`` is
-the same extension on the database; ``tests/test_on_engine.py`` holds the two
+the same extension on the database; ``tests/test_journalism_on_engine.py`` holds the two
 to the same answers.
 """
 

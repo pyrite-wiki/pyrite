@@ -16,7 +16,7 @@ from decimal import Decimal
 from typing import Any
 
 from ..exceptions import QueryClauseError
-from .registry import INT, PROTOCOLS, Attribute, Protocol
+from .registry import INT, KEY, PROTOCOLS, Attribute, Protocol
 from .relations import Relation, Relations
 from .tables import EDGES
 from .values import (
@@ -68,6 +68,8 @@ class Context:
     #: that entry's own keys, which it does not match.
     identifiers: dict[int, set[tuple[str, str]]] = field(default_factory=dict)
     itself: dict[int, set[Key]] = field(default_factory=dict)
+    #: ``{clause number: the entries it names}`` for a clause about an edge's end.
+    ends: dict[int, set[Key]] = field(default_factory=dict)
     #: Entries another half of a change set answers for.
     exclude: set[Key] = field(default_factory=set)
     done_keys: list[str] = field(default_factory=list)
@@ -444,22 +446,31 @@ class Compiler:
             raise _fault(
                 clause, f"`{clause['path']}` is too deep: write `{protocol.name}.<attribute>`"
             )
+        attribute = protocol.attributes.get(rest)
+        if attribute is not None and attribute.type == KEY:
+            if op not in ("=", "in"):
+                raise _fault(clause, f"`{clause['path']}` takes `=` or `in`, not `{op}`")
+            end = attribute.column
+            return self._keys(
+                self.context.ends.get(number, set()), f"{row}.{end}_id", f"{row}.{end}_kb"
+            )
         return self._attribute(clause, protocol, rest, row)
 
-    def _keys(self, keys: set[Key]) -> str:
+    def _keys(self, keys: set[Key], entry_id: str = "", kb: str = "") -> str:
         """The entries among ``keys``, as one bound JSON value: a reach can be
         larger than a database's limit on parameters."""
         import json
 
         e = self.context.alias
+        entry_id, kb = entry_id or f"{e}.id", kb or f"{e}.kb_name"
         bound = self.params.bind(json.dumps(sorted(keys)))
         if self.postgres:
             return (
                 f"EXISTS (SELECT 1 FROM jsonb_array_elements(CAST({bound} AS jsonb)) k "
-                f"WHERE k ->> 0 = {e}.id AND k ->> 1 = {e}.kb_name)"
+                f"WHERE k ->> 0 = {entry_id} AND k ->> 1 = {kb})"
             )
         return (
-            f"({e}.id, {e}.kb_name) IN (SELECT json_extract(value, '$[0]'), "
+            f"({entry_id}, {kb}) IN (SELECT json_extract(value, '$[0]'), "
             f"json_extract(value, '$[1]') FROM json_each({bound}))"
         )
 
@@ -528,6 +539,8 @@ class Compiler:
                 raise _fault(clause, self._unknown(protocol, rest))
             row = "a" if joined is protocol else "p"
             key = f"{row}.{attribute.column}"
+            if attribute.type == KEY:  # an entry's whole name, as a clause takes it
+                key = f"({row}.{attribute.column}_kb || ':' || {row}.{attribute.column}_id)"
             if protocol.name == "temporal" and rest in ("year", "month"):
                 key = f"substr({row}.start_at, 1, {4 if rest == 'year' else 7})"
             if joined is protocol:
