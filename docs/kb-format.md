@@ -356,3 +356,41 @@ pyrite kb meta inline -k my-kb
 The vectors are `conformance/meta/convert/` and `conformance/meta/inline/`.
 The report is the [KB meta conversion
 answer](json-contracts.md#kb-meta-conversion-answer).
+
+## `kb.yaml`: `slots`, conditional rules and saved views (experimental)
+
+`types.<name>.slots` says which field of the type plays which part of a protocol ([[adr-0056]]):
+
+```yaml
+types:
+  deal:
+    fields:
+      amount: {type: number}
+      currency: {type: text}
+      signed: {type: date}
+      buyer: {type: object-ref}
+      seller: {type: object-ref}
+    slots:
+      temporal: {start: signed}
+      quantifiable: {value: amount, unit: currency, kind: {const: payment}}
+      connective: {from: buyer, to: seller, relation: {const: paid}}
+```
+
+A slot takes a field's name, a list of names, or `{const: value}`. `temporal`, `statusable`,
+`assignable`, `prioritizable`, `locatable` and `parentable` bind their usual fields without being
+asked; naming a slot replaces that default. `pyrite protocol check -k KB` says which types satisfy
+what, and `pyrite schema validate` names a slot that points at no declared field.
+
+A `validation` rule may hold for some entries only:
+
+```yaml
+validation:
+  rules:
+    - {field: links, when: {type: zettel, zettel_type: hub}, min_items: 3}
+    - {field: stage, when: {type: zettel, zettel_type: fleeting}, required: true}
+    - {field: links, when: {type: zettel, zettel_type: permanent}, min_items: 1, severity: warning}
+```
+
+A `collection` entry with `source_type: query` may hold clauses, which makes it a saved view:
+`entry_filter: {type: zettel, where: ["zettel_type = fleeting"]}`. `pyrite collections entries ID -k
+KB` runs it. See `packs/` for a KB kind made only of these.

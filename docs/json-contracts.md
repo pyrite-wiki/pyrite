@@ -4127,3 +4127,50 @@ Installation refusals exit `1` and leave existing files untouched. The JSON
   destination or in a parent directory, including `.pi` itself.
 - `OUTSIDE_KB_ROOT` if the subsequent file read or write detects a path
   outside the project root, for example after a link changes.
+
+## Clauses: `where` and `agg` (experimental)
+
+`list-entries` and `search` (CLI `--where`, repeatable, and `--agg`), MCP `kb_list_entries` and
+`kb_search`, and `GET /entries` and `/search` take clauses over any declared field and over the
+protocols a type satisfies ([[adr-0056]]).
+
+```text
+where  := clause ("and" clause)*
+clause := path op value | path "." operator "(" args ")" | path "." predicate
+op     := = | != | > | >= | < | <= | in (a, b)
+agg    := fn "(" path ")" ["by" path ("," path)*]        fn: count, sum, avg, min, max
+```
+
+`pyrite protocol show NAME` prints a protocol's slots and what a clause may ask of it. There is no
+`or` and no `not`. Several `--where` are joined by `and`.
+
+A listing or search answers as it does without clauses. When the clauses leave entries out for a
+reason the caller should know (a KB with no type bound to the protocol, a field nobody declares),
+`warnings` says so.
+
+An aggregate answers with no rows:
+
+```json
+{
+  "fn": "sum",
+  "path": "quantifiable.value",
+  "by": ["type"],
+  "groups": [
+    {"key": {"type": "deal"}, "unit": "EUR", "kind": "payment", "count": 1, "value": "40.00"},
+    {"key": {"type": "deal"}, "unit": "USD", "kind": "payment", "count": 2, "value": "150.25"}
+  ],
+  "truncated": false
+}
+```
+
+An amount is a decimal string, and its groups are always split by unit and kind, so two currencies
+are never added. A kind that is not summable has `value: null` and `refused` with the reason.
+
+| Code | When | Retry |
+|---|---|---|
+| `QUERY_CLAUSE` | a clause does not parse, names no protocol, field or operator, or has a value of the wrong kind. The message names the clause and the character. REST: 422 | no |
+| `ENGINE_UNSUPPORTED` | the engine behind the interface has no such operation, or would mean something else by it. Never an approximate answer | no |
+
+`backlinks --origin all`, `GET /links` and MCP `kb_backlinks` with `origin: "all"` count every edge
+(reference fields, parents, relationship entries) and give each row an `origin`. The default,
+`wikilink`, is written links, as before.
