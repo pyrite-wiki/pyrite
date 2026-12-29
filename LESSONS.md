@@ -104,10 +104,11 @@ It is a scope, not a sandbox: a plugin is Python in the same process.
 ## L13. What an extension loses is the join, and that is the real cost
 
 `social` works on the interface alone, but "top writeups" joined votes to entries in one 7 ms SQL
-statement. On the interface it reads every writeup and joins in Python: 1.5 s for 5,000. Two things
-are missing from the interface: a lookup by a set of ids, and a filter on a type's own field
-(`author_id`), which no protocol slot holds. An extension author's way round is to keep in the
-plugin's own table whatever it groups by.
+statement. On the interface it reads every writeup and joins in Python: 1.5 s for 5,000. What is
+missing is a lookup by a set of ids (`id in (...)`). An extension author's way round is to keep in
+the plugin's own table whatever it groups by. (I first wrote that a type's own field could not be
+filtered on either. It can: a plain clause, `author_id = ann`, reads any declared field. I had
+written the port before trying it.)
 
 ## L14. A listing re-reads every file it lists
 
@@ -124,3 +125,38 @@ An edit with hooks is get, dry run, dry run under the hash, write: 44 ms against
 What it buys: the engine never calls up, a hook judges exactly the bytes that are written, and the
 same code runs on both engines. One operation, "prepare", returning the result and a token, would
 bring it back to two requests.
+
+## L16. The pre-push hook takes unstaged work away for as long as it runs
+
+`pre-commit` sets unstaged changes to tracked files aside before it runs and puts them back
+after. At push it runs the tests, so for ten minutes the files of everyone else working in that
+checkout (here, sub-agents) were gone, and an edit made meanwhile would have conflicted with the
+restore. **Way round:** push from a second worktree that nobody edits. `scripts/new-worktree.sh`
+exists for this; the brief's "sub-agents share your worktree" and "push often" do not fit together
+without it.
+
+## L17. zettelkasten as files: the validators were the last part, and two rule forms cover them
+
+The types, reports and relations moved to `kb.yaml` at once. The validator did not: "a fleeting
+note needs a stage" and "a hub needs three links" depend on another field. Two forms of a
+`validation` rule (`when` with `required`, `when` with `min_items`) say all of it. What still has
+no form is asking for the *absence* of something (`zettel orphans`): the algebra has no `not`, so
+each such question needs its own word, as `assignable.unassigned` has.
+
+Four things on `dev` stand in a pack's way, whatever ADR-0056 becomes:
+- `relationship_types` in `kb.yaml` is parsed and then ignored: a link that uses one is reported
+  as `UNDECLARED_RELATION`, and its inverse is stored as `related_to`. (The first is fixed here.)
+- `pyrite init --schema-file` keeps `types`, `policies` and `validation` and drops the rest.
+- A default in `kb.yaml` is written by `create`, and not seen by a query on a file that leaves
+  the field out. A class's default is in the index row. The same field answers differently
+  depending on whether it was declared in Python.
+- `pyrite get` prints a class's fields at the top of the row and a pack's under `metadata`. The
+  engine's record (S8) puts both in `fields`: `test_zettelkasten_pack.py` finds the records equal,
+  hash and all, where the rows are not.
+
+## L18. A saved view already existed, and it could be wrong
+
+A `collection` entry with an `entry_filter` is a saved query. It is evaluated by reading one page
+(limit + 500 rows) and filtering that in Python, so matches past the page are missed and `total`
+is the number of matches in the page: with 19 matches at the end of 900 notes it answers 0 of 0.
+With `where` in the filter the database answers all of it.

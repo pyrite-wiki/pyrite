@@ -1145,6 +1145,7 @@ SAFE = {
 READ_ONLY = [
     "pyrite auth status",
     "pyrite auth whoami",
+    "pyrite collections entries",
     "pyrite collections list",
     "pyrite collections query",
     "pyrite config",

@@ -49,6 +49,7 @@ class CollectionQuery:
     kb_name: str | None = None
     status: str | None = None
     fields: dict[str, str] | None = None  # field comparisons from metadata
+    where: Any = None  # clauses over fields and protocols (ADR-0056); KBService evaluates them
     sort_by: str = "title"
     sort_order: str = "asc"
     limit: int = 200
@@ -153,6 +154,7 @@ def query_from_dict(d: dict) -> CollectionQuery:
         query.kb_name = d.get("kb_name") or d.get("kb")
     if "status" in d:
         query.status = d["status"]
+    query.where = d.get("where")
     if "fields" in d and isinstance(d["fields"], dict):
         query.fields = d["fields"]
     if "sort_by" in d:

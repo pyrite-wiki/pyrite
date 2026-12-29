@@ -19,9 +19,10 @@ checkout. They are installed now and stay on.
 | 1a | Slot maps in `kb.yaml`, protocol tables, one clause algebra, both databases | done | `pyrite/protocols/`, `tests/protocols/`, `tests/backends/test_protocol_tables.py` |
 | 1b | `--where` and `--agg` on the CLI, MCP and REST | done | `tests/protocols/test_surfaces.py` |
 | 1c | One edge table; `origin` on backlinks, graph, orphans | done | `tests/protocols/test_link_origin.py`; on this repo's KB `all` adds nothing yet, no type binds an edge |
-| 1d | `protocol check`, `orient`, `schema validate` read slots; parity of `find_overdue`, `get_timeline` | to do | |
-| 1e | Pin on plugin method names; `get_protocols` warning; extension contract | to do | |
-| 1f | zettelkasten as a pack; journalism and software-kb on protocols | to do | |
+| 1d | `protocol check`, `orient`, `schema validate` read slots; parity of `find_overdue`, `get_timeline` | done | `tests/protocols/test_satisfaction.py`, `test_parity.py` (each difference named) |
+| 1e | Pin on plugin method names; `get_protocols` warning; extension contract | done | `tests/test_plugin_contract_is_closed.py`; `pyrite/plugin_api.py` |
+| 1f | zettelkasten as a pack | done | `packs/`, `tests/packs/`: same stored rows, records, refusals and reports as the classes |
+| 1g | journalism and software-kb reads through protocols | in progress | |
 | 2 | Engine interface, native engine behind it | done, first version | `pyrite/engine/`, `tests/engine/` |
 | 3 | fes2 behind the same interface | to do | `python -m pyrite.engine --engine fes` |
 | 4 | Conformance: writes, protocol queries, refusals, authorization | to do | |
@@ -32,8 +33,8 @@ checkout. They are installed now and stay on.
 
 **Try it:** `echo '{"op":"kb.list","caller":{"grants":null}}' | .venv/bin/python -m pyrite.engine <folder of KBs>`
 
-**In progress:** the fes engine and the conformance levels (each with its own files).
-**Next:** 1d, 1e, 1f, then 5b.
+**In progress:** the fes engine, the conformance levels, journalism and software-kb (one
+sub-agent each, disjoint files). **Next:** 5b, then ADR-0060 question 6 and the measurements.
 
 ## Baselines (before any change)
 

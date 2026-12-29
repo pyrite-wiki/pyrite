@@ -4411,9 +4411,9 @@ class KBService:
         )
         # A relation nobody declared is reported, not refused (principle 2):
         # the write lands and the result carries the warning (#1274).
-        warning = relation_warning(relation)
         kb_config = self.require_kb(source_kb)
         kb_config.refuse_writes()
+        warning = relation_warning(relation, kb_config.kb_schema.relationship_types)
 
         repo = KBRepository(kb_config)
         # Strict: EntryLoadError for a source its type cannot load (ADR-0042 8a).
@@ -4584,7 +4584,7 @@ class KBService:
             # loaded as "related") matches this method's "related_to" default.
             # A relation nobody declared is reported on the row, not refused
             # (#1274): the batch still writes it.
-            warning = relation_warning(relation)
+            warning = relation_warning(relation, kb_config.kb_schema.relationship_types)
             if any(
                 _same_target(existing.target, target_id)
                 and self._same_link_kb(existing.kb, kb_name, tkb)
@@ -5058,8 +5058,45 @@ class KBService:
         # Default kb_name if not set in query
         if not query.kb_name:
             query.kb_name = kb_name
+        if query.where:
+            return self._saved_view(query, readable_kbs=readable_kbs)
 
         return evaluate_query_cached(query, self.db, readable_kbs=readable_kbs)
+
+    def _saved_view(
+        self, query: Any, *, readable_kbs: set[str] | None
+    ) -> tuple[list[dict[str, Any]], int]:
+        """A collection whose ``entry_filter`` has a ``where`` (ADR-0056's clauses).
+
+        The database answers all of it, so the total is exact. The filters the
+        older kind applies in Python after one page are refused beside it: each
+        has a clause that says the same.
+        """
+        if query.tags_all or query.date_from or query.date_to or query.fields:
+            raise ValidationError(
+                "an `entry_filter` with `where` takes `type`, `tags` (one), `status` and `kb`; "
+                "write the rest as clauses"
+            )
+        if readable_kbs is not None and query.kb_name not in readable_kbs:
+            return [], 0
+        tags = query.tags_any or []
+        if len(tags) > 1:
+            raise ValidationError("an `entry_filter` with `where` takes one tag")
+        chosen = {
+            "kb_name": query.kb_name,
+            "entry_type": query.entry_type,
+            "tag": tags[0] if tags else None,
+            "status": query.status,
+            "where": self.protocol_query(query.where, kb_name=query.kb_name),
+        }
+        rows = self.db.list_entries(
+            **chosen,
+            sort_by=query.sort_by,
+            sort_order=query.sort_order,
+            limit=query.limit,
+            offset=query.offset,
+        )
+        return rows, self.count_entries(**chosen)
 
     def evaluate_collection_query(
         self, query: Any, *, readable_kbs: set[str] | None

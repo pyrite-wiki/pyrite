@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from .conditional_rules import conditional_findings
 from .core_types import CORE_TYPES, SYSTEM_INTENT, resolve_type_metadata
 from .enum_check import enum_findings, is_empty
 from .field_schema import (
@@ -704,6 +705,8 @@ class KBSchema:
         # function for every reader; severity is `validation.enforce_enums`'s,
         # not `enforce`'s (#555).
         for item in enum_findings(self, entry_type, fields):
+            (errors if item["severity"] == "error" else warnings).append(item)
+        for item in conditional_findings(self, entry_type, fields):
             (errors if item["severity"] == "error" else warnings).append(item)
 
         # Check validation rules

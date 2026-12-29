@@ -123,11 +123,8 @@ def newest(call: Call, *, kb_name: str | None = None, limit: int = 10) -> dict[s
 
 def reputation(call: Call, *, user_id: str) -> dict[str, Any]:
     """Votes on the user's writeups and logged adjustments, over what the caller reads."""
-    theirs = {
-        (hit["kb"], hit["id"])
-        for hit in _writeups(call)
-        if hit["fields"].get("author_id") == user_id
-    }
+    by_them = {"path": "author_id", "op": "=", "value": user_id}
+    theirs = {(hit["kb"], hit["id"]) for hit in _writeups(call, where=[by_them])}
     votes = call.state.execute("SELECT kb_name, entry_id, value FROM social_vote")
     from_votes = sum(v["value"] for v in votes if (v["kb_name"], v["entry_id"]) in theirs)
     logged = call.state.execute(
@@ -209,8 +206,8 @@ def take_back_the_votes(entry: Entry, call: Call) -> None:
         call.state.execute(_LOG, (author, -total, reason, entry.id, call.kb, _now()))
 
 
-def _writeups(call: Call, kb: str | None = None) -> Any:
-    return call.index.every(types=["writeup"], kb=kb, include=["fields"])
+def _writeups(call: Call, kb: str | None = None, where: Any = None) -> Any:
+    return call.index.every(where, types=["writeup"], kb=kb, include=["fields"])
 
 
 def _person(call: Call) -> str:
