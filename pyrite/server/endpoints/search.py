@@ -93,7 +93,9 @@ def search(
         _, content = error_response(exc)
         return JSONResponse(status_code=400, content=content)
 
-    if svc.count_entries(include_archived=True) == 0:  # archived-only is not empty
+    # Of every KB, whoever asks: the index is empty or it is not. An archived-only
+    # one is not.
+    if svc.count_entries(kb_names=None, include_archived=True) == 0:
         raise HTTPException(
             status_code=503,
             detail={

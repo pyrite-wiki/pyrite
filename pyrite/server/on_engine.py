@@ -51,12 +51,15 @@ class ServiceForEach:
 
         return call
 
-    def within(self, *sets: Any) -> ServiceOnEngine:
-        """The service of a caller who may read what every one of ``sets`` has."""
+    def within(self, *sets: Any, writes: str | None = None) -> ServiceOnEngine:
+        """The service of a caller who may read what every one of ``sets`` has,
+        and write the KB that the server has admitted this write to."""
         said = [s for s in sets if s is not None]
         if not all(isinstance(s, set | frozenset | list | tuple) for s in said):
             raise TypeError("what a caller may read is a set of KB names, or None for all")
         readable = set.intersection(*map(set, said)) if said else None
         grants = None if readable is None else {kb: frozenset(["read"]) for kb in readable}
+        if grants and writes in grants:
+            grants[writes] |= {"write"}
         who = Caller(reach="local" if is_local_process() else "network", grants=grants)
         return ServiceOnEngine(self.engine, self.config, who)

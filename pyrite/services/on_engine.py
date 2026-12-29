@@ -10,8 +10,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..engine.host import model
 from ..engine.surface import EngineService
-from .kb_service import KBService
+from ..exceptions import EntryNotFoundError
+from ..schema.provenance import relation_warning
+from .kb_service import KBService, _norm_relation, _same_target, check_link_spec
 
 
 class ServiceOnEngine(EngineService):
@@ -28,6 +31,48 @@ class ServiceOnEngine(EngineService):
         """The KB's configuration, once the session has said it may be named."""
         self.session.call("index.query", kb=name, limit=0)
         return self.config.require_kb(name, **asked)
+
+    def add_link(
+        self,
+        source_id: str,
+        source_kb: str,
+        target_id: str,
+        relation: str = "related_to",
+        target_kb: str | None = None,
+        note: str = "",
+        allow_dangling: bool = False,
+    ) -> dict[str, Any]:
+        """A link is an item appended to ``links``: one write, no operation of its
+        own. One the entry has (``KBService.add_link``'s key) is not a second."""
+        target_id, relation, note = check_link_spec(
+            target_id, relation, note=note, target_kb=target_kb
+        )
+        kb = target_kb or source_kb
+        said = relation_warning(
+            relation, self.config.require_kb(source_kb).kb_schema.relationship_types
+        )
+        warnings = [said] if said else []
+        source = model(self.session.call("entry.get", kb=source_kb, id=source_id)["entry"])
+        there = self.get_entry(target_id, kb) is not None
+        for link in source.links:
+            same = self.config.link_kb(link.kb, source_kb) == kb
+            same = same and _same_target(link.target, target_id)
+            if same and _norm_relation(link.relation) == _norm_relation(relation):
+                out = {"created": False, "relation": link.relation, "resolved": there}
+                return out | ({"warnings": warnings} if warnings else {})
+        if not there and not allow_dangling:
+            raise EntryNotFoundError(f"Entry not found: {target_id}")
+        item = {"target": target_id, "relation": relation, "kb": kb}
+        item |= {"note": note} if note else {}
+        answer = self.session.call(
+            "entry.edit",
+            kb=source_kb,
+            id=source_id,
+            ops=[{"op": "append", "field": "links", "value": item}],
+        )
+        warnings += answer["warnings"]
+        out = {"created": answer["changed"], "relation": relation, "resolved": there}
+        return out | ({"warnings": warnings} if warnings else {})
 
     def get_distinct_types(self, kb_name: str | None = None) -> list[str]:
         kb = {"kb": kb_name} if kb_name else {}

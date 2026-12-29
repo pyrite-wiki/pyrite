@@ -27,7 +27,7 @@ from ..exceptions import (
     public_text,
 )
 from ..plugins import get_registry
-from ..schema.provenance import known_inverse_relation, relation_warning
+from ..schema.provenance import known_inverse_relation
 from .contract import Caller
 from .host import Host, model
 from .records import to_row
@@ -453,50 +453,6 @@ class EngineService:
         answer = self.session.call("entry.rename", kb=kb_name, id=old_id, to=new_id)
         said = {"renamed": answer["changed"], "old_id": old_id, "new_id": answer["id"]}
         return said | (answer.get("native") or {"warnings": answer["warnings"]})
-
-    def add_link(
-        self,
-        source_id: str,
-        source_kb: str,
-        target_id: str,
-        relation: str = "related_to",
-        target_kb: str | None = None,
-        note: str = "",
-        allow_dangling: bool = False,
-    ) -> dict[str, Any]:
-        """A link is an item appended to ``links``: one write, no operation of its
-        own. One the entry has (``KBService.add_link``'s key) is not a second."""
-        from ..services.kb_service import _norm_relation, _same_target, check_link_spec
-
-        target_id, relation, note = check_link_spec(
-            target_id, relation, note=note, target_kb=target_kb
-        )
-        kb = target_kb or source_kb
-        said = relation_warning(
-            relation, self.config.require_kb(source_kb).kb_schema.relationship_types
-        )
-        warnings = [said] if said else []
-        source = model(self.session.call("entry.get", kb=source_kb, id=source_id)["entry"])
-        there = self.get_entry(target_id, kb) is not None
-        for link in source.links:
-            same = self.config.link_kb(link.kb, source_kb) == kb
-            same = same and _same_target(link.target, target_id)
-            if same and _norm_relation(link.relation) == _norm_relation(relation):
-                out = {"created": False, "relation": link.relation, "resolved": there}
-                return out | ({"warnings": warnings} if warnings else {})
-        if not there and not allow_dangling:
-            raise EntryNotFoundError(f"Entry not found: {target_id}")
-        item = {"target": target_id, "relation": relation, "kb": kb}
-        item |= {"note": note} if note else {}
-        answer = self.session.call(
-            "entry.edit",
-            kb=source_kb,
-            id=source_id,
-            ops=[{"op": "append", "field": "links", "value": item}],
-        )
-        warnings += answer["warnings"]
-        out = {"created": answer["changed"], "relation": relation, "resolved": there}
-        return out | ({"warnings": warnings} if warnings else {})
 
     # -- the index ------------------------------------------------------------
 

@@ -997,6 +997,9 @@ class FesEngine:
             if p["origin"] == "wikilink" and origin != "wikilink":
                 return []
             end = {"kb": edge["kb"], "id": edge["id"], "type": None, "title": None}
+            if edge["kb"] not in library.kbs and origin != "wikilink":
+                # A reference to a KB out of view is its whole text (ADR-0059).
+                end |= {"kb": by["kb"], "id": f"{edge['kb']}:{edge['id']}"}
             if far is not None:
                 end = {k: _record(far)[k] for k in ("kb", "id", "type", "title")}
             named = {"relation": edge["relation"], "origin": origin}

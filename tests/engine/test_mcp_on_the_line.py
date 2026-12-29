@@ -15,6 +15,7 @@ import pytest
 
 from pyrite.config import KBConfig, PyriteConfig, Settings
 from pyrite.engine.surface import VARIABLE
+from pyrite.exceptions import PyriteError
 from pyrite.server.mcp_server import PyriteMCPServer
 from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
@@ -142,3 +143,38 @@ def test_what_both_names_say_holds_together(world):
     assert (
         svc.within({"open"}).get_entries([("one", "open"), ("secret", "hidden")])[0]["id"] == "one"
     )
+
+
+@pytest.mark.parametrize("readable", [None, {"open"}], ids=["all", "open"])
+def test_a_write_is_the_kb_s_that_the_server_admitted(tmp_path, monkeypatch, readable):
+    for name in ("open", "hidden"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "kb.yaml").write_text(KB.format(name=name))
+    config = PyriteConfig(
+        knowledge_bases=[
+            KBConfig(name=n, path=tmp_path / n, kb_type="generic") for n in ("open", "hidden")
+        ],
+        settings=Settings(index_path=tmp_path / "index.db", auto_embed=False),
+    )
+    monkeypatch.setenv(VARIABLE, "native")
+    with PyriteDB(config.settings.index_path) as db:
+        line = PyriteMCPServer(config, tier="write", db=db)
+
+        def ask(tool, **args):
+            return line._dispatch_tool(tool, args, readable_kbs=readable, writable_kbs=readable)
+
+        for title in ("One", "Two"):
+            made = ask("kb_create", kb_name="open", entry_type="paper", title=title)
+            assert made.get("created"), made
+        link = {"source_id": "one", "source_kb": "open", "target_id": "two"}
+        assert ask("kb_link", **link)["linked"]
+        (one,) = (tmp_path / "open").rglob("one.md")
+        assert "target: two" in one.read_text()
+        assert ask("kb_delete", kb_name="open", entry_id="two")["deleted"]
+        assert not list((tmp_path / "open").rglob("two.md"))
+        there = line._read_resource("pyrite://kbs/open/entries", readable_kbs=readable)
+        assert [e["id"] for e in json.loads(there["contents"][0]["text"])] == ["one"]
+        # The session holds the set too, whatever the tool has checked.
+        for svc in (line._svc_within({"open"}), line._svc_within({"open"}, writes="hidden")):
+            with pytest.raises(PyriteError):
+                svc.delete_entry("one", "open")

@@ -1121,10 +1121,13 @@ class PyriteMCPServer:
 
         return self._per_target("link", LinkDiscoveryService)
 
-    def _svc_within(self, readable_kbs: set[str] | None) -> Any:
-        """The service for a call that takes no ``readable_kbs``: the tool has
-        checked it, and on the engine interface the session is told as well."""
-        return self.svc if self._on_engine is None else self._on_engine.within(readable_kbs)
+    def _svc_within(self, readable_kbs: set[str] | None, writes: str | None = None) -> Any:
+        """The service for a call that takes no ``readable_kbs``, or that writes
+        ``writes``: the dispatcher has checked both, and on the engine interface
+        the session is told as well."""
+        if self._on_engine is None:
+            return self.svc
+        return self._on_engine.within(readable_kbs, writes=writes)
 
     @property
     def search_svc(self):
@@ -2014,7 +2017,7 @@ class PyriteMCPServer:
 
                 # Count existing edges of this type
                 count = self.svc.count_entries(
-                    kb_name=kb_config.name,
+                    kb_names=[kb_config.name],
                     entry_type=type_name,
                 )
 
@@ -2054,7 +2057,7 @@ class PyriteMCPServer:
         spec = {k: v for k, v in args.items() if k not in _CREATE_CONTROL_KEYS}
         spec.setdefault("entry_type", "note")
         try:
-            written = self.svc.create(
+            written = self._svc_within(readable_kbs, writes=kb_name).create(
                 kb_name,
                 spec,
                 allow_undeclared=bool(args.get("allow_undeclared")),
@@ -2241,7 +2244,8 @@ class PyriteMCPServer:
         kb_name = args.get("kb_name")
 
         try:
-            deleted = self.svc.delete_entry(entry_id, kb_name, readable_kbs=readable_kbs)
+            svc = self._svc_within(readable_kbs, writes=kb_name)
+            deleted = svc.delete_entry(entry_id, kb_name, readable_kbs=readable_kbs)
         except EntryUnreadableError as e:
             return _refusal(e)  # ENTRY_UNREADABLE: nothing deleted (ADR-0042 8a, #777)
         except KBUnreadableError as e:
@@ -2292,7 +2296,9 @@ class PyriteMCPServer:
             return _refusal(e)
 
         try:
-            result = self.svc.add_link(
+            # A link is between these two KBs, and the dispatcher admitted both.
+            svc = self._svc_within({source_kb, target_kb or source_kb}, writes=source_kb)
+            result = svc.add_link(
                 source_id=source_id,
                 source_kb=source_kb,
                 target_id=target_id,
@@ -3460,7 +3466,7 @@ class PyriteMCPServer:
             if refusal is not None:
                 return refusal
             entries = self.svc.list_entries(
-                kb_name=kb_name, limit=MAX_RESOURCE_LIST_ENTRIES, include_warnings=True
+                kb_names=[kb_name], limit=MAX_RESOURCE_LIST_ENTRIES, include_warnings=True
             )
             # Up to 200 whole bodies: the response budget, as kb_list_entries
             # spends it (ADR-0034 rule 3).
