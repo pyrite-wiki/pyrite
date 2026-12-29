@@ -2440,6 +2440,9 @@ class KBService:
             self._validate_write(entry, kb_name, kb_config),
             explicit=bool(spec.get("id")) and entry.id == prepared_id,
         )
+        # As `_update` does (ADR-0042 decision 10): what the index cannot hold is
+        # refused while there is no file. The path plays no part in that.
+        self._index_mgr.row_for(entry, kb_name, kb_config.path / "new.md", content_hash="")
         if dry_run:
             return WriteResult(entry=entry, warnings=warnings, preview=new_entry_text(entry))
         try:

@@ -206,6 +206,19 @@ def test_a_fault_in_a_kb_out_of_reach_is_not_told(engine, kbs):
     assert said["error_code"] == "KB_NOT_FOUND"
 
 
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("value", [{"a": 1}, [1, {"b": 2}]], ids=["map", "list"])
+@pytest.mark.parametrize("field", ["date", "status", "summary", "coordinates", "priority"])
+@pytest.mark.parametrize("kind", ["deal", "org"])
+def test_what_the_index_cannot_hold_is_refused_before_a_file(
+    engine, kbs, kind, field, value, dry_run
+):
+    op, params = create(**{field: value})
+    before = files(kbs["open"])
+    said = ask(engine, op, {**params, "type": kind, "dry_run": dry_run})
+    assert (said.get("error_code"), files(kbs["open"])) == ("VALIDATION_FAILED", before), said
+
+
 def test_the_callers_own_words_are_the_only_ones_in_a_syntax_error(engine):
     for text in ('"', "a AND", "a OR OR b"):
         said = ask(engine, "index.query", {"text": text})
