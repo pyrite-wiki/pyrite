@@ -25,11 +25,11 @@ checkout. They are installed now and stay on.
 | 1g | journalism and software-kb reads through protocols | done: software-kb 15 of 15 read tools; journalism 7 (sources, claims and evidence have no protocol that fits) | `extensions/{software-kb,journalism-investigation}/.../on_engine.py`, each compared with today's tools; L25, L27 |
 | 2 | Engine interface, native engine behind it | done, first version | `pyrite/engine/`, `tests/engine/` |
 | 3 | fes2 behind the same interface | done: 16 of 17 operations | `pyrite/engine/fes.py`, `tests/engine/test_fes.py`, `spike/fes-notes.md`; set `PYRITE_FES` to a fes2 binary; L26 |
-| 4 | Conformance: writes, protocol queries, refusals, authorization | done, 172 cases, both engines | `conformance/operations/`, `conformance/adapters/engine`, `side_by_side.py`; L24 |
+| 4 | Conformance: writes, protocol queries, refusals, authorization | done, 173 cases, both engines | `conformance/operations/`, `conformance/adapters/engine`, `side_by_side.py`; L24 |
 | 5a | An extension on the interface alone | done: `social`, the one most tied to the database | `extensions/social/.../on_engine.py`, equal to the original over 4 grant sets |
 | 5b | Core surfaces on the interface alone | CLI: 13 commands; MCP: 10 core read tools (`orient` among them) for every caller; REST: 17 read requests, in a test only. Bodies unchanged, on either engine | `PYRITE_ENGINE=native` or `fes`; `pyrite/engine/surface.py`, `tests/engine/test_surface.py`, `test_mcp_on_the_line.py`, `test_rest_on_the_line.py`; L19, L30 |
 | 6 | ADR-0060 questions 6 to 10 | evidence for all five | S13, S14, S16, `tests/engine/test_host.py`, `test_plugin_state.py`, L12, L13 |
-| - | Measurements; invariant tests; two fresh reviews (32 findings: fixed, in "Known limits", or withheld) | done | "Measurements" and "What fails when ..." below; L34 to L38 |
+| - | Measurements; invariant tests; two fresh reviews (32 findings: fixed, in "Known limits", or withheld) | done | "Measurements" and "What fails when ..." below; L34 to L40 |
 | - | Report | `SPIKE-REPORT.md`; the last numbers are being taken | |
 
 **Try it:** `echo '{"op":"kb.list","caller":{"grants":null}}' | .venv/bin/python -m pyrite.engine <folder of KBs>`
@@ -243,16 +243,17 @@ but for a sync of 1%: 2.78 on `dev`, 3.69 here. The report has the second run's 
 
 | | `dev` | this branch, slots |
 |---|---|---|
-| 20,000 rows written, s | 325 | 333 |
-| listing of 50 / count / text search / backlinks | 91 / 18 / 51 / 1.0 | 79 / 17 / 51 / 1.1 |
-| overdue and open, 50 | - | 17 |
+| 20,000 rows written, s | 325 | 338 |
+| listing of 50 / count / text search / backlinks | 91 / 18 / 51 / 1.0 | 89 / 15 / 50 / 1.0 |
+| overdue and open, 50 | - | 21 |
 | open jobs by assignee | - | 23 |
 | total by unit and purpose | - | 14 |
-| payments by payer | - | 394 |
-| two hops from an entry | - | 22 |
-| text search among the overdue | - | 30 |
+| payments by payer | - | 32 |
+| two hops from an entry | - | 18 |
+| text search among the overdue | - | 26 |
 
-Payments by payer on Postgres is the one outlier: 15 times SQLite's.
+Payments by payer was 394 ms, 15 times SQLite's, until the two halves of the edge table had one text
+type (L37). The branch's column is the finished branch, measured with nothing heavy beside it.
 
 ## Known limits
 

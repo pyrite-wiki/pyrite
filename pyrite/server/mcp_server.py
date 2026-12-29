@@ -2057,7 +2057,8 @@ class PyriteMCPServer:
         spec = {k: v for k, v in args.items() if k not in _CREATE_CONTROL_KEYS}
         spec.setdefault("entry_type", "note")
         try:
-            written = self._svc_within(readable_kbs, writes=kb_name).create(
+            svc = self._svc_within(readable_kbs, writes=kb_name)
+            written = svc.create(
                 kb_name,
                 spec,
                 allow_undeclared=bool(args.get("allow_undeclared")),

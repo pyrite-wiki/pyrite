@@ -450,6 +450,24 @@ contract or held by a test:
 - **When a handle ends.** With its call. A plugin that keeps one gets nothing from it.
 - **The order of a rename.** Ledger to the new id, then the file, then the old ledger away: a stop at
   any point leaves two copies and never none (ADR-0055 4.3 says what, not in which order).
+- **What an entry is called when it is out of reach.** A reference to it, and the group of a total by
+  it, are the text of the field, as for one that no KB has.
 - **That the index can hold what is written.** A create published a file and then found that its row
   could not be stored. The row is built first now, as an update already did. That one is a fix for
   `dev` too.
+
+## L39. A public branch cannot hold the fix of a private fault
+
+The brief asks for two things that meet here: push often to a public repository, and describe no
+vulnerability in it. A fix describes what it fixes, and so does its test, however neutral the words.
+Read the diff for that before each push, not only the commit messages; the history too, since a later
+commit does not take back an earlier one. A fix that says too much stays out and goes to the
+maintainer. For the next brief: name a private place for such patches, so that the branch and the fix
+need not part.
+
+## L40. A number too large for any engine was compared as text
+
+`pages > 1e999999999` matched every entry with pages: the value was no number the compiler could bind,
+so it fell back to text, where "5" is above "1e9". A fallback from a typed comparison to an untyped
+one gives a plausible answer to another question. It is refused now, for `<` and `>`; `=` on text that
+happens to be digits is still text.

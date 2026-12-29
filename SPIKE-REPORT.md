@@ -1,8 +1,8 @@
 # Spike report: Pyrite on an engine interface, with protocols as its query layer
 
-**Draft: the numbers marked `@@` are still being measured.** Experimental, not for merge. Branch `feature/experimental-pyrite-engine-rewrite-spike`, from
+Experimental, not for merge. Branch `feature/experimental-pyrite-engine-rewrite-spike`, from
 `origin/dev` at `06f7bef`. Working notes are in `SPIKE.md` (state, decisions S1 to S23) and
-`LESSONS.md` (L1 to L38).
+`LESSONS.md` (L1 to L40).
 
 ## What was learned, in one page
 
@@ -72,7 +72,7 @@ supported engine until the gaps in section 4 are decided one by one.
 | Core on the interface alone | 13 CLI commands, 10 MCP read tools; 17 REST reads, in a test only | `test_surface.py`, `test_mcp_on_the_line.py`, `test_rest_on_the_line.py` |
 | An extension on the interface alone | `social`, with its own tables in a file of their own | `test_social_on_engine.py` |
 | Plugin tables held to the caller | works on SQLite; Postgres designed, not built | `test_plugin_state.py` |
-| Conformance at four new levels | 172 vectors, both engines | `conformance/operations/` |
+| Conformance at four new levels | 173 vectors, both engines | `conformance/operations/` |
 
 **Not done:** REST writes, tasks, QA, stats, `ids pin`, `kb meta move` and the KB registry on the
 interface; semantic search on fes2
@@ -178,8 +178,9 @@ the KB."* fes2 leaves `.kb/.write.lock` and `.kb/.tmp/`, and a delete writes a r
 for. Either forbid it or name the files; two tools on one KB must agree on the lock at least.
 Add to 4.3, which says a rename carries the ledger and not how: *"The ledger is copied under the new
 id, the entry's file moves, the old ledger is removed, in that order; a stop at any point may leave
-two copies and never none."* `copy_ledger` and `drop_ledger` in `pyrite/storage/meta_append.py` do
-it, with a test per stop.
+two copies and never none. Records already under the new id are closed with a boundary first."* Two
+ids whose ledgers would differ only by letter case are refused. `copy_ledger` and `drop_ledger` in
+`pyrite/storage/meta_append.py` do it, with a test per stop.
 
 **ADR-0056 (protocols).**
 
@@ -282,15 +283,15 @@ rule that `content_hash` is SHA-256 for every engine.
 
 ## 4. Conformance: both engines on the same vectors
 
-172 vectors at four levels, one adapter, `conformance/run.py`, the same day and commit:
+173 vectors at four levels, one adapter, `conformance/run.py`, the same day and commit:
 
 | Level | native | fes2 |
 |---|---|---|
 | L2 writes, byte by byte | **46** of 50, 4 gaps | **34** of 50, 9 gaps, 7 not supported |
 | Q protocol queries | **59** of 61, 2 gaps | **23** of 61, 4 gaps, 34 not supported |
 | O3 refusals and error shape | **25** of 26, 1 gap | **20** of 26, 2 gaps, 4 not supported |
-| O4 who may do what | **35** of 35 | **25** of 35, 10 not supported |
-| All | **165** of 172, 7 gaps, 0 failed | **102** of 172, 15 gaps, 55 not supported, 0 failed |
+| O4 who may do what | **36** of 36 | **25** of 36, 11 not supported |
+| All | **166** of 173, 7 gaps, 0 failed | **102** of 173, 15 gaps, 56 not supported, 0 failed |
 
 A *gap* is a wrong answer that is listed with its issue; *not supported* is a refusal by name, and
 never counts as a pass. `conformance/side_by_side.py` prints this and each case's words. The issue
@@ -328,7 +329,7 @@ is the one the level belongs to; no issue was opened.
 | `O3/an-anchor-is-not-edited` | engine: a file with a YAML anchor is ENTRY_UNREADABLE, to a read too (#2725) |
 | `O3/clause-position-of-a-wrong-name` | shared code: a wrong name is always at character 0, of its own clause (#2725) |
 
-**Not supported by fes2, 55 cases, by reason**
+**Not supported by fes2, 56 cases, by reason**
 
 | Reason | Cases |
 |---|---|
@@ -339,7 +340,7 @@ is the one the level belongs to; no issue was opened.
 | It has a `locatable` (a radius over two number fields) and an `identifiable`; the adapter does not map them | Q `locatable-across-the-antimeridian`, `locatable-area-in-the-whole-band`, `locatable-jurisdiction`, `locatable-near-across-the-antimeridian`, `locatable-on-the-date-line`, `locatable-within-a-box`, `identifiable-resolves-a-name`, `identifiable-shares-an-identifier`; O4 `an-identifier-out-of-reach`, `a-note-about-types-in-reach` |
 | No `due`; a backward span, a missing start, an offset or a time of day read in another way | Q `temporal-due-is-not-when`, `a-plain-field-has-no-clock`, `temporal-a-backward-span`, `temporal-an-unknown-start`, `temporal-offset-is-the-same-instant`, `temporal-no-row-no-match`, `temporal-ends-at-midnight` |
 | A walk with no relation leaves out links in a body, or starts only at an entry that is there | Q `graph-any-relation`, `graph-from-nowhere`; O4 `a-link-from-out-of-reach`, `a-start-out-of-reach`, `a-walk-does-not-pass-through`, `an-edge-asserted-out-of-reach` |
-| Edges cannot be asked for by their ends; another relation on a relationship entry | Q `the-ends-of-an-asserted-edge`, `graph-relationship-entry`; O4 `a-reference-out-of-reach` |
+| Edges cannot be asked for by their ends; another relation on a relationship entry | Q `the-ends-of-an-asserted-edge`, `graph-relationship-entry`; O4 `a-reference-out-of-reach`, `a-total-by-a-reference-out-of-reach` |
 | Amounts: a float in millionths; under a cent; kinds that do not add up are left out silently | Q `sum-beyond-a-double`, `what-is-no-quantity`, `sum-of-a-balance-is-refused` |
 | Binds a protocol only when `protocols:` lists it with all the others, or in its own way | Q `satisfying-needs-no-declaration`, `clauses-on-one-protocol-are-about-one-row`, `text-with-where`, `two-protocols-in-one-query`, `one-unit-is-one-total` |
 
@@ -432,6 +433,9 @@ link row has the word its source wrote.
 8. `pyrite create -f 'summary={"a": 1}'` writes the file, then answers "internal error ... what the
    command did is unknown" (checked on `dev`). The row is built first here, as an update does, and
    the create is refused with nothing written.
+9. **`pyrite rename` leaves the entry's meta ledger under the old id**, against ADR-0055 4.3: after
+   `kb meta move`, a renamed entry has lost its declared fields (checked on `dev`). The interface's
+   `entry.rename` carries it; the shipped command does not call that.
 
 **B. The protocol layer**, in this order: the plugin-method pin; registry, stamp and `temporal`;
 the parser and `--where`; slots in the extensions' metadata; `quantifiable`; the edge table with
@@ -523,5 +527,7 @@ Keep the picture. Change these:
 - "Run the full suite once per milestone" is 37 minutes and every hook run repeats part of it. A
   spike branch could do with the pins and the affected tests per push, and the full suite once at
   the end.
+- A public branch and "describe no vulnerability in it" leave a fix nowhere to go: the fix describes
+  the fault (L39). The next brief should name a private place for such patches.
 - Some rules of the repository and the brief had to be weighed against each other (protected tests,
   design choices). The brief's paragraph on that was clear, and needed.
