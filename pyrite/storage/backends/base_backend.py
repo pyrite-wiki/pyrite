@@ -29,6 +29,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from ...exceptions import StorageError
 from ...protocols.query import ProtocolQuery
+from ...protocols.tables import link_source
 from ...schema.meta_ledger import verified_column
 from ...utils.json_utils import SafeEncoder as _SafeEncoder
 from ...utils.metadata import parse_metadata as decode_metadata
@@ -398,6 +399,20 @@ def shape_entry_rows(rows: Iterable[Any], session: Any) -> list[dict[str, Any]]:
     the declared types are looked up once per (KB, type) for the batch."""
     declared = DeclaredFieldTypes(session)
     return [shape_entry_row(dict(row), declared) for row in rows]
+
+
+def _links_of(origin: str) -> tuple[str, Callable[[str | None], str], str]:
+    """For a link read: its table; the extra condition of a scoped caller, who
+    must read the KB whose file asserts an edge; and the column that tells one
+    origin from another. ``wikilink`` is today's read, unchanged."""
+    table = link_source(origin)
+    if origin == "wikilink":
+        return table, lambda scope: "", ""
+
+    def said(scope: str | None) -> str:
+        return " AND " + re.sub(r"^\S+ IN", "l.asserted_in IN", scope) if scope else ""
+
+    return table, said, ", l.origin"
 
 
 class BaseBackend(ProtocolOps, ABC):
@@ -1321,6 +1336,7 @@ class BaseBackend(ProtocolOps, ABC):
         offset: int = 0,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Entries linking TO this one.
 
@@ -1342,11 +1358,12 @@ class BaseBackend(ProtocolOps, ABC):
         drops a source the caller cannot read -- the same answer as a source
         that does not exist, which never has a row here (P-R4, P-R5).
         """
-        sql = """
+        links, said, tells = _links_of(link_origin)
+        sql = f"""
             SELECT e.id, e.kb_name, e.title, e.entry_type,
                    l.inverse_relation as relation, l.relation as forward_relation,
-                   l.target_prefix as prefix, l.note
-            FROM link l
+                   l.target_prefix as prefix, l.note{tells}
+            FROM {links} l
             JOIN entry e ON l.source_id = e.id AND l.source_kb = e.kb_name
             WHERE l.target_id = :entry_id AND l.target_kb = :kb_name
               AND COALESCE(l.target_resolved, 1) = 1
@@ -1354,7 +1371,7 @@ class BaseBackend(ProtocolOps, ABC):
         params: dict[str, Any] = {"entry_id": entry_id, "kb_name": kb_name}
         scope = kb_names_clause("e.kb_name", readable_kbs, params)
         if scope:
-            sql += f" AND {scope}"
+            sql += f" AND {scope}" + said(scope)
         if limit > 0:
             sql += " LIMIT :limit OFFSET :offset"
             params["limit"] = limit
@@ -1365,7 +1382,12 @@ class BaseBackend(ProtocolOps, ABC):
         ]
 
     def get_outlinks(
-        self, entry_id: str, kb_name: str, *, readable_kbs: set[str] | None
+        self,
+        entry_id: str,
+        kb_name: str,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Entries this one links TO.
 
@@ -1382,15 +1404,16 @@ class BaseBackend(ProtocolOps, ABC):
         """
         params: dict[str, Any] = {"entry_id": entry_id, "kb_name": kb_name}
         scope = kb_names_clause("e.kb_name", readable_kbs, params)
+        links, said, tells = _links_of(link_origin)
         rows = self._exec(
             f"""
             SELECT l.target_id as id, l.target_kb as kb_name,
-                   e.title, e.entry_type, l.relation, l.target_prefix as prefix, l.note
-            FROM link l
+                   e.title, e.entry_type, l.relation, l.target_prefix as prefix, l.note{tells}
+            FROM {links} l
             LEFT JOIN entry e ON l.target_id = e.id AND l.target_kb = e.kb_name
                 AND COALESCE(l.target_resolved, 1) = 1
                 {f"AND {scope}" if scope else ""}
-            WHERE l.source_id = :entry_id AND l.source_kb = :kb_name
+            WHERE l.source_id = :entry_id AND l.source_kb = :kb_name{said(scope)}
             """,
             params,
         )
@@ -1433,6 +1456,7 @@ class BaseBackend(ProtocolOps, ABC):
         limit: int = 500,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> dict[str, Any]:
         """Nodes and edges around ``center``, or across the index without one.
 
@@ -1449,6 +1473,7 @@ class BaseBackend(ProtocolOps, ABC):
         center_clause = kb_names_clause("kb_name", readable_kbs, scope)
         entry_clause = kb_names_clause("e.kb_name", readable_kbs, scope)
         source_clause = kb_names_clause("l.source_kb", readable_kbs, scope)
+        links, said, _ = _links_of(link_origin)
         nodes: dict[tuple[str, str], dict[str, Any]] = {}
         edges: list[dict[str, Any]] = []
         edge_set: set[tuple[str, str, str, str]] = set()
@@ -1510,12 +1535,13 @@ class BaseBackend(ProtocolOps, ABC):
                     out_rows = self._exec(
                         f"""SELECT l.target_id, l.target_kb, l.relation,
                                   e.title, e.entry_type
-                           FROM link l
+                           FROM {links} l
                            LEFT JOIN entry e ON l.target_id = e.id AND l.target_kb = e.kb_name
                                AND COALESCE(l.target_resolved, 1) = 1
                                {f"AND {entry_clause}" if entry_clause else ""}
                            WHERE l.source_id = :eid AND l.source_kb = :ekb
-                               {f"AND {source_clause}" if source_clause else ""}""",
+                               {f"AND {source_clause}" if source_clause else ""}
+                               {said(source_clause)}""",
                         {"eid": eid, "ekb": ekb, **scope},
                     )
                     for r in out_rows:
@@ -1532,11 +1558,12 @@ class BaseBackend(ProtocolOps, ABC):
                     in_rows = self._exec(
                         f"""SELECT l.source_id, l.source_kb, l.relation,
                                   e.title, e.entry_type
-                           FROM link l
+                           FROM {links} l
                            JOIN entry e ON l.source_id = e.id AND l.source_kb = e.kb_name
                            WHERE l.target_id = :eid AND l.target_kb = :ekb
                                AND COALESCE(l.target_resolved, 1) = 1
-                               {f"AND {entry_clause}" if entry_clause else ""}""",
+                               {f"AND {entry_clause}" if entry_clause else ""}
+                               {said(entry_clause)}""",
                         {"eid": eid, "ekb": ekb, **scope},
                     )
                     for r in in_rows:
@@ -1564,12 +1591,12 @@ class BaseBackend(ProtocolOps, ABC):
             sql = f"""
                 SELECT e.id, e.kb_name, e.title, e.entry_type
                 FROM entry e
-                WHERE (EXISTS (SELECT 1 FROM link l
-                               WHERE l.source_id = e.id AND l.source_kb = e.kb_name)
-                   OR EXISTS (SELECT 1 FROM link l
+                WHERE (EXISTS (SELECT 1 FROM {links} l
+                               WHERE l.source_id = e.id AND l.source_kb = e.kb_name{said(inbound)})
+                   OR EXISTS (SELECT 1 FROM {links} l
                               WHERE l.target_id = e.id AND l.target_kb = e.kb_name
                                 AND COALESCE(l.target_resolved, 1) = 1
-                                {f"AND {inbound}" if inbound else ""}))
+                                {f"AND {inbound}" if inbound else ""}{said(inbound)}))
                   {f"AND {entry_scope}" if entry_scope else ""}
             """
             if kb_name:
@@ -1583,9 +1610,12 @@ class BaseBackend(ProtocolOps, ABC):
             for r in self._exec(sql, params):
                 nodes[(r["id"], r["kb_name"])] = r
             if nodes:
+                seen: dict[str, Any] = {}
+                asserted = said(kb_names_clause("l.source_kb", readable_kbs, seen))
                 link_rows = self._exec(
-                    "SELECT source_id, source_kb, target_id, target_kb, relation FROM link"
-                    " WHERE COALESCE(target_resolved, 1) = 1"
+                    "SELECT source_id, source_kb, target_id, target_kb, relation "
+                    f"FROM {links} l WHERE COALESCE(target_resolved, 1) = 1{asserted}",
+                    seen if asserted else {},
                 )
                 for r in link_rows:
                     src = (r["source_id"], r["source_kb"])
@@ -1616,7 +1646,11 @@ class BaseBackend(ProtocolOps, ABC):
         return self._exec(sql, params)
 
     def get_orphans(
-        self, kb_name: str | None = None, *, readable_kbs: set[str] | None
+        self,
+        kb_name: str | None = None,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Entries with no links in either direction.
 
@@ -1626,16 +1660,17 @@ class BaseBackend(ProtocolOps, ABC):
         """
         params: dict[str, Any] = {}
         inbound = kb_names_clause("source_kb", readable_kbs, params)
+        links, said, _ = _links_of(link_origin)
         sql = f"""
             SELECT e.id, e.kb_name, e.title, e.entry_type
             FROM entry e
             WHERE e.id NOT IN (
-                SELECT source_id FROM link WHERE source_kb = e.kb_name
+                SELECT source_id FROM {links} l WHERE source_kb = e.kb_name{said(inbound)}
             )
             AND e.id NOT IN (
-                SELECT target_id FROM link WHERE target_kb = e.kb_name
+                SELECT target_id FROM {links} l WHERE target_kb = e.kb_name
                 AND COALESCE(target_resolved, 1) = 1
-                {f"AND {inbound}" if inbound else ""}
+                {f"AND {inbound}" if inbound else ""}{said(inbound)}
             )
         """
         if kb_name:

@@ -713,6 +713,14 @@ def register_browse_commands(app: typer.Typer) -> None:
     def backlinks_cmd(
         entry_id: str = typer.Argument(..., help="Entry ID to find backlinks for"),
         kb_name: str = typer.Option(..., "--kb", "-k", help="Knowledge base name"),
+        origin: str = typer.Option(
+            "wikilink",
+            "--origin",
+            help=(
+                "Which edges count: 'wikilink' (written links, the default) or 'all', which "
+                "adds reference fields, parents and relationship entries and says each one's origin"
+            ),
+        ),
         output_format: str = typer.Option(
             "json",
             "--format",
@@ -739,7 +747,12 @@ def register_browse_commands(app: typer.Typer) -> None:
                 cli_error_from(e, output_format)
 
             graph_svc = GraphService(db)
-            links = graph_svc.get_backlinks(entry_id, kb_name, readable_kbs=UNSCOPED)
+            try:
+                links = graph_svc.get_backlinks(
+                    entry_id, kb_name, readable_kbs=UNSCOPED, link_origin=origin
+                )
+            except PyriteError as e:
+                cli_error_from(e, output_format)
 
             if not links and output_format == "rich":
                 console.print(

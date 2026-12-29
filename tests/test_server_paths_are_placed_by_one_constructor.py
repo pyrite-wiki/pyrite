@@ -129,6 +129,10 @@ _PLACED_BY_SHAPE = (
 _KB_RELATIVE = "already relative to the KB root (built from a KB-relative name)"
 _ENTRY_DATA = "entry data: a plugin type's own declared field (never a key filter)"
 _NOT_A_FILE = "not a filesystem path (a graph path, a JSON schema, a status path)"
+_KB_RELATIVE = "KB-relative by the engine contract (tests/engine: no absolute path crosses)"
+_ROW_OF_A_RECORD = (
+    "a surface's row built from an engine record: `root` is given only for the local process"
+)
 _CLI_ONLY = (
     "id_pin_service is reached only from the CLI "
     "(tests/test_kb_reads_are_one_function.py, CLI_ONLY_MODULES)"
@@ -144,6 +148,16 @@ _ENTRY_ROW = (
 
 #: (module, function, key) -> (count, reason).
 CLASSIFIED: dict[Site, tuple[int, str]] = {
+    # -- the engine line and the clause algebra (experimental spike) ----------------
+    ("pyrite/engine/native.py", "_entry_scan", "path"): (1, _KB_RELATIVE),
+    ("pyrite/engine/native.py", "_index_health", "path"): (1, _KB_RELATIVE),
+    ("pyrite/engine/records.py", "to_record", "path"): (1, _KB_RELATIVE),
+    ("pyrite/engine/records.py", "to_row", "file_path"): (1, _ROW_OF_A_RECORD),
+    ("pyrite/protocols/compile.py", "grouping", "path"): (2, _NOT_A_FILE),
+    ("pyrite/protocols/compile.py", "merge_groups", "path"): (1, _NOT_A_FILE),
+    ("pyrite/protocols/where.py", "_checked", "path"): (1, _NOT_A_FILE),
+    ("pyrite/protocols/where.py", "_clause", "path"): (4, _NOT_A_FILE),
+    ("pyrite/protocols/where.py", "parse_agg", "path"): (1, _NOT_A_FILE),
     # -- extensions -----------------------------------------------------------------
     (
         "extensions/journalism-investigation/src/pyrite_journalism_investigation/money_flow.py",
@@ -354,7 +368,7 @@ CLASSIFIED: dict[Site, tuple[int, str]] = {
 }
 
 #: Pinned: a site is added by classifying it with a reason, never silently.
-CLASSIFIED_SIZE = 85
+CLASSIFIED_SIZE = 94
 
 _FRONTMATTER_OP = (
     "a frontmatter edit operation (storage/file_operations.py): its path is a "

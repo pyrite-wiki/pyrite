@@ -1207,6 +1207,15 @@ class QueryClauseError(ValidationError):
         self.position = position
 
 
+class EngineUnsupportedError(PyriteError):
+    """The engine behind the interface does not offer what was asked
+    (``pyrite.engine``). Never a pass and never an empty answer: a caller can
+    tell "cannot say" from "nothing there". Deterministic, not retryable.
+    """
+
+    error_code = "ENGINE_UNSUPPORTED"
+
+
 class InvalidParameterError(ValidationError):
     """A tool argument's value cannot be read as its declared type.
 

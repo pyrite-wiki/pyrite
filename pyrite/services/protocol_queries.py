@@ -35,11 +35,17 @@ def protocol_query(
     """The query ``where`` and ``agg`` spell, or None when both are empty."""
     if not where and not agg:
         return None
-    layers = [get_all_relationship_types()]
-    for kb in scoped_kbs(config, kb_name, kb_names):
-        layers.append(getattr(kb.kb_schema, "relationship_types", None) or {})
+    if kb_name:
+        kb_names = [kb_name]
     now = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
-    return ProtocolQuery.parse(where, agg, now=now, relations=Relations(*layers))
+    return ProtocolQuery.parse(where, agg, now=now, relations=relations(config, kb_names))
+
+
+def relations(config: Any, kb_names: Iterable[str] | None = None) -> Relations:
+    """The relations those KBs know: core's, the plugins', then each ``kb.yaml``'s."""
+    layers = [get_all_relationship_types()]
+    layers += [kb.kb_schema.relationship_types for kb in scoped_kbs(config, None, kb_names)]
+    return Relations(*layers)
 
 
 def kb_bindings(kb: Any, types: Iterable[str]) -> dict[str, TypeBindings]:

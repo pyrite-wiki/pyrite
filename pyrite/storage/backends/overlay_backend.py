@@ -583,11 +583,17 @@ class OverlaySearchBackend:
         offset: int = 0,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         main, diff = (
             self._all_pages(
                 lambda page, at, half=half: half.get_backlinks(
-                    entry_id, kb_name, limit=page, offset=at, readable_kbs=readable_kbs
+                    entry_id,
+                    kb_name,
+                    limit=page,
+                    offset=at,
+                    readable_kbs=readable_kbs,
+                    link_origin=link_origin,
                 ),
                 key_fields=("id", "kb_name", "forward_relation", "prefix"),
             )
@@ -606,10 +612,19 @@ class OverlaySearchBackend:
         return merged
 
     def get_outlinks(
-        self, entry_id: str, kb_name: str, *, readable_kbs: set[str] | None
+        self,
+        entry_id: str,
+        kb_name: str,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
-        main = self._main.get_outlinks(entry_id, kb_name, readable_kbs=readable_kbs)
-        diff = self._diff.get_outlinks(entry_id, kb_name, readable_kbs=readable_kbs)
+        main = self._main.get_outlinks(
+            entry_id, kb_name, readable_kbs=readable_kbs, link_origin=link_origin
+        )
+        diff = self._diff.get_outlinks(
+            entry_id, kb_name, readable_kbs=readable_kbs, link_origin=link_origin
+        )
         merged = self._merge_entry_lists(
             main, diff, key_fields=("id", "kb_name", "relation", "prefix")
         )
@@ -687,6 +702,7 @@ class OverlaySearchBackend:
         limit: int = 500,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> dict[str, Any]:
         # For V1, graph comes from main only — diff entries are few
         # and merging graph BFS is complex. User's new entries won't
@@ -699,6 +715,7 @@ class OverlaySearchBackend:
             depth=depth,
             limit=limit,
             readable_kbs=readable_kbs,
+            link_origin=link_origin,
         )
 
     def get_most_linked(self, kb_name: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
@@ -707,9 +724,15 @@ class OverlaySearchBackend:
         return self._without_tombstoned(rows)[:limit]
 
     def get_orphans(
-        self, kb_name: str | None = None, *, readable_kbs: set[str] | None
+        self,
+        kb_name: str | None = None,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
-        return self._without_tombstoned(self._main.get_orphans(kb_name, readable_kbs=readable_kbs))
+        return self._without_tombstoned(
+            self._main.get_orphans(kb_name, readable_kbs=readable_kbs, link_origin=link_origin)
+        )
 
     # ── tags → merge ────────────────────────────────────────────────
 
@@ -1061,15 +1084,28 @@ class WorktreeDB:
         offset: int = 0,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         return self._overlay.get_backlinks(
-            entry_id, kb_name, limit=limit, offset=offset, readable_kbs=readable_kbs
+            entry_id,
+            kb_name,
+            limit=limit,
+            offset=offset,
+            readable_kbs=readable_kbs,
+            link_origin=link_origin,
         )
 
     def get_outlinks(
-        self, entry_id: str, kb_name: str, *, readable_kbs: set[str] | None
+        self,
+        entry_id: str,
+        kb_name: str,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
-        return self._overlay.get_outlinks(entry_id, kb_name, readable_kbs=readable_kbs)
+        return self._overlay.get_outlinks(
+            entry_id, kb_name, readable_kbs=readable_kbs, link_origin=link_origin
+        )
 
     # Derived-row reads (refs, edge endpoints) merge the change set like
     # the entry reads do (#1733); they are defined here, not forwarded to

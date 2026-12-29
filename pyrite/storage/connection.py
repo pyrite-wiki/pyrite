@@ -661,7 +661,16 @@ class ConnectionMixin:
         sync derives its rows again (``IndexManager._protocol_stale_paths``)."""
         from ..protocols import tables
 
-        tables.ensure(lambda sql: self._raw_conn.execute(sql).fetchall(), "sqlite")
+        def execute(sql: str) -> list[Any]:
+            return list(self._raw_conn.execute(sql).fetchall())
+
+        try:
+            execute("CREATE VIRTUAL TABLE temp.proto_rtree_probe USING rtree(id, a, b)")
+            execute("DROP TABLE temp.proto_rtree_probe")
+            rtree = True
+        except sqlite3.Error:  # this build has no R-tree: a scan answers instead
+            rtree = False
+        tables.ensure(execute, "sqlite", rtree=rtree)
         self._raw_conn.commit()
 
     def _run_migrations(self):

@@ -138,6 +138,7 @@ class QueryMixin:
         offset: int = 0,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Get entries that link TO this entry, from KBs in ``readable_kbs``."""
         return self._backend.get_backlinks(
@@ -146,14 +147,20 @@ class QueryMixin:
             limit=limit,
             offset=offset,
             readable_kbs=readable_kbs,
+            link_origin=link_origin,
         )
 
     def get_outlinks(
-        self, entry_id: str, kb_name: str, *, readable_kbs: set[str] | None
+        self,
+        entry_id: str,
+        kb_name: str,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Get entries this entry links TO; an unreadable target reads as missing."""
         return self._backend.get_outlinks(
-            entry_id=entry_id, kb_name=kb_name, readable_kbs=readable_kbs
+            entry_id=entry_id, kb_name=kb_name, readable_kbs=readable_kbs, link_origin=link_origin
         )
 
     def get_related(
@@ -182,6 +189,7 @@ class QueryMixin:
         limit: int = 500,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> dict[str, Any]:
         """Multi-hop BFS graph traversal returning nodes and edges, within ``readable_kbs``."""
         return self._backend.get_graph_data(
@@ -192,6 +200,7 @@ class QueryMixin:
             depth=depth,
             limit=limit,
             readable_kbs=readable_kbs,
+            link_origin=link_origin,
         )
 
     # =========================================================================
@@ -227,10 +236,16 @@ class QueryMixin:
         return self._backend.get_most_linked(kb_name=kb_name, limit=limit)
 
     def get_orphans(
-        self, kb_name: str | None = None, *, readable_kbs: set[str] | None
+        self,
+        kb_name: str | None = None,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Get entries with no links (neither incoming nor outgoing) the caller can see."""
-        return self._backend.get_orphans(kb_name=kb_name, readable_kbs=readable_kbs)
+        return self._backend.get_orphans(
+            kb_name=kb_name, readable_kbs=readable_kbs, link_origin=link_origin
+        )
 
     def get_timeline(
         self,

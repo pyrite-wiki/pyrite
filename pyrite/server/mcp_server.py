@@ -1462,7 +1462,12 @@ class PyriteMCPServer:
         kb_name = args.get("kb_name")
         limit = args.get("limit", 100)
         backlinks = self.graph_svc.get_backlinks(
-            entry_id, kb_name, limit=limit, offset=args.get("offset", 0), readable_kbs=readable_kbs
+            entry_id,
+            kb_name,
+            limit=limit,
+            offset=args.get("offset", 0),
+            readable_kbs=readable_kbs,
+            link_origin=args.get("origin", "wikilink"),
         )
         return {
             "entry_id": entry_id,

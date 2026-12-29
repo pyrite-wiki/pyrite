@@ -3,18 +3,13 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
-from typer.testing import CliRunner
 
-from pyrite.config import AuthConfig, KBConfig, PyriteConfig, Settings
-from pyrite.server.api import create_app, get_config, get_db
-from pyrite.server.mcp_server import PyriteMCPServer
-from pyrite.storage.database import PyriteDB
-from pyrite.storage.index import IndexManager
+from pyrite.config import AuthConfig, KBConfig
 from pyrite.utils.yaml import dump_yaml
+from tests._world import build_world
 from tests.auth_seed import seed_and_sign_in
 from tests.protocols import world
 
@@ -55,42 +50,28 @@ def env(tmp_path):
             front = {"id": entry_id, "type": kind, "title": f"falcon {entry_id}", **fields}
             path = tmp_path / kb / f"{entry_id}.md"
             path.write_text(f"---\n{dump_yaml(front).strip()}\n---\nbody\n")
-    config = PyriteConfig(
-        knowledge_bases=[
+    made = build_world(
+        tmp_path,
+        kbs=[
             KBConfig(name=OPEN, path=tmp_path / OPEN, kb_type="generic", default_role="read"),
             KBConfig(name=SECRET, path=tmp_path / SECRET, kb_type="generic", default_role="none"),
         ],
-        settings=Settings(
-            index_path=tmp_path / "index.db",
-            auto_embed=False,
-            auth=AuthConfig(enabled=True, allow_registration=True, anonymous_tier="read"),
-        ),
+        settings={
+            "auto_embed": False,
+            "auth": AuthConfig(enabled=True, allow_registration=True, anonymous_tier="read"),
+        },
     )
-    db = PyriteDB(config.settings.index_path)
-    IndexManager(db, config).index_all()
-    app = create_app(config=config)
-    app.dependency_overrides[get_config] = lambda: config
-    app.dependency_overrides[get_db] = lambda: db
-    admin, peer = TestClient(app), TestClient(app)
+    admin, peer = TestClient(made.app), TestClient(made.app)
     seed_and_sign_in(admin, "admin-user", "password123", role="admin")
     seed_and_sign_in(peer, "peer", "password123", role="read")
-    mcp = PyriteMCPServer(config, tier="read")
     try:
-        yield {"config": config, "admin": admin, "peer": peer, "mcp": mcp}
+        yield {"world": made, "admin": admin, "peer": peer, "mcp": made.mcp("read")}
     finally:
-        mcp.close()
-        db.close()
+        made.close()
 
 
 def cli(env, *args):
-    from pyrite.cli import app
-
-    with (
-        patch("pyrite.cli.context.load_config", return_value=env["config"]),
-        patch("pyrite.cli.search_commands.load_config", return_value=env["config"]),
-    ):
-        result = CliRunner().invoke(app, [*args, "--format", "json"])
-    return json.loads(result.stdout)
+    return json.loads(env["world"].cli(*args, "--format", "json").stdout)
 
 
 def rest(client, route, **params):

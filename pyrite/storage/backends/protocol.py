@@ -308,12 +308,18 @@ class SearchBackend(Protocol):
         offset: int = 0,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Get entries that link TO this entry; sources outside ``readable_kbs`` dropped."""
         ...
 
     def get_outlinks(
-        self, entry_id: str, kb_name: str, *, readable_kbs: set[str] | None
+        self,
+        entry_id: str,
+        kb_name: str,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Get entries this entry links TO; a target outside ``readable_kbs`` reads as missing."""
         ...
@@ -334,6 +340,7 @@ class SearchBackend(Protocol):
         limit: int = 500,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> dict[str, Any]:
         """Multi-hop BFS graph traversal returning {nodes, edges}, within ``readable_kbs``."""
         ...
@@ -343,7 +350,11 @@ class SearchBackend(Protocol):
         ...
 
     def get_orphans(
-        self, kb_name: str | None = None, *, readable_kbs: set[str] | None
+        self,
+        kb_name: str | None = None,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Get entries with no links (neither direction); inbound from ``readable_kbs`` only."""
         ...

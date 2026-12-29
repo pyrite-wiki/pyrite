@@ -251,6 +251,11 @@ READ_TOOLS = {
                     "description": "Entry ID to find backlinks for",
                 },
                 "kb_name": {"type": "string", "description": "KB name"},
+                "origin": {
+                    "type": "string",
+                    "enum": ["wikilink", "all"],
+                    "description": "Which edges count: wikilink (written links, the default) or all, which adds reference fields, parents and relationship entries, each with its `origin`.",
+                },
                 "limit": {
                     "type": "integer",
                     "description": "Maximum results (default 100)",

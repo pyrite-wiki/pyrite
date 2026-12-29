@@ -95,7 +95,12 @@ from ..storage.file_operations import (
     values_equal,
 )
 from ..storage.index import IndexManager, content_hash
-from ..storage.repository import KBRepository, _text_of, unreadable_entry_error
+from ..storage.repository import (
+    KBRepository,
+    _text_of,
+    new_entry_text,
+    unreadable_entry_error,
+)
 from ..utils.atomic_write import HardLinked
 from ..utils.file_lock import LOCK_TIMEOUT, LockDirError, LockTimeout
 from ..utils.frontmatter import Frontmatter, NoFrontmatter, describe, split_frontmatter
@@ -652,6 +657,8 @@ class WriteResult:
     #: Such removes that matched no item, each ``{field, key}``: nothing was
     #: written, and every surface answers ``outcome: "nothing"`` (#2568).
     not_found: list[dict[str, Any]] | None = None
+    #: The file's text as this write leaves it: set by a dry run only.
+    preview: str | None = None
 
 
 @dataclass
@@ -2387,6 +2394,8 @@ class KBService:
         ingest: bool = False,
         must_be_declared: AbstractSet[str] = frozenset(),
         tool_label: str = "kb_create",
+        dry_run: bool = False,
+        hooks: bool = True,
     ) -> WriteResult:
         """The one create pipeline: :meth:`_prepare`, then hooks, save, index, embed."""
         entry, warnings = self._prepare(
@@ -2404,7 +2413,8 @@ class KBService:
         )
         ctx = hook_ctx or self._hook_ctx(kb_name, kb_config, "create")
         prepared_id = entry.id
-        entry = self._run_hooks("before_save", entry, ctx)
+        if hooks and not dry_run:
+            entry = self._run_hooks("before_save", entry, ctx)
         # _prepare looked the id up once, and save_entry trusts that answer
         # (#135). A hook that changed the id is looked up again, or a create
         # would write a second file holding an id another file holds.
@@ -2432,6 +2442,8 @@ class KBService:
             self._validate_write(entry, kb_name, kb_config),
             explicit=bool(spec.get("id")) and entry.id == prepared_id,
         )
+        if dry_run:
+            return WriteResult(entry=entry, warnings=warnings, preview=new_entry_text(entry))
         try:
             self._doc_mgr.save_entry(
                 entry,
@@ -2457,7 +2469,8 @@ class KBService:
             ) from e
         if embed:
             self._auto_embed(entry.id, kb_name)
-        self._run_hooks("after_save", entry, ctx)
+        if hooks:
+            self._run_hooks("after_save", entry, ctx)
         return WriteResult(entry=entry, warnings=warnings)
 
     def create(
@@ -3217,6 +3230,8 @@ class KBService:
         hash_in_updates: bool = True,
         precondition: Callable[[Entry, Path, bytes], Any] | None = None,
         must_be_declared: AbstractSet[str] = frozenset(),
+        dry_run: bool = False,
+        hooks: bool = True,
     ) -> WriteResult:
         """The one update: the request as operations applied to the file's own
         bytes (ADR-0042; #955, B6 P3a).
@@ -3470,12 +3485,15 @@ class KBService:
                 # Fixed before the read: a retry that finds another status
                 # is refused by the hook, never re-planned (#1685).
                 extra["status_path"] = tuple(status_path)
+            if dry_run:
+                return WriteResult(entry=new_entry, warnings=warnings, preview=new_text)
             hook_ctx = self._hook_ctx(kb_name, kb_config, "update", extra)
             # A before_save hook may refuse (raise); its return value is
             # ignored and nothing it does reaches the file (decision 4). What
             # it changes in place is this write's index row, until the next
             # sync (P6 replaces that with an index-time derivation).
-            self._run_hooks("before_save", new_entry, hook_ctx)
+            if hooks:
+                self._run_hooks("before_save", new_entry, hook_ctx)
             try:
                 row = self._index_mgr.row_for(
                     new_entry, kb_name, path, content_hash=content_hash(new_bytes)
@@ -3521,7 +3539,8 @@ class KBService:
         )
         self._index_published_row(repo, kb_name, row, path, new_bytes)
         self._auto_embed(new_entry.id, kb_name)
-        self._run_hooks("after_save", new_entry, hook_ctx)
+        if hooks:
+            self._run_hooks("after_save", new_entry, hook_ctx)
         return WriteResult(
             entry=new_entry,
             warnings=warnings,
@@ -5197,10 +5216,14 @@ class KBService:
         return self.db.get_most_linked(kb_name, limit)
 
     def get_orphans(
-        self, kb_name: str | None = None, *, readable_kbs: set[str] | None
+        self,
+        kb_name: str | None = None,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Get entries with no links a caller within ``readable_kbs`` can see."""
-        return self.db.get_orphans(kb_name, readable_kbs=readable_kbs)
+        return self.db.get_orphans(kb_name, readable_kbs=readable_kbs, link_origin=link_origin)
 
     def get_tag_tree(
         self,

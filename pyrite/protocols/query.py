@@ -82,7 +82,7 @@ class ProtocolQuery:
             if protocol is None or rest:
                 continue
             if protocol.name == "connective" and clause["op"] in graph.WALKS:
-                context.reach[number], more = graph.walk(clause, reader, self.relations, kbs)
+                context.reach[number], more = graph.traverse(clause, reader, self.relations, kbs)
                 notes += more
             elif split and protocol.name == "connective" and clause["op"] in graph.WAITS:
                 named = clause.get("named", {}).get("relation")

@@ -1,0 +1,443 @@
+"""Pyrite's own engine: the contract over the files and the index in this process.
+
+A facade. Each operation maps its JSON onto one call of ``KBService`` (or, for
+search, ``SearchService``) and maps the answer back. The write path below is
+the one ADR-0042 and ADR-0057 built; nothing here re-implements it.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from sqlalchemy.exc import SQLAlchemyError
+
+from ..exceptions import (
+    ConflictError,
+    EntryNotFoundError,
+    EntryUnreadableError,
+    PyriteError,
+    ValidationError,
+)
+from ..services import protocol_queries
+from ..services.acting import acting_as, local_process, read_grant
+from ..services.kb_service import KBService
+from ..services.search_service import SearchService
+from ..storage.errors import storage_error_from
+from ..storage.file_operations import Append, Remove, ReplaceBody, Set, Unset
+from ..storage.index import content_hash
+from ..storage.repository import KBRepository
+from ..utils.frontmatter import Frontmatter, split_frontmatter
+from ..utils.json_utils import SafeEncoder
+from ..utils.kb_files import KBFiles
+from ..utils.yaml import load_yaml
+from .contract import OPERATIONS, Caller
+from .records import to_link, to_record, without_native
+
+_SORT = {
+    "title": "title",
+    "type": "entry_type",
+    "created": "created_at",
+    "updated": "updated_at",
+    "importance": "importance",
+    "date": "date",
+}
+_OPS: dict[str, Callable[..., Any]] = {"set": Set, "append": Append, "remove": Remove}
+#: Keys of a search row that say how it was found, not what it is.
+_FOUND = ("snippet", "rank", "rrf_score", "similarity", "distance", "legs")
+
+
+class NativeEngine:
+    """``hooks=False`` leaves plugins out: the engine does not call up, and
+    ``host.Host`` runs them above the line."""
+
+    name = "native"
+
+    def __init__(self, config: Any, db: Any, *, svc: KBService | None = None, hooks: bool = True):
+        self._svc = svc or KBService(config, db)
+        self._config = config
+        self._db = db
+        self._hooks = hooks
+
+    def kb_names(self) -> list[str]:
+        return [kb.name for kb in self._config.all_kbs()]
+
+    def supports(self) -> Mapping[str, str]:
+        return dict.fromkeys(OPERATIONS, "")
+
+    def close(self) -> None:
+        self._db.close()
+
+    def execute(self, op: str, params: dict[str, Any], caller: Caller) -> dict[str, Any]:
+        method = getattr(self, "_" + op.replace(".", "_"))
+        readable = caller.readable()
+        # Below the line these four facts still travel in context variables
+        # (ADR-0059 Context); this is the one place that binds them.
+        with (
+            local_process(caller.reach == "local"),
+            acting_as(caller.acting),
+            read_grant(lambda kb: readable is None or kb in readable),
+        ):
+            try:
+                answer: dict[str, Any] = method(params, None if readable is None else set(readable))
+            except (sqlite3.Error, SQLAlchemyError) as exc:
+                # No driver's exception crosses the line (ADR-0058 decision 3).
+                raise storage_error_from(exc) from exc
+        return answer
+
+    # -- kb ---------------------------------------------------------------
+
+    def _kb_list(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
+        out = []
+        for name in p["kb"]:
+            kb = self._config.require_kb(name)
+            out.append(
+                {
+                    "name": name,
+                    "type": kb.kb_type,
+                    "description": kb.description or "",
+                    "read_only": bool(kb.read_only),
+                    "entries": self._svc.count_entries(kb_name=name),
+                }
+            )
+        return {"kbs": out}
+
+    def _kb_schema(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
+        kb = self._config.require_kb(p["kb"])
+        held = self._svc.get_distinct_types(kb_name=kb.name)
+        types = {}
+        for name, bound in protocol_queries.kb_bindings(kb, held).items():
+            types[name] = {
+                "fields": {
+                    f: getattr(s, "field_type", None) or "text"
+                    for f, s in kb.kb_schema.type_fields(name).items()
+                },
+                "slots": [
+                    {"protocol": b.protocol, "origin": b.origin, "slots": b.to_dict()}
+                    for b in bound.bindings
+                ],
+                "satisfies": sorted(bound.satisfied),
+                "findings": bound.findings,
+            }
+        relations = protocol_queries.relations(self._config, [kb.name])
+        return {"types": types, "relations": relations.to_dict()}
+
+    # -- entry ------------------------------------------------------------
+
+    def _root(self, kb: str) -> str:
+        return str(self._config.require_kb(kb).path)
+
+    def _record(self, row: Mapping[str, Any]) -> dict[str, Any]:
+        return to_record(row, root=self._root(row["kb_name"]))
+
+    def _get(self, entry_id: str, kb: str) -> dict[str, Any]:
+        row = self._svc._read_entry(entry_id, kb)
+        if row is None:
+            raise EntryNotFoundError(f"Entry '{entry_id}' not found")
+        return row
+
+    def _entry_get(self, p: dict[str, Any], readable: Any) -> dict[str, Any]:
+        record = self._record(self._get(p["id"], p["kb"]))
+        out: dict[str, Any] = {"entry": record}
+        if p["links"]:
+            out["links"] = self._index_links(
+                {**p, "direction": "both", "origin": "wikilink"}, readable
+            )
+        return out
+
+    def _entry_scan(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
+        kb = self._config.require_kb(p["kb"])
+        repo = KBRepository(kb)
+        root, files = kb.path, KBFiles(kb.path)
+        paths = sorted(str(f.relative_to(root)) for f in repo.list_files())
+        if p["after"]:
+            paths = [path for path in paths if path > p["after"]]
+        page = paths[: p["limit"]]
+        entries, unreadable = [], []
+        for path in page:
+            try:
+                file = root / path
+                raw = files.read_bytes(file)
+                entry = repo.load_entry_from_bytes(file, raw)
+                row = self._svc._index_mgr.read_fields(
+                    entry, kb.name, file, content_hash=content_hash(raw), row=None, refused=[]
+                )
+                entries.append(without_native(self._record(row)))
+            except (PyriteError, OSError, ValueError, TypeError) as e:
+                code = e.error_code if isinstance(e, PyriteError) else "ENTRY_UNREADABLE"
+                unreadable.append({"path": path, "error_code": code})
+        more = len(paths) > len(page)
+        return {
+            "entries": entries,
+            "unreadable": unreadable,
+            "next": page[-1] if more and page else None,
+        }
+
+    def _written(self, result: Any, kb: str, dry_run: bool) -> dict[str, Any]:
+        out: dict[str, Any] = {"changed": result.changed, "warnings": result.warnings}
+        if dry_run and result.preview is not None:
+            out["entry"] = _record_of_text(kb, result.preview)
+            out["text"] = result.preview
+        else:
+            out["entry"] = self._record(self._get(result.entry.id, kb))
+        for key in ("not_moved", "removed", "not_found"):
+            if (value := getattr(result, key, None)) is not None:
+                out[key] = value
+        return out
+
+    def _entry_create(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
+        spec = {**p["fields"], "entry_type": p["type"], "body": p["body"]}
+        if p["id"]:
+            spec["id"] = p["id"]
+        config = self._svc._writable_kb(p["kb"])
+        result = self._svc._prepare_and_save(
+            p["kb"],
+            config,
+            spec,
+            allow_undeclared=bool(p.get("allow_undeclared")),
+            dry_run=p["dry_run"],
+            hooks=self._hooks,
+        )
+        return self._written(result, p["kb"], p["dry_run"])
+
+    def _entry_edit(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
+        config = self._svc.require_kb(p["kb"])
+        config.refuse_writes()
+        result = self._svc._update(
+            p["id"],
+            p["kb"],
+            {},
+            ops=[_operation(op) for op in p["ops"]],
+            restrict=True,
+            expected_hash=p["if_hash"],
+            dry_run=p["dry_run"],
+            hooks=self._hooks,
+        )
+        return self._written(result, p["kb"], p["dry_run"])
+
+    def _guard(self, p: dict[str, Any]) -> None:
+        held = self._get(p["id"], p["kb"]).get("content_hash")
+        if p["if_hash"] is not None and p["if_hash"] != held:
+            raise ConflictError(f"'{p['id']}' changed: its content_hash is not the one given")
+
+    def _entry_delete(self, p: dict[str, Any], readable: Any) -> dict[str, Any]:
+        self._guard(p)
+        result = self._svc.delete_entry(p["id"], p["kb"], readable_kbs=readable)
+        return {"id": p["id"], "changed": result.deleted, **result.as_dict()}
+
+    def _entry_rename(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
+        result = self._svc.rename_entry(p["id"], p["to"], p["kb"])
+        skipped = [
+            f"{f['path']} still names the old id: {f['reason']}"
+            for f in [*result.get("files_skipped", []), *result.get("files_partial", [])]
+        ]
+        return {
+            "id": p["to"],
+            "changed": bool(result["renamed"]),
+            "warnings": skipped,
+            "native": result,
+        }
+
+    def _entry_claim(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
+        result = self._svc.claim_entry(
+            p["id"], p["kb"], p["holder"], from_status=p["from_status"], to_status=p["to_status"]
+        )
+        if not result.get("claimed"):
+            raise ConflictError(str(result.get("error") or f"'{p['id']}' could not be claimed"))
+        entry = self._record(self._get(p["id"], p["kb"]))
+        return {"entry": entry, "changed": True, "warnings": []}
+
+    # -- index ------------------------------------------------------------
+
+    def _view(self, p: dict[str, Any]) -> dict[str, Any]:
+        """The KBs of a spanning call, as the services spell them."""
+        kbs = p["kb"]
+        return {"kb_name": kbs[0]} if len(kbs) == 1 else {"kb_names": set(kbs)}
+
+    def _index_query(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
+        view = self._view(p)
+        where = self._svc.protocol_query(p["where"], None, **view)
+        include = set(p["include"] or ("fields",))
+        out: dict[str, Any] = {}
+        if p["text"] is None:
+            filters = {
+                "entry_type": _only(p, "types"),
+                "tag": _only(p, "tags"),
+                "where": where,
+                **view,
+            }
+            if p["exclude_types"]:
+                raise ValidationError("A listing takes `types`, not `exclude_types`")
+            if p["archived"]:
+                raise ValidationError("A listing does not take `archived`")
+            rows = self._svc.list_entries(
+                sort_by=_SORT.get(p["sort"] or "updated", p["sort"]),
+                sort_order=p["order"],
+                limit=p["limit"],
+                offset=p["offset"],
+                include_warnings=True,
+                **filters,
+            )
+            total: int | None = self._svc.count_entries(**filters)
+            more = p["offset"] + len(rows) < (total or 0)
+            notes = self._svc.protocol_notices(where, **view) if where else []
+        else:
+            notes = self._svc.protocol_notices(where, **view) if where else []
+            answer = SearchService(self._db, settings=self._config.settings).search_response(
+                p["text"],
+                caller_wrote_query=True,
+                entry_types=p["types"],
+                exclude_types=p["exclude_types"],
+                tags=p["tags"],
+                include_archived=p["archived"],
+                mode=p["mode"],
+                limit=p["limit"],
+                offset=p["offset"],
+                where=where,
+                warnings=notes,
+                **view,
+            )
+            rows = answer.pop("results")
+            total, more = None, answer.pop("has_more")
+            notes = answer.pop("warnings", [])
+            out["search"] = answer
+        hits = [self._hit(row, include) for row in rows]
+        return {"hits": hits, "total": total, "more": more, "notes": notes, **out}
+
+    def _hit(self, row: dict[str, Any], include: set[str]) -> dict[str, Any]:
+        found = {k: row.pop(k) for k in _FOUND if k in row}
+        hit = self._record(row)
+        if "native" not in include:
+            hit = without_native(hit)
+        for key in ("fields", "body"):
+            if key not in include and "native" not in include:
+                hit.pop(key, None)
+        if found:
+            hit["found"] = found
+        return hit
+
+    def _index_aggregate(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
+        view = self._view(p)
+        query = self._svc.protocol_query(p["where"], p["agg"], **view)
+        assert query is not None
+        filters = {
+            **view,
+            "entry_types": p["types"],
+            "exclude_types": p["exclude_types"],
+            "tags": p["tags"],
+            "include_archived": p["archived"],
+        }
+        if p["text"] is None:
+            answer = self._svc.aggregate(query, **filters)
+        else:
+            answer = self._svc.aggregate_search(query, p["text"], mode=p["mode"], **filters)
+        return {**answer, "notes": self._svc.protocol_notices(query, **view)}
+
+    def _index_links(self, p: dict[str, Any], readable: Any) -> dict[str, Any]:
+        self._get(p["id"], p["kb"])
+        out: dict[str, Any] = {"out": [], "in": []}
+        scope = {"readable_kbs": readable, "link_origin": p["origin"]}
+        if p["direction"] in ("out", "both"):
+            rows = self._db.get_outlinks(p["id"], p["kb"], **scope)
+            out["out"] = [to_link(r) for r in rows]
+        if p["direction"] in ("in", "both"):
+            rows = self._db.get_backlinks(p["id"], p["kb"], **scope)
+            out["in"] = [to_link(r) for r in rows]
+        return out
+
+    def _index_tags(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
+        return {"tags": self._svc.get_tags(limit=p["limit"], **self._view(p))}
+
+    def _index_sync(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
+        counts = {"added": 0, "updated": 0, "removed": 0}
+        for kb in p["kb"]:
+            result = self._svc.sync_index(kb)
+            for key in counts:
+                counts[key] += int(result.get(key) or 0)
+        return counts
+
+    def _index_health(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
+        unreadable: list[dict[str, Any]] = []
+        stale: list[str] = []
+        for kb in p["kb"]:
+            root = self._root(kb).rstrip("/") + "/"
+            health = self._svc.check_index_health(kb)
+            for file in health["unreadable_files"]:
+                path = str(file["path"]).removeprefix(root)
+                unreadable.append({"kb": kb, "path": path})
+            for key in ("missing_files", "unindexed_files", "stale_entries", "content_changed"):
+                stale += [f"{kb}: {key}: {len(health[key])}"] if health[key] else []
+        return {"ok": not unreadable and not stale, "unreadable": unreadable, "stale": stale}
+
+    # -- meta -------------------------------------------------------------
+
+    def _meta_read(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
+        from ..schema.meta_ledger import KB_META_KEY, ledger_name, parse_ledger, read_ledger
+
+        row = self._get(p["id"], p["kb"])
+        text = read_ledger(self._config.require_kb(p["kb"]).path, ledger_name(p["id"]))
+        return {"records": parse_ledger(text or "")[0], "meta": row.get(KB_META_KEY)}
+
+    def _meta_append(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
+        from ..storage.meta_append import append_records
+
+        kb = self._svc.require_kb(p["kb"])
+        kb.refuse_writes()
+        self._get(p["id"], p["kb"])
+        written = append_records(
+            kb.path,
+            kb.kb_schema,
+            p["id"],
+            [p["record"]],
+            live_ids=self._db.backend.entry_ids_folding_like(p["id"], p["kb"]),
+        )
+        return {"record": written[0], "warnings": []}
+
+
+def _record_of_text(kb: str, text: str) -> dict[str, Any]:
+    """The record a file holding ``text`` would read as."""
+    split = split_frontmatter(text)
+    given = load_yaml(split.text) if isinstance(split, Frontmatter) else {}
+    fields = json.loads(json.dumps(given, cls=SafeEncoder))
+    entry_id, kind = fields.pop("id", None), fields.pop("type", "note")
+    return {
+        "kb": kb,
+        "id": entry_id,
+        "type": kind,
+        "title": fields.pop("title", None),
+        "path": None,
+        "fields": fields,
+        "body": split.body.strip() if isinstance(split, Frontmatter) else text,
+        "content_hash": content_hash(text.encode()),
+    }
+
+
+def _only(p: Mapping[str, Any], name: str) -> str | None:
+    values = p[name]
+    if values and len(values) > 1:
+        raise ValidationError(f"A listing takes one of `{name}`; use `where` for more")
+    return values[0] if values else None
+
+
+def _operation(op: Any) -> Any:
+    """One JSON edit as the file operation it means."""
+    if not isinstance(op, dict) or "op" not in op:
+        raise ValidationError(f"Not an edit: {op!r}. An edit is an object with `op`")
+    kind = op["op"]
+    if kind == "body":
+        return ReplaceBody(str(op.get("value", "")))
+    field = op.get("field")
+    if not isinstance(field, str) or not field:
+        raise ValidationError(f"The edit `{kind}` needs `field`")
+    if kind == "unset":
+        return Unset(field)
+    if kind not in _OPS:
+        raise ValidationError(f"No edit `{kind}`; there is set, append, remove, unset and body")
+    if "value" not in op:
+        raise ValidationError(f"The edit `{kind}` of `{field}` needs `value`")
+    return _OPS[kind](field, op["value"])
+
+
+__all__ = ["EntryUnreadableError", "NativeEngine"]

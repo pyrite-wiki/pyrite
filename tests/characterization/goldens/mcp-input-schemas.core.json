@@ -23,6 +23,14 @@
           "offset": {
             "description": "Pagination offset (default 0)",
             "type": "integer"
+          },
+          "origin": {
+            "description": "Which edges count: wikilink (written links, the default) or all, which adds reference fields, parents and relationship entries, each with its `origin`.",
+            "enum": [
+              "wikilink",
+              "all"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -731,6 +739,10 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "agg": {
+            "description": "Answer one aggregate over the matching entries instead of the rows: `count(*) by status`, `sum(quantifiable.value) by temporal.year`. Amounts are decimal strings and are never added across units or kinds; `truncated` says that more groups exist.",
+            "type": "string"
+          },
           "entry_type": {
             "description": "Filter by entry type",
             "type": "string"
@@ -775,6 +787,27 @@
           "tag": {
             "description": "Filter by tag",
             "type": "string"
+          },
+          "where": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ],
+            "description": "Keep entries that match every clause. A clause compares a field or a protocol attribute (`status = open`, `quantifiable.value >= 10000`) or calls an operator (`temporal.overlaps(2024-01, 2024-04)`, `temporal.due(now)`, `connective.reachable(acme, relation=owns)`). Join with `and` in one string, or pass a list. Clauses on one protocol must hold for the same value of an entry. A clause that cannot be read is refused with error_code QUERY_CLAUSE and the position."
           }
         },
         "required": [],
@@ -1267,6 +1300,10 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "agg": {
+            "description": "Answer one aggregate over the matching entries instead of the rows: `count(*) by status`, `sum(quantifiable.value) by temporal.year`. Amounts are decimal strings and are never added across units or kinds; `truncated` says that more groups exist.",
+            "type": "string"
+          },
           "date_from": {
             "description": "Start date (YYYY-MM-DD)",
             "type": "string"
@@ -1338,6 +1375,27 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "where": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ],
+            "description": "Keep entries that match every clause. A clause compares a field or a protocol attribute (`status = open`, `quantifiable.value >= 10000`) or calls an operator (`temporal.overlaps(2024-01, 2024-04)`, `temporal.due(now)`, `connective.reachable(acme, relation=owns)`). Join with `and` in one string, or pass a list. Clauses on one protocol must hold for the same value of an entry. A clause that cannot be read is refused with error_code QUERY_CLAUSE and the position."
           }
         },
         "required": [
@@ -2293,6 +2351,14 @@
           "offset": {
             "description": "Pagination offset (default 0)",
             "type": "integer"
+          },
+          "origin": {
+            "description": "Which edges count: wikilink (written links, the default) or all, which adds reference fields, parents and relationship entries, each with its `origin`.",
+            "enum": [
+              "wikilink",
+              "all"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -2636,6 +2702,10 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "agg": {
+            "description": "Answer one aggregate over the matching entries instead of the rows: `count(*) by status`, `sum(quantifiable.value) by temporal.year`. Amounts are decimal strings and are never added across units or kinds; `truncated` says that more groups exist.",
+            "type": "string"
+          },
           "entry_type": {
             "description": "Filter by entry type",
             "type": "string"
@@ -2680,6 +2750,27 @@
           "tag": {
             "description": "Filter by tag",
             "type": "string"
+          },
+          "where": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ],
+            "description": "Keep entries that match every clause. A clause compares a field or a protocol attribute (`status = open`, `quantifiable.value >= 10000`) or calls an operator (`temporal.overlaps(2024-01, 2024-04)`, `temporal.due(now)`, `connective.reachable(acme, relation=owns)`). Join with `and` in one string, or pass a list. Clauses on one protocol must hold for the same value of an entry. A clause that cannot be read is refused with error_code QUERY_CLAUSE and the position."
           }
         },
         "required": [],
@@ -2870,6 +2961,10 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "agg": {
+            "description": "Answer one aggregate over the matching entries instead of the rows: `count(*) by status`, `sum(quantifiable.value) by temporal.year`. Amounts are decimal strings and are never added across units or kinds; `truncated` says that more groups exist.",
+            "type": "string"
+          },
           "date_from": {
             "description": "Start date (YYYY-MM-DD)",
             "type": "string"
@@ -2941,6 +3036,27 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "where": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ],
+            "description": "Keep entries that match every clause. A clause compares a field or a protocol attribute (`status = open`, `quantifiable.value >= 10000`) or calls an operator (`temporal.overlaps(2024-01, 2024-04)`, `temporal.due(now)`, `connective.reachable(acme, relation=owns)`). Join with `and` in one string, or pass a list. Clauses on one protocol must hold for the same value of an entry. A clause that cannot be read is refused with error_code QUERY_CLAUSE and the position."
           }
         },
         "required": [
@@ -3238,6 +3354,14 @@
           "offset": {
             "description": "Pagination offset (default 0)",
             "type": "integer"
+          },
+          "origin": {
+            "description": "Which edges count: wikilink (written links, the default) or all, which adds reference fields, parents and relationship entries, each with its `origin`.",
+            "enum": [
+              "wikilink",
+              "all"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -3853,6 +3977,10 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "agg": {
+            "description": "Answer one aggregate over the matching entries instead of the rows: `count(*) by status`, `sum(quantifiable.value) by temporal.year`. Amounts are decimal strings and are never added across units or kinds; `truncated` says that more groups exist.",
+            "type": "string"
+          },
           "entry_type": {
             "description": "Filter by entry type",
             "type": "string"
@@ -3897,6 +4025,27 @@
           "tag": {
             "description": "Filter by tag",
             "type": "string"
+          },
+          "where": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ],
+            "description": "Keep entries that match every clause. A clause compares a field or a protocol attribute (`status = open`, `quantifiable.value >= 10000`) or calls an operator (`temporal.overlaps(2024-01, 2024-04)`, `temporal.due(now)`, `connective.reachable(acme, relation=owns)`). Join with `and` in one string, or pass a list. Clauses on one protocol must hold for the same value of an entry. A clause that cannot be read is refused with error_code QUERY_CLAUSE and the position."
           }
         },
         "required": [],
@@ -4139,6 +4288,10 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "agg": {
+            "description": "Answer one aggregate over the matching entries instead of the rows: `count(*) by status`, `sum(quantifiable.value) by temporal.year`. Amounts are decimal strings and are never added across units or kinds; `truncated` says that more groups exist.",
+            "type": "string"
+          },
           "date_from": {
             "description": "Start date (YYYY-MM-DD)",
             "type": "string"
@@ -4210,6 +4363,27 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "where": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ],
+            "description": "Keep entries that match every clause. A clause compares a field or a protocol attribute (`status = open`, `quantifiable.value >= 10000`) or calls an operator (`temporal.overlaps(2024-01, 2024-04)`, `temporal.due(now)`, `connective.reachable(acme, relation=owns)`). Join with `and` in one string, or pass a list. Clauses on one protocol must hold for the same value of an entry. A clause that cannot be read is refused with error_code QUERY_CLAUSE and the position."
           }
         },
         "required": [

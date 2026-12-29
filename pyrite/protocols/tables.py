@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from ..exceptions import InvalidParameterError
 from .registry import DERIVED_TABLES, INT, PROTOCOLS, REAL, TEXT, Protocol
 
 #: Raise when a table, a column or what a projection stores changes.
@@ -85,16 +86,26 @@ UNION ALL SELECT source_id, source_kb, target_id, target_kb, relation, origin, e
 FROM proto_edge)"""
 
 
-def has_rtree(execute: Execute) -> bool:
-    try:
-        execute("CREATE VIRTUAL TABLE temp.proto_rtree_probe USING rtree(id, a, b)")
-        execute("DROP TABLE temp.proto_rtree_probe")
-    except Exception:  # noqa: BLE001 - any refusal means this build has none
-        return False
-    return True
+#: What a read of links takes when it is asked for ``origin=all`` (ADR-0056
+#: D19): ``link``'s own columns for every edge the index holds.
+#: ``asserted_in`` is the KB whose file says so; a caller must read that too.
+ALL_LINKS = """(SELECT source_id, source_kb, target_id, target_kb, target_prefix, target_resolved,
+relation, inverse_relation, note, 'wikilink' AS origin, source_kb AS asserted_in FROM link
+UNION ALL SELECT source_id, source_kb, target_id, target_kb, NULL, 1, relation, NULL, NULL, origin,
+kb_name FROM proto_edge)"""
+
+#: The answers of ``origin`` on backlinks, outlinks, the graph and orphans.
+LINK_ORIGINS = ("wikilink", "all")
 
 
-def ensure(execute: Execute, dialect: str, *, rtree: bool | None = None) -> bool:
+def link_source(origin: str) -> str:
+    """The table a link read takes for ``origin``."""
+    if origin not in LINK_ORIGINS:
+        raise InvalidParameterError(f"`origin` is one of {', '.join(LINK_ORIGINS)}, not {origin!r}")
+    return "link" if origin == "wikilink" else ALL_LINKS
+
+
+def ensure(execute: Execute, dialect: str, *, rtree: bool = False) -> bool:
     """Make the tables, dropping ones of another layout. True when it changed anything.
 
     ``execute(sql)`` runs one statement and returns its rows.
@@ -113,8 +124,6 @@ def ensure(execute: Execute, dialect: str, *, rtree: bool | None = None) -> bool
         if protocol.shares is None:
             for statement in _create(protocol, dialect):
                 execute(statement)
-    if rtree is None:
-        rtree = dialect != "postgresql" and has_rtree(execute)
     for statement in _spatial(dialect, rtree):
         execute(statement)
     execute(f"INSERT INTO {STAMP} (kb_name, layout) VALUES ('{_LAYOUT_ROW}', {LAYOUT})")

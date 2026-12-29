@@ -55,6 +55,12 @@ class Relations:
     def get(self, name: str) -> Relation:
         return self.known.get(name) or Relation(name)
 
+    def to_dict(self) -> dict[str, dict[str, Any]]:
+        return {
+            r.name: {"inverse": r.inverse, "topology": r.topology, "points": r.points}
+            for r in self.known.values()
+        }
+
     def trees(self) -> list[Relation]:
         """The relations by which one entry is part of another."""
         return [r for r in self.known.values() if r.topology == "tree"]

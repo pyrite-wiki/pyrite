@@ -87,6 +87,10 @@ WHOLE_MODULES = frozenset(
 )
 
 DECIDED_INSIDE: dict[Site, Entry] = {
+    ("pyrite/engine/native.py", "NativeEngine._entry_scan"): (
+        {"KBFiles.read_bytes": 1},
+        "the engine's scan: names the repository listed, read through KBFiles.read_bytes",
+    ),
     ("pyrite/schema/meta_ledger.py", "open_ledger"): (
         {"KBFiles.read_bytes": 1},
         "a ledger's records reach a caller under kb_meta (#2569): KBFiles.read_bytes within .kb/meta, a link out or a second hard link refused; looked up by its one name, never by a listing",
@@ -816,7 +820,7 @@ LOCAL_ONLY: dict[Site, Entry] = {
 }
 
 SIZES = {
-    "DECIDED_INSIDE": 68,
+    "DECIDED_INSIDE": 69,
     "SAME_ANSWER": 26,
     "NOT_A_KB_FILE": 72,
     "LOCAL_ONLY": 7,

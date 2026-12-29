@@ -95,6 +95,11 @@ def get_graph(
     depth: int = Query(2, ge=1, le=3, description="Max hops from center"),
     limit: int = Query(500, ge=1, le=2000, description="Max nodes"),
     include_centrality: bool = Query(False, description="Compute betweenness centrality"),
+    origin: str = Query(
+        "wikilink",
+        pattern="^(wikilink|all)$",
+        description="Which edges count: wikilink (written links), or all",
+    ),
     graph_svc: GraphService = Depends(get_graph_service),
     scope: ReadScope = Depends(authorize(Action.KB_READ, KB)),
 ):
@@ -114,6 +119,7 @@ def get_graph(
         depth=depth,
         limit=limit,
         readable_kbs=scope.as_set(),
+        link_origin=origin,
     )
 
     if include_centrality:

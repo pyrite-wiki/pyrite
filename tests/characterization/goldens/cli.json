@@ -394,6 +394,13 @@
       },
       {
         "kind": "text",
+        "name": "origin",
+        "opts": [
+          "--origin"
+        ]
+      },
+      {
+        "kind": "text",
         "name": "output_format",
         "opts": [
           "--format"
@@ -6712,6 +6719,21 @@
       },
       {
         "kind": "text",
+        "multiple": true,
+        "name": "where",
+        "opts": [
+          "--where"
+        ]
+      },
+      {
+        "kind": "text",
+        "name": "agg",
+        "opts": [
+          "--agg"
+        ]
+      },
+      {
+        "kind": "text",
         "name": "fields",
         "opts": [
           "--fields"
@@ -9216,6 +9238,21 @@
         "name": "fields",
         "opts": [
           "--fields"
+        ]
+      },
+      {
+        "kind": "text",
+        "multiple": true,
+        "name": "where",
+        "opts": [
+          "--where"
+        ]
+      },
+      {
+        "kind": "text",
+        "name": "agg",
+        "opts": [
+          "--agg"
         ]
       },
       {
@@ -16166,6 +16203,21 @@
         "name": "fields",
         "opts": [
           "--fields"
+        ]
+      },
+      {
+        "kind": "text",
+        "multiple": true,
+        "name": "where",
+        "opts": [
+          "--where"
+        ]
+      },
+      {
+        "kind": "text",
+        "name": "agg",
+        "opts": [
+          "--agg"
         ]
       },
       {

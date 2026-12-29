@@ -103,7 +103,7 @@ def _steps(
     return steps
 
 
-def walk(
+def traverse(
     clause: dict[str, Any], reader: EdgeReader, relations: Relations, kbs: list[str] | None
 ) -> tuple[set[Key], list[str]]:
     """The entries a graph clause matches, and notes on what cut it short."""
