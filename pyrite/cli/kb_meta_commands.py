@@ -17,6 +17,7 @@ writes nothing. The work is ``pyrite.services.kb_meta_convert``.
 
 from __future__ import annotations
 
+import time
 from copy import copy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -158,6 +159,25 @@ _NO_COMMIT = typer.Option(
 )
 
 
+#: How long a run is silent before, and between, its progress lines.
+PROGRESS_SECONDS = 10.0
+
+
+class _ProgressLines:
+    """A long run's progress: a line on stderr every ``PROGRESS_SECONDS``,
+    so stdout holds the answer alone and a short run prints nothing more."""
+
+    def __init__(self, action: str):
+        self._action = action
+        self._last = time.monotonic()
+
+    def __call__(self, step: str, done: int, total: int) -> None:
+        now = time.monotonic()
+        if now - self._last >= PROGRESS_SECONDS:
+            self._last = now
+            emit(f"kb meta {self._action}: {step} {done} of {total} files", err=True)
+
+
 def _run(
     action: str,
     kb_name: str,
@@ -171,13 +191,15 @@ def _run(
     with cli_context(kbs=(kb_name,)) as (config, _db, svc):
         kb_config = config.require_kb(kb_name, db=_db)
         planner = convert.plan_move if action == "move" else convert.plan_inline
-        plan = planner(kb_config, types=types or (), fields=fields or ())
+        progress = _ProgressLines(action)
+        plan = planner(kb_config, types=types or (), fields=fields or (), progress=progress)
         try:
             result = convert.execute(
                 plan,
                 dry_run=dry_run,
                 commit=not no_commit,
                 identity=config.settings.git_identity,
+                progress=progress,
             )
         except NotAGitRepoError as e:
             e.suggestion = (

@@ -70,7 +70,7 @@ record, with what that record still gives restated (``inline``, S-1).
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -118,6 +118,15 @@ RESTATE_NOTE = (
     "restated by pyrite kb meta: the values of the record it supersedes that still read from "
     "the ledger, under the value_hash of the item as the file now holds it"
 )
+
+
+#: Told how far a run is: what was done to the files so far ("read",
+#: "planned", "written"), to how many, and of how many.
+Progress = Callable[[str, int, int], None]
+
+
+def _untold(_step: str, _done: int, _total: int) -> None:
+    """The ``Progress`` of a caller that asks for none."""
 
 
 class MetaConversionRefusedError(ValidationError):
@@ -206,7 +215,9 @@ def check_kb(kb_config: Any) -> Any:
     return schema
 
 
-def _scan(kb_config: Any, schema: Any, types: Iterable[str]) -> tuple[list[_File], Plan]:
+def _scan(
+    kb_config: Any, schema: Any, types: Iterable[str], progress: Progress = _untold
+) -> tuple[list[_File], Plan]:
     """The files to plan, and the plan with what was skipped and every id a
     ledger could be shared with. A file that does not load is skipped and
     reported, never written, but its id still counts in ``live_ids``: once it
@@ -224,7 +235,9 @@ def _scan(kb_config: Any, schema: Any, types: Iterable[str]) -> tuple[list[_File
     files: list[_File] = []
     unlisted_folders: list[str] = []
     walked = [p for p, alias_of in repo.walk_files(unreadable=unlisted_folders) if alias_of is None]
-    for path in sorted([*walked, *repo.list_collection_files()]):
+    paths = sorted([*walked, *repo.list_collection_files()])
+    for n, path in enumerate(paths):
+        progress("read", n, len(paths))
         rel = path.relative_to(kb_root).as_posix()
         is_collection = path.name == "__collection.yaml"
         raw: bytes | None = None
@@ -363,6 +376,26 @@ def _top_order(text: str) -> dict[str, int]:
     return {str(k): i for i, (k, _o) in enumerate(layout[0])} if layout else {}
 
 
+def _unset_each(text: str, paths: list[tuple[Any, ...]]) -> tuple[str, list[dict[str, Any] | None]]:
+    """``text`` with the pair at each of ``paths`` unset in turn, and each
+    one's hint (:func:`_unset_with_hint`), which describes the text as the
+    unsets before it left it. For a fixed number of parses where
+    ``fo.unset_in_turn`` can answer (#3026), else one unset at a time."""
+    hints: list[dict[str, Any] | None] = []
+    at_once = fo.unset_in_turn(text, paths, _span(text))
+    if at_once is None:
+        for path in paths:
+            text, hint = _unset_with_hint(text, path)
+            hints.append(hint)
+        return text, hints
+    for cut in at_once[1]:
+        new = text[: cut.start] + text[cut.start + cut.length :]
+        start = _lines_start(text, new, cut.start)
+        hints.append(_hint(text, new, start, cut.before, cut.anchor))
+        text = new
+    return text, hints
+
+
 def _unset_with_hint(text: str, path: tuple[Any, ...]) -> tuple[str, dict[str, Any] | None]:
     """``text`` with the pair at ``path`` unset (a value-level edit), and the
     hint that puts its exact lines back: ``{"text", "before", "between"}``,
@@ -370,18 +403,7 @@ def _unset_with_hint(text: str, path: tuple[Any, ...]) -> tuple[str, dict[str, A
     ``between`` the text from where the lines were to that key."""
     span = _span(text)
     new, _ = fo.apply(text, [fo.Unset(path)], span)
-    removed = len(text) - len(new)
-    # Where the lines went: any point between the common prefix's end and the
-    # common suffix's start gives the same text (``status_change_log`` before
-    # ``sources`` shares its first letter), so take a line start among them.
-    hi = next((i for i in range(len(new)) if new[i] != text[i]), len(new))
-    lo = hi
-    while lo > 0 and text[lo - 1] == text[lo - 1 + removed] and new[lo - 1] != "\n":
-        lo -= 1
-    start = lo if lo == 0 or new[lo - 1] == "\n" else hi
-    chunk = text[start : start + removed]
-    if text[:start] + text[start + removed :] != new:
-        return new, None
+    start = _lines_start(text, new, 0)
     parent, key = path[:-1], path[-1]
     before = fo.mapping_layout(text, span, parent)
     after = fo.mapping_layout(new, _span(new), parent)
@@ -392,17 +414,48 @@ def _unset_with_hint(text: str, path: tuple[Any, ...]) -> tuple[str, dict[str, A
     if following is not None and not isinstance(following, str):
         return new, None
     anchor = after[1] if following is None else dict(after[0]).get(following)
-    if anchor is None or anchor < start:
-        return new, None
-    return new, {"text": chunk, "before": following, "between": new[start:anchor]}
+    return new, _hint(text, new, start, following, anchor)
 
 
-def plan_move(kb_config: Any, *, types: Iterable[str] = (), fields: Iterable[str] = ()) -> Plan:
+def _lines_start(text: str, new: str, same: int) -> int:
+    """Where the characters ``new`` lacks were in ``text``; the two are known
+    to be equal up to ``same``."""
+    removed = len(text) - len(new)
+    # Where the lines went: any point between the common prefix's end and the
+    # common suffix's start gives the same text (``status_change_log`` before
+    # ``sources`` shares its first letter), so take a line start among them.
+    step = 4096
+    while same < len(new) and text[same : same + step] == new[same : same + step]:
+        same += step
+    hi = next((i for i in range(same, len(new)) if new[i] != text[i]), len(new))
+    lo = hi
+    while lo > 0 and text[lo - 1] == text[lo - 1 + removed] and new[lo - 1] != "\n":
+        lo -= 1
+    return lo if lo == 0 or new[lo - 1] == "\n" else hi
+
+
+def _hint(
+    text: str, new: str, start: int, before: str | None, anchor: int | None
+) -> dict[str, Any] | None:
+    removed = len(text) - len(new)
+    if text[:start] + text[start + removed :] != new or anchor is None or anchor < start:
+        return None
+    return {"text": text[start : start + removed], "before": before, "between": new[start:anchor]}
+
+
+def plan_move(
+    kb_config: Any,
+    *,
+    types: Iterable[str] = (),
+    fields: Iterable[str] = (),
+    progress: Progress = _untold,
+) -> Plan:
     schema = check_kb(kb_config)
-    files, plan = _scan(kb_config, schema, types)
+    files, plan = _scan(kb_config, schema, types, progress)
     plan.action = "move"
     field_filter = set(fields)
-    for f in files:
+    for n, f in enumerate(files):
+        progress("planned", n, len(files))
         records, why = _ledger(plan, f)
         if records is None:
             assert why is not None
@@ -648,10 +701,12 @@ def _plan_move_entry(
     fresh: list[dict[str, Any]] = []
     all_paths: list[str] = []
     declared: list[str] = []
+    text, found = _unset_each(text, [path for m in moves for path in m[1]])
+    in_turn = iter(found)
     for _pos, unsets, out, paths, decls in moves:
         hints: dict[Any, dict[str, Any]] = {}
         for path in unsets:
-            text, hint = _unset_with_hint(text, path)
+            hint = next(in_turn)
             if hint is not None:
                 hints[path[-1]] = {"key": path[-1], **hint}
         for record in out:
@@ -858,12 +913,19 @@ _DUPLICATE = (
 # --- inline ----------------------------------------------------------------
 
 
-def plan_inline(kb_config: Any, *, types: Iterable[str] = (), fields: Iterable[str] = ()) -> Plan:
+def plan_inline(
+    kb_config: Any,
+    *,
+    types: Iterable[str] = (),
+    fields: Iterable[str] = (),
+    progress: Progress = _untold,
+) -> Plan:
     schema = check_kb(kb_config)
-    files, plan = _scan(kb_config, schema, types)
+    files, plan = _scan(kb_config, schema, types, progress)
     plan.action = "inline"
     field_filter = set(fields)
-    for f in files:
+    for n, f in enumerate(files):
+        progress("planned", n, len(files))
         records, why = _ledger(plan, f)
         if records is None:
             assert why is not None
@@ -973,14 +1035,15 @@ def _plan_inline_entry(
     # Last in, first out: the keys a move took out last go back first, so
     # each finds the key it was taken from before.
     writes.sort(key=lambda w: w[0], reverse=True)
-    text = f.text
+    puts: list[_Put] = []
     paths: list[str] = []
     declared: list[str] = []
     for _line, item_writes in writes:
         for parent, key, value, hint, decl, _rid in reversed(item_writes):
-            text = _put_back(text, parent, key, value, hint)
+            puts.append((parent, key, value, hint))
             paths.append(_show(parent, key))
             declared.append(decl)
+    text = _put_each_back(f.text, puts)
     for path in done_paths:
         paths.append(path)
         declared.append(_decl(path))
@@ -1228,6 +1291,124 @@ def _hint_for(record: Mapping[str, Any], sub: str) -> dict[str, Any] | None:
     return restore if isinstance(restore, dict) else None
 
 
+#: One value to put back: the path of its mapping, its key, the value, its hint.
+_Put = tuple[tuple[Any, ...], str, Any, Any]
+
+
+def _put_each_back(text: str, puts: list[_Put]) -> str:
+    """``text`` with each of ``puts`` put back in turn (:func:`_put_back`):
+    for a fixed number of parses where every hint can be shown to be the one
+    used (#3026), else one at a time."""
+    at_once = _restore_in_turn(text, puts)
+    if at_once is not None:
+        return at_once
+    for parent, key, value, hint in puts:
+        text = _put_back(text, parent, key, value, hint)
+    return text
+
+
+def _hint_lines(hint: Any) -> tuple[str, str | None, str] | None:
+    """A ``restore`` hint's ``(text, before, between)``, or None when it is
+    not one ``move`` could have written."""
+    if not isinstance(hint, Mapping):
+        return None
+    chunk, before, between = hint.get("text"), hint.get("before"), hint.get("between")
+    if not isinstance(chunk, str) or not isinstance(between, str) or not chunk:
+        return None
+    if before is not None and not isinstance(before, str):
+        return None
+    return chunk, before, between
+
+
+@dataclass
+class _Mapping:
+    """Where a mapping's keys and its end are, in the text as the first
+    ``seen`` insertions of :func:`_insert_in_turn` left it."""
+
+    keys: dict[Any, int]
+    end: int
+    seen: int = 0
+
+
+def _insert_in_turn(text: str, puts: list[_Put], hints: list[tuple[str, str | None, str]]) -> str:
+    """``text`` with each hint's lines inserted where it says, by offsets
+    from one parse; ``text`` itself when one has no place. It only proposes:
+    :func:`_restore_in_turn` checks every step."""
+    parents = list(dict.fromkeys(put[0] for put in puts))
+    mappings = {
+        parent: None if layout is None else _Mapping(dict(layout[0]), layout[1])
+        for parent, layout in zip(
+            parents, fo.mapping_layouts(text, _span(text), parents), strict=True
+        )
+    }
+    full = text
+    inserted: list[tuple[int, int, tuple[Any, ...]]] = []
+    lowest = len(text)
+    for (parent, key, _value, _h), (chunk, before, between) in zip(puts, hints, strict=True):
+        mapping = mappings[parent]
+        if mapping is None:
+            return text
+        if lowest <= mapping.end:  # else every insertion so far was after it
+            for at, length, into in inserted[mapping.seen :]:
+                mapping.keys = {k: o + length if o >= at else o for k, o in mapping.keys.items()}
+                if mapping.end > at or (mapping.end == at and into == parent):
+                    mapping.end += length
+        mapping.seen = len(inserted)
+        anchor = mapping.end if before is None else mapping.keys.get(before)
+        if anchor is None or anchor < len(between):
+            return text
+        at = anchor - len(between)
+        full = full[:at] + chunk + full[at:]
+        inserted.append((at, len(chunk), parent))
+        lowest = min(lowest, at)
+        # shifted with the rest when this mapping is next read
+        mapping.keys = {k: o + len(chunk) if o >= at else o for k, o in mapping.keys.items()}
+        mapping.keys[key] = at + len(chunk) - len(chunk.lstrip(" "))
+        mapping.end += len(chunk)
+        mapping.seen = len(inserted)
+    return full
+
+
+def _restore_in_turn(text: str, puts: list[_Put]) -> str | None:
+    """What :func:`_restore` gives for each of ``puts`` in turn, or None when
+    this cannot show that it takes every hint.
+
+    The proof runs backwards: unsetting the same keys from the last text, the
+    last put back first, must pass through each text in between.
+    ``fo.unset_in_turn`` then says of each that it parses to the values of
+    the next less that key, and where the key that followed it is, which is
+    what :func:`_restore` parses a text to learn."""
+    hints = [lines for put in puts if (lines := _hint_lines(put[3])) is not None]
+    if not puts or len(hints) < len(puts):
+        return None
+    try:
+        full = _insert_in_turn(text, puts, hints)
+    except fo.OperationRefusedError:  # a path that names two keys
+        return None
+    split = split_frontmatter(full)
+    if full == text or not isinstance(split, Frontmatter):
+        return None
+    span = _span(full)
+    unset = fo.unset_in_turn(full, [(*put[0], put[1]) for put in reversed(puts)], span)
+    if unset is None or unset[0] != text:
+        return None
+    now = full
+    steps = zip(unset[1], reversed(puts), reversed(hints), strict=True)
+    for cut, (_parent, _key, value, _h), (chunk, before, between) in steps:
+        less = now[: cut.start] + now[cut.start + cut.length :]
+        at = cut.anchor - len(between)
+        if (
+            cut.before != before
+            or at < span.start
+            or less[at : cut.anchor] != between
+            or less[:at] + chunk + less[at:] != now
+            or not fo.values_equal(cut.value, value)
+        ):
+            return None
+        now = less
+    return full
+
+
 def _put_back(text: str, parent: tuple[Any, ...], key: str, value: Any, hint: Any) -> str:
     """``text`` with ``key: value`` added to the mapping at ``parent``: the
     hint's exact lines where it says, when the result parses to exactly that,
@@ -1242,13 +1423,10 @@ def _put_back(text: str, parent: tuple[Any, ...], key: str, value: Any, hint: An
 
 
 def _restore(text: str, parent: tuple[Any, ...], key: str, value: Any, hint: Any) -> str | None:
-    if not isinstance(hint, Mapping):
+    lines = _hint_lines(hint)
+    if lines is None:
         return None
-    chunk, before, between = hint.get("text"), hint.get("before"), hint.get("between")
-    if not isinstance(chunk, str) or not isinstance(between, str) or not chunk:
-        return None
-    if before is not None and not isinstance(before, str):
-        return None
+    chunk, before, between = lines
     span = _span(text)
     layout = fo.mapping_layout(text, span, parent)
     if layout is None:
@@ -1265,7 +1443,9 @@ def _restore(text: str, parent: tuple[Any, ...], key: str, value: Any, hint: Any
     if at < span.start or text[at:anchor] != between:
         return None
     candidate = text[:at] + chunk + text[at:]
-    expected = _expected(text, parent, key, value, before)
+    # ``before: None`` is the mapping's end, or a null key after these lines.
+    at_end = before is None and not any(k is None and o >= at for k, o in keys)
+    expected = _expected(text, parent, key, value, before, at_end)
     if expected is None:
         return None
     try:
@@ -1282,7 +1462,7 @@ def _restore(text: str, parent: tuple[Any, ...], key: str, value: Any, hint: Any
 
 
 def _expected(
-    text: str, parent: tuple[Any, ...], key: str, value: Any, before: str | None
+    text: str, parent: tuple[Any, ...], key: str, value: Any, before: str | None, at_end: bool
 ) -> dict[str, Any] | None:
     parsed = load_frontmatter(text)
     if parsed is None:
@@ -1294,7 +1474,7 @@ def _expected(
     if not isinstance(holder, dict) or key in holder:
         return None
     items = list(holder.items())
-    at = next((n for n, (k, _v) in enumerate(items) if k == before), len(items))
+    at = next((n for n, (k, _v) in enumerate(items) if k == before and not at_end), len(items))
     items.insert(at, (key, value))
     holder.clear()
     holder.update(items)
@@ -1346,6 +1526,7 @@ def execute(
     dry_run: bool,
     commit: bool,
     identity: Any = None,
+    progress: Progress = _untold,
 ) -> dict[str, Any]:
     """Write the plan (unless ``dry_run``) and say what happened.
 
@@ -1403,7 +1584,8 @@ def execute(
     done: list[str] = []
     if not dry_run and written:
         try:
-            for e in plan.entries:
+            for n, e in enumerate(plan.entries):
+                progress("written", n, len(plan.entries))
                 entry_id = e.file.entry.id
                 ledger = plan.ledger_rel(entry_id)
                 if plan.action == "move" and e.records:

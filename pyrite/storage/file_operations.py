@@ -175,11 +175,12 @@ bytes. The anchor refusal covers aliases.
 
 from __future__ import annotations
 
+import bisect
 import functools
 import math
 import threading
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -391,8 +392,22 @@ def mapping_layout(
     the frontmatter cannot be parsed. Read only: ``pyrite kb meta inline``
     (#2571) uses it to put a key back where ``move`` took it from, and then
     checks the result parses to exactly what it meant."""
+    return mapping_layouts(text, span, [path])[0]
+
+
+def mapping_layouts(
+    text: str, span: FrontmatterSpan, paths: Iterable[Any]
+) -> list[tuple[list[tuple[Any, int]], int] | None]:
+    """:func:`mapping_layout` of each of ``paths``, for one parse."""
     try:
         doc = _parse(text, span)
+    except OperationRefusedError:
+        return [None for _ in paths]
+    return [_layout(doc, path) for path in paths]
+
+
+def _layout(doc: _Doc, path: Any) -> tuple[list[tuple[Any, int]], int] | None:
+    try:
         segs = _segments(path) if path not in ((), "", None) else []
     except OperationRefusedError:
         return None
@@ -1485,6 +1500,241 @@ def _apply_batch(doc: _Doc, batch: list) -> tuple[_Doc, list[str]] | None:
         return (doc, outcomes) if "changed" not in outcomes else None
     new_doc, _ = _try(doc, edits, spans, expected, expected_body)
     return None if new_doc is None else (new_doc, outcomes)
+
+
+# --- many unsets in turn, one parse ------------------------------------------
+
+
+@dataclass(frozen=True)
+class Cut:
+    """One unset of :func:`unset_in_turn`, in the offsets of the text as the
+    unsets before it left it: ``length`` characters from ``start`` go.
+    ``before`` is the key that follows the pair in its mapping, None at the
+    mapping's end, and ``anchor`` where that key (or that end, as
+    ``mapping_layout`` gives it) is once the pair is gone. ``value`` is the
+    value removed."""
+
+    start: int
+    length: int
+    before: str | None
+    anchor: int
+    value: Any
+
+
+def unset_in_turn(
+    text: str, paths: list[tuple[Any, ...]], span: FrontmatterSpan
+) -> tuple[str, list[Cut]] | None:
+    """What ``apply(text, [Unset(path)], ...)`` once per path gives, each on
+    the text the one before it left, for two parses in all: the last text,
+    and each step's cut. None when this cannot show the answer is the same
+    one, a refusal included: the caller then makes the calls one by one.
+
+    **Why no step needs its own parse.** Each step takes out one pair of a
+    block mapping that keeps another pair, as whole lines, or from a dash to
+    the next key on a list item's first line. Every other node keeps its own
+    bytes, so its place is its place in the one parse less what was cut
+    before it. What a cut could change is how the node *before* it reads the
+    lines *after* it, and only a block scalar takes in lines it does not
+    already own (blank ones with spaces, or a comment: ``_cut_pair`` looks at
+    them). None is returned for the rest: an anchor anywhere (its limits are
+    counted over the whole document), a scalar that keeps its trailing blank
+    lines, a flow mapping, a mapping's only pair, a pair whose lines the span
+    rule and the edit rule read differently, line breaks YAML and this module
+    split differently. The last text is parsed and checked as ``apply`` does."""
+    try:
+        doc = _parse(text, span)
+        cutter = _Cutter(doc)
+        if doc.root is None or doc.anchored or not cutter.readable():
+            return None
+        cuts = []
+        for path in paths:
+            cut = cutter.cut(path)
+            if cut is None:
+                return None
+            cuts.append(cut)
+        if not cuts:
+            return text, cuts
+        gone = cutter.gone
+        end = FrontmatterSpan(span.start, span.end - gone, span.body - gone)
+        after = _parse(cutter.text, end)
+    except OperationRefusedError:
+        return None
+    if not _same(after.data, cutter.data) or after.body != doc.body:
+        return None
+    if _final_check(after, cutter.data):
+        return None
+    return cutter.text, cuts
+
+
+@dataclass
+class _Pairs:
+    """A block mapping under :class:`_Cutter`: the pairs it still has."""
+
+    pairs: list[tuple[Node, Node]]
+    on_dash: bool  # the first of them shares its line with a list item's dash
+    root: bool
+    data: dict
+
+
+def _at_or_missing(data: Any, path: tuple[Any, ...]) -> Any:
+    try:
+        for seg in path:
+            data = data[seg]
+    except (KeyError, IndexError, TypeError):
+        return _MISSING
+    return data
+
+
+class _Cutter:
+    """The state of :func:`unset_in_turn`: the text now, the values now, and
+    which characters of the parsed text are gone (disjoint ranges)."""
+
+    def __init__(self, doc: _Doc):
+        self.doc = doc
+        self.text = doc.text
+        self.data = dict(doc.data)
+        self.gone = 0
+        self._starts: list[int] = []
+        self._lengths: list[int] = []
+        self._own: set[Any] = set()  # top-level keys whose value is copied
+        self._mappings: dict[tuple[Any, ...], _Pairs | None] = {}
+        self._block_scalars = False
+
+    def readable(self) -> bool:
+        """Whether every line break is one ``\\n`` ends, and no scalar keeps
+        the blank lines after it. Notes whether there is a block scalar."""
+        doc = self.doc
+        yaml_text = doc.text[doc.span.start : doc.span.end]
+        if yaml_text.count("\r") != yaml_text.count("\r\n"):
+            return False
+        if any(c in yaml_text for c in "\x85\u2028\u2029"):
+            return False
+        nodes: list[Node] = [doc.root] if doc.root is not None else []
+        while nodes:
+            node = nodes.pop()
+            if isinstance(node, MappingNode):
+                nodes += [n for pair in node.value for n in pair]
+            elif isinstance(node, SequenceNode):
+                nodes += node.value
+            elif _is_block_scalar(node):
+                self._block_scalars = True
+                if _keeps(doc, node):
+                    return False
+        return True
+
+    def _now(self, pos: int) -> int:
+        """Where the parsed text's offset ``pos`` is in the text now."""
+        i = bisect.bisect_left(self._starts, pos)
+        return pos - self.gone + sum(self._lengths[i:])
+
+    def _mapping(self, path: tuple[Any, ...]) -> _Pairs | None:
+        if path not in self._mappings:
+            self._mappings[path] = self._find(path)
+        return self._mappings[path]
+
+    def _find(self, path: tuple[Any, ...]) -> _Pairs | None:
+        doc = self.doc
+        trail, found = _walk(doc, list(path))
+        node = trail[-1][2] if trail else doc.root
+        if found < len(path) or not isinstance(node, MappingNode) or node.flow_style:
+            return None
+        if path and path[0] not in self._own:
+            if path[0] not in self.data:
+                return None
+            self.data[path[0]] = _unshare(self.data[path[0]])
+            self._own.add(path[0])
+        data = _at_or_missing(self.data, path)
+        if not isinstance(data, dict) or not node.value:
+            return None
+        first = doc.s(node.value[0][0])
+        lead = doc.text[_line_start(doc.text, first) : first]
+        on_dash = bool(lead.strip(" "))
+        if on_dash and (lead.strip(" ") != "-" or lead[-1] != " "):
+            return None
+        return _Pairs(list(node.value), on_dash, node is doc.root, data)
+
+    def cut(self, path: tuple[Any, ...]) -> Cut | None:
+        parent, key = path[:-1], path[-1]
+        if len(path) == 1 and key in self._own:
+            return None  # a pair of its value was cut before it
+        mapping = self._mapping(parent)
+        if mapping is None or len(mapping.pairs) < 2 or not isinstance(key, str):
+            return None
+        names = [_node_key(k) for k, _v in mapping.pairs]
+        if names.count(key) != 1 or key not in mapping.data:
+            return None
+        at = names.index(key)
+        before = names[at + 1] if at + 1 < len(names) else None
+        if before is not None and not isinstance(before, str):
+            return None
+        where = self._cut_pair(mapping, at)
+        if where is None:
+            return None
+        start, length = where
+        del mapping.pairs[at]
+        if before is not None:
+            anchor = self._now(self.doc.s(mapping.pairs[at][0]))
+        elif mapping.root:
+            anchor = self._now(self.doc.span.end)
+        else:
+            anchor = self._now(_own_end(self.doc, _pair_end(self.doc, *mapping.pairs[-1])))
+        return Cut(start, length, before, anchor, mapping.data.pop(key))
+
+    def _cut_pair(self, mapping: _Pairs, at: int) -> tuple[int, int] | None:
+        """Cut pair ``at`` out of the text as ``_unset`` does: ``(start,
+        length)`` in the text now, or None."""
+        doc, (key, value) = self.doc, mapping.pairs[at]
+        line, key_at = _line_start(doc.text, doc.s(key)), doc.s(key)
+        end = _own_end(doc, _pair_end(doc, key, value))
+        # where the span rule reads the pair's end (`_unset_spans`)
+        named = (
+            _line_end(doc.text, _colon_end(doc, key))
+            if _is_empty(value)
+            else _check_last_line_end(doc, value)
+        )
+        if named < end:
+            return None
+        if at == 0 and mapping.on_dash:
+            # it is, or the cuts before left it, on the item's first line
+            following = doc.s(mapping.pairs[1][0])
+            start, stop = self._now(key_at), self._now(following)
+            if self.text[self._now(end) : stop].strip(" "):
+                return None  # a comment or a blank line between them
+            self._take(key_at, following, start, stop)
+            return start, stop - start
+        if doc.text[line:key_at].strip(" "):
+            return None
+        start = self._now(line)
+        stop = start + end - line
+        if not self._lines_after_are_nobodys(stop):
+            return None
+        self._take(line, end, start, stop)
+        return start, stop - start
+
+    def _lines_after_are_nobodys(self, pos: int) -> bool:
+        """Whether the blank and comment lines at ``pos`` read the same after
+        any node: a block scalar would take in a comment or a line of spaces
+        indented past it, so with one in the document only empty lines do."""
+        text, close = self.text, self.doc.span.end - self.gone
+        while pos < close:
+            end = _line_end(text, pos)
+            line = text[pos:end].rstrip("\r\n")
+            if line.strip(" \t") and not line.lstrip(" \t").startswith("#"):
+                return True
+            if line and self._block_scalars:
+                return False
+            pos = end
+        return True
+
+    def _take(self, start: int, stop: int, now_start: int, now_stop: int) -> None:
+        """Characters ``start`` to ``stop`` of the parsed text (some of them
+        gone already) are gone: ``now_start`` to ``now_stop`` of the text now."""
+        self.text = self.text[:now_start] + self.text[now_stop:]
+        i = bisect.bisect_left(self._starts, start)
+        j = bisect.bisect_left(self._starts, stop)
+        self._starts[i:j] = [start]
+        self._lengths[i:j] = [stop - start]
+        self.gone += now_stop - now_start
 
 
 # --- one operation: narrow, verify, widen -------------------------------------
