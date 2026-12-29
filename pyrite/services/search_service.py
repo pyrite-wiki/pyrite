@@ -14,9 +14,12 @@ import shlex
 import sqlite3
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
+
+from sqlalchemy.exc import DBAPIError
 
 from ..exceptions import (
     QuerySyntaxError,
@@ -558,10 +561,37 @@ class SearchService:
         lock). Not logged here: each surface logs it once, with a traceback
         (REST's central handler, MCP's dispatcher), and the CLI prints it.
         """
+        return self._classified(caller_query, kwargs.get("query"), lambda: self.db.search(**kwargs))
+
+    def aggregate(self, clauses: ProtocolQuery, text: str, **filters: Any) -> dict[str, Any]:
+        """``clauses.agg`` over the entries a keyword search for ``text`` lists:
+        those with every word or, as a search does, those with any when none has."""
+
+        def over(words: str, asked: ProtocolQuery) -> dict[str, Any]:
+            return self._classified(
+                text, words, lambda: self.db.backend.aggregate(asked, text=words, **filters)
+            )
+
+        words = self.sanitize_fts_query(text)
+        relaxed = self._relax_to_or(text)
+        if relaxed:
+            count = replace(clauses, agg={"fn": "count", "path": "*", "by": []}, notes=[])
+            if not any(group["count"] for group in over(words, count)["groups"]):
+                words = relaxed
+                clauses.notes.append("No entry has every word, so this is over those with any")
+        return over(words, clauses)
+
+    def _classified(self, caller_query: str | None, sent: Any, run: Callable[[], Any]) -> Any:
+        """``run()``, its database faults as this project's errors."""
         try:
-            return self.db.search(**kwargs)
-        except sqlite3.DatabaseError as e:
-            query = str(kwargs.get("query") or "")
+            return run()
+        except (sqlite3.DatabaseError, DBAPIError) as raised:
+            e: Exception = raised
+            if isinstance(raised, DBAPIError):
+                if not isinstance(raised.orig, sqlite3.DatabaseError):
+                    raise
+                e = raised.orig
+            query = str(sent or "")
             if not _looks_like_query_syntax_error(str(e), query):
                 raise storage_error_from(e) from e
             # Named only from the caller's own query: a token of an expanded

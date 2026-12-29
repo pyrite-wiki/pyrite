@@ -372,3 +372,46 @@ should ask of each new operator.
 
 The projection's own cost in a rebuild is 2.7% (it was 7.4%: seven `DELETE`s for an entry that
 was not there before). The ADR estimated 0.2%.
+
+## L34. 150 vectors and 470 tests passed, and two fresh readers found 32 faults
+
+Two reviewers who had not seen my reasoning each got one half and one instruction: break it. The
+protocol half gave 17 findings, the engine half 15. No vector and no test was failing. What they
+did that I had not:
+
+- **Compared with plain Python on random KBs**, not with an expected side I had written. I write
+  the cases I thought of; the wrong answers were in the others: a time that ends at midnight
+  counted in the next day too, an inverse relation walked the wrong way, a point on the date line
+  on one side of it only, a group with two totals for one unit.
+- **Tried what a person would type.** `due_date < now` returned everything.
+- **Fed it what a file may hold.** `amount: 1e999999` was multiplied out to a million digits before it was
+  refused. A 19-digit id compared as a double found its neighbours.
+- **Read the same question twice, by two ways in.** A search and the count of that search disagreed
+  when no entry had every word: one fell back to "any word", the other did not.
+
+The cheap part to keep is the first: `tests/protocols/world.py` holds the plain-Python answers, and
+`tests/backends/test_protocol_edges.py` the cases found. Every fault that was about the contract
+rather than this engine is now a vector too; fes2 fails two of the nine new ones and does not support
+five, so they were blind spots of the suite and not only of my code.
+
+ADR-0061 describes levels and vectors, and no such review. Vectors hold what is known; something
+that generates has to look for what is not.
+
+## L35. Silence is the failure mode of a derived table
+
+ADR-0056 says a value of the wrong type makes no row and is reported. I had built the report and
+nobody could see it: it went to the indexer's return value. So a sum over payments, some
+of them without a unit, answered with a clean number. The same silence twice more: after
+an edit of `kb.yaml` the tables still held the old slots until a sync, and an answer did not say so;
+and `connective.descendants_of(x)` found nothing for an epic because no relation in that KB was
+declared a tree.
+
+The rule that came out of it: **an answer from a derived table carries what the table cannot show**:
+what was left out, and whether the table is behind its declaration. ADR-0056 section 2 should say
+where the report is read, not only that there is one.
+
+## L36. A stamp needs one writer for each way in
+
+The "behind its slots" notice was wrong at once on a new KB: rows came from single writes, and only
+a sync set the stamp. The first write of a type sets it now. Anything derived needs two tests: one
+that builds the index by single writes and one that builds it by a sync.

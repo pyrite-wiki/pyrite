@@ -668,6 +668,12 @@ ALLOWED_INDEX_OPENERS = {
         "a change set's execute_sql: a read-only second connection to the index "
         "main already opened through _init_connection"
     ),
+    "pyrite/storage/plugin_state.py::_open": (
+        "a plugin's own table file, not the index (experimental spike, ADR-0060 question 10)"
+    ),
+    "pyrite/storage/plugin_state.py::__init__": (
+        "an in-memory connection that holds one call's views over a plugin's table file"
+    ),
 }
 
 

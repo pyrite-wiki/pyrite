@@ -16,11 +16,11 @@ from decimal import Decimal
 from typing import Any
 
 from ..exceptions import QueryClauseError
-from .registry import INT, KEY, PROTOCOLS, Attribute, Protocol
-from .relations import Relation, Relations
+from .registry import INT, KEY, PROTOCOLS, TIME, Attribute, Protocol
+from .relations import Relation, Relations, both_ways
 from .tables import EDGES
 from .values import (
-    CURRENCY_SCALES,
+    EXACT,
     INT64_MAX,
     MAX_SCALE,
     normal_name,
@@ -28,6 +28,7 @@ from .values import (
     parse_number,
     parse_point,
     parse_time,
+    to_minor,
     unit_name,
 )
 
@@ -140,7 +141,14 @@ class Compiler:
             )
         values = clause.get("args") if op == "in" else [clause.get("value")]
         if op not in ("=", "!=", ">", ">=", "<", "<=", "in") or not values or values == [None]:
-            raise _fault(clause, f"`{op}` is not an operator on a field")
+            meant = f": did you mean `{name.lower()}`?" if name.lower() in PROTOCOLS else ""
+            raise _fault(clause, f"`{op}` is not an operator on a field{meant}")
+        if op not in ("=", "!=", "in") and values[0] in ("now", "today") and not clause.get("text"):
+            raise _fault(
+                clause,
+                f"`{path}` is compared as text, and `{values[0]}` is a time only to a protocol: "
+                "`temporal.due.before(now)`. Or write the date",
+            )
         e = self.context.alias
         column = _COLUMN_ALIASES.get(name, name)
         quoted = bool(clause.get("text"))
@@ -173,7 +181,7 @@ class Compiler:
             number = parse_number(value)
             if number is None:
                 raise _fault(clause, f"`{column}` is a number")
-            return f"{ref} {op} {self.params.bind(float(number))}"
+            return f"{ref} {op} {self._number(number)}"
         if column == "status" and self.context.done_keys:
             ref = self._effective(self.context.alias, "id", ref)
         return f"{self._c(ref)} {op} {self.params.bind(value)}"
@@ -206,12 +214,19 @@ class Compiler:
             f"FROM json_each({e}.{source}, {self.params.bind(path)})) j"
         )
 
+    def _number(self, number: Decimal) -> str:
+        """Bound exactly where the database can: a whole number is not a float,
+        which cannot tell two ids of nineteen digits apart."""
+        if number == number.to_integral_value() and abs(number) <= INT64_MAX:
+            return self.params.bind(int(number))
+        return self.params.bind(number if self.postgres else float(number))
+
     def _json_test(self, op: str, value: str, quoted: bool) -> str:
         text = f"{self._c('j.txt')} {op} {self.params.bind(value)}"
         number = None if quoted else parse_number(value)
         if number is None:
             return f"({text})"
-        numeric = f"j.num {op} {self.params.bind(float(number))}"
+        numeric = f"j.num {op} {self._number(number)}"
         # A number is compared as one with a stored number, as text with text.
         return f"(CASE WHEN j.num IS NOT NULL THEN {numeric} ELSE {text} END)"
 
@@ -226,9 +241,7 @@ class Compiler:
         if op not in ("=", "!=", ">", ">=", "<", "<=", "in") or not values or values == [None]:
             raise _fault(clause, self._unknown(protocol, f"{name}.{op}" if name else op))
         if protocol.name == "quantifiable" and name == "value":
-            return " OR ".join(
-                self._amount(clause, "=" if op == "in" else op, v, row) for v in values
-            )
+            return self._amount(clause, op, values, row)
         if protocol.name == "temporal" and name in ("start", "end", "year", "month"):
             tests = " OR ".join(
                 self._instant(clause, name, "=" if op == "in" else op, v, row) for v in values
@@ -253,39 +266,51 @@ class Compiler:
             number = {"true": Decimal(1), "false": Decimal(0)}.get(
                 value.lower(), parse_number(value)
             )
-            if number is None or number != number.to_integral_value():
-                raise _fault(clause, f"`{clause['path']}` is a whole number")
+            if number is None or number != number.to_integral_value() or abs(number) > INT64_MAX:
+                raise _fault(clause, f"`{clause['path']}` is a whole number of at most 19 digits")
             return self.params.bind(int(number))
+        if attribute.type == TIME:
+            return self.params.bind(self._time(clause, value).start)
+        if attribute.values and value not in attribute.values:
+            raise _fault(clause, f"`{clause['path']}` is one of {', '.join(attribute.values)}")
         if attribute.column == "unit":
             value = unit_name(value) or value
         return self.params.bind(value)
 
-    def _amount(self, clause: dict[str, Any], op: str, value: str, row: str) -> str:
-        """``value`` against ``minor``, whose scale differs by unit: one bound per
+    def _amount(self, clause: dict[str, Any], op: str, values: list[str], row: str) -> str:
+        """``values`` against ``minor``, whose scale differs by unit: one bound per
         scale in use, so no row is divided and nothing is rounded."""
-        number = parse_number(value)
-        if number is None:
+        numbers = [parse_number(value) for value in values]
+        if None in numbers:
             raise _fault(clause, "`quantifiable.value` is compared with a number")
-        scales = sorted({*CURRENCY_SCALES.values(), *range(MAX_SCALE + 1)})
+        if op in ("=", "in"):
+            pairs = {
+                (scale, minor)
+                for number in numbers
+                for scale in range(MAX_SCALE + 1)
+                if (minor := to_minor(number, scale)) is not None and abs(minor) <= INT64_MAX  # type: ignore[arg-type]
+            }
+            return self._pairs(pairs, f"{row}.scale", f"{row}.minor", number=True)
         cases = []
-        for scale in scales:
-            scaled = number.scaleb(scale)
-            whole = scaled.to_integral_value(rounding="ROUND_FLOOR")
-            exact = whole == scaled
-            bound = max(-INT64_MAX, min(INT64_MAX, int(whole)))
+        for scale in range(MAX_SCALE + 1):
+            scaled = numbers[0].scaleb(scale, EXACT)  # type: ignore[union-attr]
+            whole = scaled.to_integral_value(rounding="ROUND_FLOOR", context=EXACT)
             # Between two whole values: < and >= move to the next one up.
-            if not exact and op == "=":
-                test = "1 = 0"
-            elif not exact and op == "!=":
-                test = "1 = 1"
+            bound = int(whole) + (whole != scaled and op in ("<", ">="))
+            if abs(bound) > INT64_MAX or (whole != scaled and op == "!="):
+                larger = op in ("<", "<=") if bound > 0 else op in (">", ">=")
+                test = "1 = 1" if larger or op == "!=" else "1 = 0"
             else:
-                shift = 1 if not exact and op in ("<", ">=") else 0
-                test = f"{row}.minor {op} {self.params.bind(bound + shift)}"
+                test = f"{row}.minor {op} {self.params.bind(bound)}"
             cases.append(f"({row}.scale = {scale} AND {test})")
         return f"({' OR '.join(cases)})"
 
     def _instant(self, clause: dict[str, Any], name: str, op: str, value: str, row: str) -> str:
         if name in ("year", "month"):
+            when = parse_time(value)
+            if when is None or when.precision != name:
+                wanted = "a year, as 2024" if name == "year" else "a month of a year, as 2024-03"
+                raise _fault(clause, f"`{clause['path']}` is {wanted}")
             ref = f"substr({row}.start_at, 1, {4 if name == 'year' else 7})"
             return f"{ref} {op} {self.params.bind(value)}"
         when = self._time(clause, value)
@@ -355,14 +380,21 @@ class Compiler:
     def _within(self, box: tuple[float, float, float, float], row: str) -> str:
         """Wholly inside, edges included. A box whose west is east of its east
         crosses the 180th meridian: it is the two strips either side of it."""
-        south, west, north, east = (self.params.bind(v) for v in box)
+        south, north = self.params.bind(box[0]), self.params.bind(box[2])
         lat = f"{row}.south >= {south} AND {row}.north <= {north}"
+        if box[1] == -180 and box[3] == 180:
+            return f"{row}.south IS NOT NULL AND {lat}"
+        west, east = self.params.bind(box[1]), self.params.bind(box[3])
         whole = f"{row}.west <= {row}.east AND {row}.west >= {west} AND {row}.east <= {east}"
         if box[1] > box[3]:
             whole = (
                 f"(({row}.west <= {row}.east AND ({row}.west >= {west} OR {row}.east <= {east})) OR "
                 f"({row}.west > {row}.east AND {row}.west >= {west} AND {row}.east <= {east}))"
             )
+        elif box[1] == -180 or box[3] == 180:
+            # The two edges are one meridian: a point on it is on both.
+            whole = f"({whole} OR ({row}.west = {row}.east AND {row}.west IN (-180, 180)))"
+            return f"{row}.south IS NOT NULL AND {lat} AND {whole}"
         test = f"{row}.south IS NOT NULL AND {lat} AND {whole}"
         return f"{self._narrow(box, row)}{test}"
 
@@ -408,19 +440,18 @@ class Compiler:
         if op == "resolves":
             scheme = f" AND {row}.scheme = {self.params.bind(named['scheme'])}" if named else ""
             return f"{row}.norm = {self.params.bind(normal_name(args[0]))}{scheme}"
-        pairs = [
-            f"({row}.scheme = {self.params.bind(a)} AND {row}.norm = {self.params.bind(b)})"
-            for a, b in sorted(self.context.identifiers.get(number, ()))
-            if not named or a == named["scheme"]
-        ]
-        if not pairs:
-            return "1 = 0"
+        pairs = {
+            (scheme, norm)
+            for scheme, norm in self.context.identifiers.get(number, ())
+            if not named or scheme == named["scheme"]
+        }
         # Of the row, not of the entry around it: that would tie the inner read
         # to each entry, and ask it as many times as there are entries.
         itself = self._keys(
             self.context.itself.get(number, set()), f"{row}.entry_id", f"{row}.kb_name"
         )
-        return f"{row}.kind = 'identifier' AND ({' OR '.join(pairs)}) AND {_absent(itself)}"
+        shared = self._pairs(pairs, f"{row}.scheme", f"{row}.norm")
+        return f"{row}.kind = 'identifier' AND {shared} AND {_absent(itself)}"
 
     def _row_test(
         self, clause: dict[str, Any], protocol: Protocol, rest: str, row: str, number: int = -1
@@ -441,11 +472,8 @@ class Compiler:
             )
         if op in protocol.predicates and not rest:
             if protocol.name == "statusable":
-                settled = f"{row}.settled = 1"
-                if self.context.done_keys:
-                    done = self._effective(row, "entry_id", f"{row}.status")
-                    settled = f"({settled} OR {done} = 'done')"
-                return settled if op == "settled" else f"NOT {settled}"
+                unsettled = f"({self._unsettled(row)})"
+                return unsettled if op == "open" else f"NOT {unsettled}"
         if not rest:
             raise _fault(clause, self._unknown(protocol, op))
         if "." in rest:
@@ -465,18 +493,22 @@ class Compiler:
     def _keys(self, keys: set[Key], entry_id: str = "", kb: str = "") -> str:
         """The entries among ``keys``, as one bound JSON value: a reach can be
         larger than a database's limit on parameters."""
+        e = self.context.alias
+        return self._pairs(keys, entry_id or f"{e}.id", kb or f"{e}.kb_name")
+
+    def _pairs(self, pairs: set[Any], one: str, two: str, *, number: bool = False) -> str:
+        """``(one, two)`` is among ``pairs``."""
         import json
 
-        e = self.context.alias
-        entry_id, kb = entry_id or f"{e}.id", kb or f"{e}.kb_name"
-        bound = self.params.bind(json.dumps(sorted(keys)))
+        bound = self.params.bind(json.dumps(sorted(pairs)))
         if self.postgres:
+            cast = "::bigint" if number else ""
             return (
                 f"EXISTS (SELECT 1 FROM jsonb_array_elements(CAST({bound} AS jsonb)) k "
-                f"WHERE k ->> 0 = {entry_id} AND k ->> 1 = {kb})"
+                f"WHERE (k ->> 0){cast} = {one} AND (k ->> 1){cast} = {two})"
             )
         return (
-            f"({entry_id}, {kb}) IN (SELECT json_extract(value, '$[0]'), "
+            f"({one}, {two}) IN (SELECT json_extract(value, '$[0]'), "
             f"json_extract(value, '$[1]') FROM json_each({bound}))"
         )
 
@@ -494,19 +526,26 @@ class Compiler:
         if clause["op"] == "blocked":
             return blocked
         mine = f"SELECT 1 FROM proto_status m WHERE m.entry_id = {e}.id AND m.kb_name = {e}.kb_name"
-        return f"({_absent(blocked)} AND EXISTS ({mine} AND m.settled = 0))"
+        return f"({_absent(blocked)} AND EXISTS ({mine} AND {self._unsettled('m')}))"
+
+    def _unsettled(self, row: str) -> str:
+        """Of a status row: not settled, in its file or by its finished children."""
+        done = ""
+        if self.context.done_keys:
+            done = f" AND {self._effective(row, 'entry_id', f'{row}.status')} <> 'done'"
+        return f"{row}.settled = 0{done}"
 
     def waiting(self, relations: list[Relation]) -> str:
         """``SELECT`` the keys that depend on an unsettled entry in view."""
-        names = ", ".join(self.params.bind(r.name) for r in relations) or "NULL"
-        backs = ", ".join(self.params.bind(r.inverse) for r in relations if r.inverse) or "NULL"
+        names, backs = (
+            ", ".join(self.params.bind(name) for name in side) or "NULL"
+            for side in both_ways(relations)
+        )
         view = ""
         if self.context.kbs is not None:
             kbs = ", ".join(self.params.bind(k) for k in self.context.kbs) or "NULL"
             view = f" AND s.kb_name IN ({kbs}) AND v.kb_name IN ({kbs})"
-        settled = "s.settled = 0"
-        if self.context.done_keys:
-            settled += f" AND {self._effective('s', 'entry_id', 's.status')} <> 'done'"
+        settled = self._unsettled("s")
         return (
             f"SELECT v.source_id, v.source_kb FROM {EDGES} v JOIN proto_status s "
             "ON s.entry_id = v.target_id AND s.kb_name = v.target_kb "
@@ -601,7 +640,8 @@ class Compiler:
             ], f"{g}.txt"
         where = "$" if source == "aliases" else f'$."{name}"'
         return [f"LEFT JOIN json_each({e}.{source}, {self.params.bind(where)}) {g}"], (
-            f"CAST({g}.value AS TEXT)"
+            f"CASE WHEN {g}.type IN ('true', 'false') THEN {g}.type "
+            f"ELSE CAST({g}.value AS TEXT) END"
         )
 
     # -- the whole ----------------------------------------------------------
@@ -794,29 +834,20 @@ def aggregate_sql(
 
 def merge_groups(halves: list[list[dict[str, Any]]], shape: Grouping) -> dict[str, Any]:
     """The answer from one database's groups, or a change set's two halves'."""
-    fixed = 4 if shape.amounts else 0
-    width = fixed + len(shape.by)
     merged: dict[tuple[Any, ...], dict[str, Any]] = {}
-    for rows in halves:
-        for row in rows:
-            key = tuple(row[f"k{i}"] for i in range(width))
-            total = int(row["hi"] or 0) * (_LOW + 1) + int(row["lo"] or 0)
-            old = merged.get(key)
-            if old is None:
-                merged[key] = {
-                    "n": int(row["n"]),
-                    "sum": total,
-                    "low": row["low"],
-                    "high": row["high"],
-                }
-                continue
-            old["n"] += int(row["n"])
-            old["sum"] += total
-            for name, pick in (("low", min), ("high", max)):
-                found = [v for v in (old[name], row[name]) if v is not None]
-                old[name] = pick(found) if found else None
+    for row in (row for rows in halves for row in rows):
+        total = int(row["hi"] or 0) * (_LOW + 1) + int(row["lo"] or 0)
+        one = {"n": int(row["n"]), "sum": total, "low": row["low"], "high": row["high"]}
+        at = 0
+        if shape.amounts:  # `a.unit, a.kind, a.scale, a.summable`
+            one |= {"scale": int(row["k2"]), "summable": bool(row["k3"])}
+            at = 4
+        by = [row[f"k{i}"] for i in range(at, at + len(shape.by))]
+        key = (*((row["k0"], row["k1"]) if at else ()), *by)
+        old = merged.get(key)
+        merged[key] = one if old is None else _joined(old, one)
     ordered = sorted(merged.items(), key=lambda kv: [(v is None, str(v)) for v in kv[0]])
-    groups = [g for key, one in ordered if (g := _group(key, one, shape, fixed)) is not None]
+    groups = [_group(key, one, shape) for key, one in ordered]
     return {
         "fn": shape.fn,
         "path": shape.path,
@@ -826,18 +857,41 @@ def merge_groups(halves: list[list[dict[str, Any]]], shape: Grouping) -> dict[st
     }
 
 
-def _group(
-    key: tuple[Any, ...], one: dict[str, Any], shape: Grouping, fixed: int
-) -> dict[str, Any] | None:
+def _joined(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    """Two parts of one group: a change set's halves, or amounts of one unit and
+    kind that two types keep to a different number of places."""
+    if "scale" in a and a["scale"] != b["scale"]:
+        fine = max(a["scale"], b["scale"])
+        a, b = (
+            {
+                **part,
+                "scale": fine,
+                **{
+                    name: None if part[name] is None else part[name] * 10 ** (fine - part["scale"])
+                    for name in ("sum", "low", "high")
+                },
+            }
+            for part in (a, b)
+        )
+    out = {**a, "n": a["n"] + b["n"], "sum": a["sum"] + b["sum"]}
+    for name, pick in (("low", min), ("high", max)):
+        found = [v for v in (a[name], b[name]) if v is not None]
+        # As the databases order them: numbers before text.
+        out[name] = pick(found, key=lambda v: (isinstance(v, str), v)) if found else None
+    if "summable" in a:
+        out["summable"] = a["summable"] and b["summable"]
+    return out
+
+
+def _group(key: tuple[Any, ...], one: dict[str, Any], shape: Grouping) -> dict[str, Any]:
     from .values import from_minor
 
-    out: dict[str, Any] = {"key": dict(zip(shape.by, key[fixed:], strict=True))}
-    scale = 0
+    scale = one.get("scale", 0)
+    out: dict[str, Any] = {"key": dict(zip(shape.by, key[2 * shape.amounts :], strict=True))}
     if shape.amounts:
-        unit, kind, scale, summable = key[:4]
-        out |= {"unit": unit, "kind": kind}
-        if shape.fn == "sum" and not summable:
-            why = f"`{kind}` is not summable"
+        out |= {"unit": key[0], "kind": key[1]}
+        if shape.fn == "sum" and not one["summable"]:
+            why = f"`{key[1]}` is not summable"
             return {**out, "count": one["n"], "value": None, "refused": why}
     out["count"] = one["n"]
     if shape.fn == "count":
@@ -845,9 +899,9 @@ def _group(
     elif not one["n"]:
         out["value"] = None
     elif shape.fn == "avg":
-        exact = Decimal(one["sum"]).scaleb(-int(scale)) / one["n"]
-        out["value"] = format(exact.quantize(Decimal(1).scaleb(-int(scale) - 4)), "f")
+        exact = Decimal(one["sum"]).scaleb(-scale, EXACT) / one["n"]
+        out["value"] = format(exact.quantize(Decimal(1).scaleb(-scale - 4)), "f")
     else:
         value = one["sum"] if shape.fn == "sum" else one["low" if shape.fn == "min" else "high"]
-        out["value"] = from_minor(int(value), int(scale)) if shape.number else value
+        out["value"] = from_minor(int(value), scale) if shape.number else value
     return out

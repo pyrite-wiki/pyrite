@@ -17,6 +17,8 @@ L2/the-hash-is-of-the-bytes  #2581 engine: `content_hash` is BLAKE3, `blake3:...
 # Protocol queries.
 Q/a-protocol-nothing-satisfies  #2725 engine: the answer is empty and `notes` does not say why
 Q/a-type-may-name-its-protocols  #2725 engine: a kb.yaml with `protocols: [assignable]` is not opened at all
+Q/what-is-left-out-is-said  #2725 engine: an amount without a unit is left out of a sum and `notes` does not say so
+Q/whole-numbers-are-exact  #2725 engine: a whole number is compared as a double, so an id of 19 digits finds its neighbours
 
 # Refusals.
 O3/an-anchor-is-not-edited  #2725 engine: a file with a YAML anchor is ENTRY_UNREADABLE, to a read too

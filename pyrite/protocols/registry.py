@@ -12,6 +12,10 @@ from dataclasses import dataclass, field
 TEXT, INT, REAL = "text", "integer", "real"
 #: An entry's name in a clause; two columns, ``<column>_id`` and ``<column>_kb``.
 KEY = "entry"
+#: A time in a clause, stored as the text of where it starts.
+TIME = "time"
+#: Where an edge can come from.
+ORIGINS = ("wikilink", "reference", "relationship")
 
 TIME_TYPES = frozenset({"date", "datetime", "text", "number"})
 TEXT_TYPES = frozenset({"text", "select"})
@@ -38,6 +42,8 @@ class Attribute:
 
     column: str
     type: str = TEXT
+    #: All there are, where that is known: another is refused, not matched by nothing.
+    values: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -101,7 +107,7 @@ PROTOCOLS: dict[str, Protocol] = {
             ),
             attributes=_attrs(
                 "slot",
-                "precision",
+                precision=Attribute("precision", values=("year", "month", "day", "timestamp")),
                 start=Attribute("start_at"),
                 end=Attribute("end_excl"),
                 year=Attribute("year"),
@@ -139,7 +145,7 @@ PROTOCOLS: dict[str, Protocol] = {
             needs=("assignee",),
             table="proto_assignment",
             columns=(("assignee", TEXT), ("assigned_at", TEXT)),
-            attributes=_attrs("assignee", "assigned_at"),
+            attributes=_attrs("assignee", assigned_at=Attribute("assigned_at", TIME)),
             predicates=("unassigned",),
             indexes=(("assignee",),),
             default_bound=True,
@@ -184,7 +190,7 @@ PROTOCOLS: dict[str, Protocol] = {
                 "slot",
                 "unit",
                 "kind",
-                "as_of",
+                as_of=Attribute("as_of", TIME),
                 value=Attribute("minor", REAL),
                 summable=Attribute("summable", INT),
             ),
@@ -211,7 +217,12 @@ PROTOCOLS: dict[str, Protocol] = {
                 ("north", REAL),
                 ("east", REAL),
             ),
-            attributes=_attrs("kind", "label", "code", "slot"),
+            attributes=_attrs(
+                "label",
+                "code",
+                "slot",
+                kind=Attribute("kind", values=("address", "point", "area", "jurisdiction")),
+            ),
             operators={
                 "within": "SOUTH, WEST, NORTH, EAST",
                 "near": "LATITUDE, LONGITUDE, KM",
@@ -230,7 +241,9 @@ PROTOCOLS: dict[str, Protocol] = {
             needs=("aliases", "identifiers"),
             table="proto_identifier",
             columns=(("text", TEXT), ("norm", TEXT), ("kind", TEXT), ("scheme", TEXT)),
-            attributes=_attrs("text", "kind", "scheme"),
+            attributes=_attrs(
+                "text", "scheme", kind=Attribute("kind", values=("name", "identifier"))
+            ),
             operators={
                 "resolves": "TEXT, scheme=NAME",
                 "shares_identifier_with": "ID, scheme=NAME",
@@ -258,7 +271,7 @@ PROTOCOLS: dict[str, Protocol] = {
             ),
             attributes=_attrs(
                 "relation",
-                "origin",
+                origin=Attribute("origin", values=ORIGINS),
                 **{"from": Attribute("source", KEY), "to": Attribute("target", KEY)},
             ),
             operators={
@@ -286,5 +299,10 @@ PROTOCOLS: dict[str, Protocol] = {
     )
 }
 
-#: Every table a protocol owns. All are derived: a rebuild refills them (#1487).
-DERIVED_TABLES = tuple(p.table for p in PROTOCOLS.values() if p.shares is None)
+#: The values that made no row, so that an answer can say what it leaves out.
+REPORTS = "proto_report"
+REPORT_COLUMNS = tuple((name, TEXT) for name in ("protocol", "slot", "field", "value", "reason"))
+
+#: Every table a protocol owns, and the reports. All are derived: a rebuild
+#: refills them (#1487).
+DERIVED_TABLES = (*(p.table for p in PROTOCOLS.values() if p.shares is None), REPORTS)

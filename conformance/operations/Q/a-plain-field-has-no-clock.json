@@ -1,0 +1,42 @@
+{
+  "why": "`now` is a time where a protocol says what the field is. Compared with a plain field it would be a word, and every date is before it: refuse it (ADR-0056 section 5, a value of the wrong type).",
+  "fixture": "times",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {
+        "where": "deadline < now"
+      },
+      "expect": {
+        "refused": "QUERY_CLAUSE",
+        "exit": 1
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "where": "deadline > today"
+      },
+      "expect": {
+        "refused": "QUERY_CLAUSE",
+        "exit": 1
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "where": "temporal.due.before(now)"
+      },
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              "overdue"
+            ],
+            "$by": "id"
+          }
+        }
+      }
+    }
+  ]
+}

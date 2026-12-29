@@ -104,3 +104,15 @@ def test_an_entry_edited_out_of_a_filter_leaves_its_answer(halves):
     assert overlay.count_entries(kb_name="test", status="open") == 0
     assert overlay.search("pipelines", kb_name="test", status="open") == []
     assert [e["id"] for e in overlay.search("pipelines", kb_name="test", status="closed")] == ["a"]
+
+
+def test_a_group_may_hold_numbers_in_one_half_and_words_in_the_other(halves):
+    main, diff, _ = halves
+    for db, value in ((main, 3), (diff, "three")):
+        entry = {"id": f"n-{value}", "type": "deal", "fields": {"stage": "odd", "n": value}}
+        db.backend.upsert_entry(world.row(entry))
+    both = OverlaySearchBackend(main.backend, diff)
+    for agg, value in (("count(n)", 2), ("min(n)", 3), ("max(n)", "three")):
+        query = ProtocolQuery.parse("stage = odd", agg, now=NOW)
+        (one,) = both.aggregate(query, kb_names=["test"])["groups"]
+        assert one["value"] == value

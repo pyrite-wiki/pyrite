@@ -5,6 +5,7 @@ SQL that differs is the compiler's (``pyrite/protocols/compile.py``)."""
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import replace
 from typing import Any
@@ -15,6 +16,7 @@ from ...protocols import tables
 from ...protocols.compile import MAX_GROUPS, Compiler, Context, merge_groups
 from ...protocols.graph import Key
 from ...protocols.query import ProtocolQuery
+from ...protocols.registry import REPORTS
 from ...protocols.relations import Relation
 
 
@@ -74,6 +76,25 @@ class ProtocolOps:
             params,
         )
         self._session.commit()
+
+    def protocol_reports(
+        self, protocols: Iterable[str], kbs: list[str] | None, *, exclude: set[Key] | None = None
+    ) -> dict[tuple[str, str, str], int]:
+        """``{(protocol, field, reason): entries}`` of the values that made no row."""
+        params: dict[str, Any] = {}
+        where = self._in("protocol", "p", sorted(protocols), params)
+        where += self._in("kb_name", "kb", kbs, params)
+        rows = self._exec(
+            f"SELECT DISTINCT entry_id, kb_name, protocol, field, reason FROM {REPORTS} "
+            f"WHERE 1 = 1{where}",
+            params,
+        )
+        dead = exclude or set()
+        return Counter(
+            (r["protocol"], r["field"], r["reason"])
+            for r in rows
+            if (r["entry_id"], r["kb_name"]) not in dead
+        )
 
     # -- the reads a query needs before it is one statement -------------------
 
@@ -253,6 +274,8 @@ class ProtocolOps:
         tags: list[str] | None = None,
         date_from: str | None = None,
         date_to: str | None = None,
+        fips: str | None = None,
+        state: str | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """``list_entries``'s filters on ``e``, for a statement that is not a listing."""
         params: dict[str, Any] = {}
@@ -272,6 +295,10 @@ class ProtocolOps:
                 name = "l_from" if op == ">=" else "l_to"
                 sql += f" AND e.date {op} :{name}"
                 params[name] = bound
+        for column, value in (("fips", fips), ("state", state)):
+            if value:
+                sql += f" AND e.{column} = :l_{column}"
+                params[f"l_{column}"] = value
         for number, name in enumerate([*([tag] if tag else []), *(tags or [])]):
             sql += (
                 " AND EXISTS (SELECT 1 FROM entry_tag let JOIN tag lt ON lt.id = let.tag_id WHERE "

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .bindings import Binding, Source, TypeBindings
-from .registry import DERIVED_TABLES, PROTOCOLS
+from .registry import DERIVED_TABLES, PROTOCOLS, REPORTS
 from .values import (
     INT64_MAX,
     MAX_SCALE,
@@ -38,8 +38,11 @@ class Projection:
     rows: dict[str, list[dict[str, Any]]] = field(
         default_factory=lambda: {table: [] for table in DERIVED_TABLES}
     )
-    #: Values that made no row, each once: ``{protocol, slot, field, value, reason}``.
-    reports: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def reports(self) -> list[dict[str, Any]]:
+        """Values that made no row, each once: ``{protocol, slot, field, value, reason}``."""
+        return self.rows[REPORTS]
 
     def add(self, protocol: str, **row: Any) -> None:
         self.rows[PROTOCOLS[protocol].table].append(row)
@@ -49,7 +52,7 @@ class Projection:
             {
                 "protocol": protocol,
                 "slot": slot,
-                "field": source.value if source is not None else None,
+                "field": str(source.value) if source is not None else None,
                 "value": _shown(value),
                 "reason": why,
             }

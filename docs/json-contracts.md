@@ -4176,6 +4176,10 @@ are never added. A kind that is not summable has `value: null` and `refused` wit
 | `QUERY_CLAUSE` | a clause does not parse, names no protocol, field or operator, or has a value of the wrong kind. The message names the clause and the character. REST: 422 | no |
 | `ENGINE_UNSUPPORTED` | the engine behind the interface has no such operation, or would mean something else by it. Never an approximate answer | no |
 
-`backlinks --origin all`, `GET /links` and MCP `kb_backlinks` with `origin: "all"` count every edge
-(reference fields, parents, relationship entries) and give each row an `origin`. The default,
+An answer's notices (`warnings`) say what it cannot show by itself: a protocol no type in view
+satisfies, an index made under other slots than today's, and, with `agg`, the values left out of
+the total and why (`quantifiable leaves out amount of 2 entries: it has no unit`).
+
+`backlinks --origin all`, `GET /graph?origin=all` and MCP `kb_backlinks` with `origin: "all"` count
+every edge (reference fields, parents, relationship entries) and give each one an `origin`. The default,
 `wikilink`, is written links, as before.

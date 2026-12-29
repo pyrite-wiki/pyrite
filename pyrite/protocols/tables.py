@@ -12,10 +12,10 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from ..exceptions import InvalidParameterError
-from .registry import DERIVED_TABLES, INT, PROTOCOLS, REAL, TEXT, Protocol
+from .registry import DERIVED_TABLES, INT, PROTOCOLS, REAL, REPORT_COLUMNS, REPORTS, TEXT
 
 #: Raise when a table, a column or what a projection stores changes.
-LAYOUT = 1
+LAYOUT = 2
 STAMP = "proto_stamp"
 
 #: Which types a KB's stamp was computed for are the KB's, not the database's:
@@ -36,16 +36,21 @@ def _column(name: str, kind: str, dialect: str) -> str:
     return f"{name} {spelled}"
 
 
-def _create(protocol: Protocol, dialect: str) -> list[str]:
-    table = protocol.table
-    columns = ", ".join(_column(name, kind, dialect) for name, kind in protocol.columns)
+#: Every table written with an entry: ``{name: (columns, indexes)}``.
+_TABLES = {p.table: (p.columns, p.indexes) for p in PROTOCOLS.values() if p.shares is None}
+_TABLES[REPORTS] = (REPORT_COLUMNS, ())
+
+
+def _create(table: str, dialect: str) -> list[str]:
+    names, indexes = _TABLES[table]
+    columns = ", ".join(_column(name, kind, dialect) for name, kind in names)
     out = [
         f"CREATE TABLE IF NOT EXISTS {table} (entry_id text NOT NULL, kb_name text NOT NULL, "
         f"{columns}, FOREIGN KEY (entry_id, kb_name) REFERENCES entry (id, kb_name) "
         "ON DELETE CASCADE)",
         f"CREATE INDEX IF NOT EXISTS ix_{table}_entry ON {table} (entry_id, kb_name)",
     ]
-    for keys in protocol.indexes:
+    for keys in indexes:
         name = f"ix_{table}_{'_'.join(keys)}"
         out.append(f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({', '.join(keys)})")
     return out
@@ -120,10 +125,9 @@ def ensure(execute: Execute, dialect: str, *, rtree: bool = False) -> bool:
         return False
     drop(execute, dialect)
     execute(stamp)
-    for protocol in PROTOCOLS.values():
-        if protocol.shares is None:
-            for statement in _create(protocol, dialect):
-                execute(statement)
+    for table in DERIVED_TABLES:
+        for statement in _create(table, dialect):
+            execute(statement)
     for statement in _spatial(dialect, rtree):
         execute(statement)
     execute(f"INSERT INTO {STAMP} (kb_name, layout) VALUES ('{_LAYOUT_ROW}', {LAYOUT})")
@@ -141,12 +145,11 @@ def drop(execute: Execute, dialect: str) -> None:
 
 #: ``INSERT`` with the driver-neutral ``:name`` parameters the backends use.
 INSERTS = {
-    p.table: (
-        f"INSERT INTO {p.table} (entry_id, kb_name, {', '.join(c for c, _ in p.columns)}) "
-        f"VALUES (:entry_id, :kb_name, {', '.join(':' + c for c, _ in p.columns)})"
+    table: (
+        f"INSERT INTO {table} (entry_id, kb_name, {', '.join(c for c, _ in columns)}) "
+        f"VALUES (:entry_id, :kb_name, {', '.join(':' + c for c, _ in columns)})"
     )
-    for p in PROTOCOLS.values()
-    if p.shares is None
+    for table, (columns, _) in _TABLES.items()
 }
 
 

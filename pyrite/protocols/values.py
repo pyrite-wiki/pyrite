@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Context, Decimal, InvalidOperation
 from typing import Any, NamedTuple
 
 INT64_MAX = 2**63 - 1
@@ -29,9 +29,13 @@ class Interval(NamedTuple):
 _YEAR = re.compile(r"\d{4}")
 _MONTH = re.compile(r"(\d{4})-(\d{2})")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+_OFFSET = re.compile(r"(Z|[+-]\d{2}(:?\d{2}){0,2})$", re.I)
 
 
 def _stamp(moment: datetime) -> str:
+    """One text for one instant: midnight is the day's own, as `_day_after` writes it."""
+    if moment.time() == time.min:
+        return moment.date().isoformat()
     text = moment.isoformat(timespec="microseconds" if moment.microsecond else "seconds")
     return text.removesuffix("+00:00")
 
@@ -87,7 +91,8 @@ def parse_time(value: Any) -> Interval | None:
             if moment.microsecond:
                 step = timedelta(microseconds=1)
             else:
-                step = timedelta(seconds=1) if text.count(":") >= 2 else timedelta(minutes=1)
+                clock = _OFFSET.sub("", text[11:])
+                step = timedelta(seconds=1) if clock.count(":") >= 2 else timedelta(minutes=1)
             return _moment(moment, step)
     except (ValueError, OverflowError):
         return None
@@ -132,6 +137,13 @@ def unit_scale(unit: str) -> int:
     return CURRENCY_SCALES.get(unit, DEFAULT_SCALE)
 
 
+#: A number's size and length: what a double can hold, and more digits than
+#: any amount has. `1e999999` is nine characters and a million digits.
+_MAX_EXPONENT, _MAX_DIGITS = 300, 100
+#: Arithmetic that rounds none of them. The default context keeps 28 digits.
+EXACT = Context(prec=2 * _MAX_EXPONENT + _MAX_DIGITS)
+
+
 def parse_number(value: Any) -> Decimal | None:
     """The exact decimal a value writes. A float is the shortest decimal that
     reads back as it, which is the text YAML parsed it from."""
@@ -141,13 +153,15 @@ def parse_number(value: Any) -> Decimal | None:
         number = Decimal(repr(value) if isinstance(value, float) else str(value).strip())
     except InvalidOperation:
         return None
-    return number if number.is_finite() else None
+    if not number.is_finite() or len(number.as_tuple().digits) > _MAX_DIGITS:
+        return None
+    return number if not number or abs(number.adjusted()) <= _MAX_EXPONENT else None
 
 
 def to_minor(number: Decimal, scale: int) -> int | None:
     """``number`` in units of ``10**-scale``; ``None`` when it is not whole there."""
-    scaled = number.scaleb(scale)
-    whole = scaled.to_integral_value()
+    scaled = number.scaleb(scale, EXACT)
+    whole = scaled.to_integral_value(context=EXACT)
     return int(whole) if whole == scaled else None
 
 

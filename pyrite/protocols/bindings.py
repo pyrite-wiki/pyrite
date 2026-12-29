@@ -64,6 +64,8 @@ class TypeBindings:
     #: Those of them only the type's Python class gives the field for: no
     #: schema says so, so another engine reading the files cannot know.
     by_class: frozenset[str] = frozenset()
+    #: The declared references: each is an edge, whatever the slots say.
+    references: tuple[str, ...] = ()
 
     def shown(self) -> dict[str, Any]:
         """``{protocol: {slot: field}}`` for the protocols the type satisfies."""
@@ -84,6 +86,7 @@ class TypeBindings:
             [[b.protocol, b.origin, b.to_dict()] for b in self.bindings],
             list(self.priority_order),
             sorted(self.settled),
+            list(self.references),
         ]
         return hashlib.sha256(json.dumps(facts, default=str).encode()).hexdigest()[:16]
 
@@ -318,7 +321,7 @@ def bindings_for_type(type_name: str, kb_schema: Any) -> TypeBindings:
         slots = {**(slots if isinstance(slots, dict) else {}), "connective": edge}
         for name in (edge["from"], edge["to"]):
             fields.setdefault(name, "object-ref")
-    return read_bindings(
+    out = read_bindings(
         type_name,
         fields=fields,
         protocols=list(meta.get("protocols") or []),
@@ -326,6 +329,8 @@ def bindings_for_type(type_name: str, kb_schema: Any) -> TypeBindings:
         priority_order=order,
         settled=frozenset(str(s).strip().lower() for s in meta.get("settled_statuses") or ()),
     )
+    out.references = tuple(sorted(n for n, kind in fields.items() if kind == "object-ref"))
+    return out
 
 
 def _edge_type_slots(type_schema: Any) -> dict[str, Any] | None:

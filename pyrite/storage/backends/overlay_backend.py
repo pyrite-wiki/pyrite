@@ -17,7 +17,7 @@ from typing import Any
 from ...protocols.compile import Context, merge_groups
 from ...protocols.graph import Key
 from ...protocols.query import ProtocolQuery
-from ...protocols.relations import Relation
+from ...protocols.relations import Relation, both_ways
 from .protocol import DEFAULT_MIN_SIMILARITY, EmbeddedRowIds, SearchBackend, SemanticRows
 
 #: Rows requested per call when the merge pages through a half's results.
@@ -265,6 +265,18 @@ class OverlaySearchBackend:
         kept = set(keys) - self._overridden()
         return main.protocol_identifiers(kept) | self._diff_backend.protocol_identifiers(keys)
 
+    def protocol_reports(self, protocols: Any, kbs: list[str] | None) -> dict[Any, int]:
+        main: Any = self._main
+        mine = main.protocol_reports(protocols, kbs, exclude=self._overridden())
+        return mine + self._diff_backend.protocol_reports(protocols, kbs)
+
+    def protocol_stamp(self, kb_name: str) -> dict[str, str]:
+        main: Any = self._main
+        return {**self._diff_backend.protocol_stamp(kb_name), **main.protocol_stamp(kb_name)}
+
+    def set_protocol_stamp(self, kb_name: str, bindings: dict[str, str]) -> None:
+        self._diff_backend.set_protocol_stamp(kb_name, bindings)
+
     def protocol_kb_names(self) -> set[str]:
         main: Any = self._main
         return main.protocol_kb_names() | self._diff_backend.protocol_kb_names()
@@ -272,8 +284,7 @@ class OverlaySearchBackend:
     def protocol_waiting(self, relations: list[Relation], context: Context) -> set[Key]:
         """Dependencies and statuses can be in different halves, so the join is
         made here: the dag edges of both, against the unsettled of both."""
-        names = {r.name for r in relations}
-        backs = {r.inverse for r in relations if r.inverse}
+        names, backs = both_ways(relations)
         dead = self._overridden()
         done = set(context.done_keys)
         unsettled: set[Key] = set()
@@ -283,7 +294,7 @@ class OverlaySearchBackend:
                 if row not in gone and f"{row[1]}\x1f{row[0]}" not in done:
                     unsettled.add(row)
             for owner, source, target, relation in half.protocol_edges(  # type: ignore[attr-defined]
-                sorted(names | backs), context.kbs
+                [*names, *backs], context.kbs
             ):
                 if owner not in gone:
                     edges.add((source, target) if relation in names else (target, source))

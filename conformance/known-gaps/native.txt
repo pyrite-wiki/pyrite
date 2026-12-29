@@ -12,7 +12,6 @@ L2/set-keeps-the-gap-before-a-comment  #2581 engine or ADR: a comment keeps its 
 
 # Protocol queries.
 Q/a-hit-shows-the-files-fields  #2725 engine: a hit's `fields` hold `importance: 5` and `lifecycle: active`, which the file does not
-Q/locatable-area-in-the-whole-band  #2725 engine: an area across the date line is inside no box that does not cross it, a band round the world included
 Q/sum-beyond-a-double  #2725 engine: a YAML number is read as a double before it is made exact, so a cent is lost above 2^53 hundredths
 
 # Refusals.

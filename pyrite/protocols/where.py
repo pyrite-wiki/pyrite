@@ -185,9 +185,9 @@ def parse_agg(source: str) -> dict[str, Any]:
     text.at += len(name or "")
     text.space()
     text.need("(", "expected `(`")
-    if text.take("*") or (name == "count" and text.text.startswith(")", text.at)):
+    if text.take("*") or (str(name).lower() == "count" and text.text.startswith(")", text.at)):
         path = "*"
-        if name != "count":
+        if str(name).lower() != "count":
             raise text.fail(f"`{name}` needs a path, not `*`")
     else:
         path = text.path()

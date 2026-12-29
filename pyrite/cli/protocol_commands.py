@@ -90,10 +90,13 @@ def protocol_check(
     from ..models.core_types import get_entry_class
     from ..models.protocols import check_protocol_satisfaction
     from ..protocols.bindings import TypeBindings, bindings_for_type
+    from ..protocols.registry import PROTOCOLS
     from ..schema.core_types import CORE_TYPE_METADATA, resolve_type_metadata
+    from ..services.protocol_queries import omissions
 
     checks: list[tuple[str, type, list[str], object]] = []
     bound: dict[str, TypeBindings] = {}
+    left_out: list[str] = []
 
     if kb_name:
         from .context import cli_context
@@ -117,6 +120,7 @@ def protocol_check(
                 if protocols:
                     cls = get_entry_class(tn)
                     checks.append((tn, cls, protocols, ts))
+            left_out = omissions(db, PROTOCOLS, [kb_name])
     elif type_name:
         cls = get_entry_class(type_name)
         metadata = resolve_type_metadata(type_name)
@@ -183,6 +187,8 @@ def protocol_check(
             console.print(markup_line("  [red]✗[/red] {}", finding["message"]))
         elif finding["severity"] == "info":
             console.print(markup_line("  [dim]{}[/dim]", finding["message"]))
+    for one in left_out:
+        console.print(markup_line("  [yellow]![/yellow] {}", one))
 
     console.print(
         markup_line(

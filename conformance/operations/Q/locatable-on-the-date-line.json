@@ -1,0 +1,67 @@
+{
+  "why": "180 and -180 are one meridian: a point on it is in a box that touches it from either side.",
+  "fixture": "places",
+  "alone": true,
+  "files": {
+    "places/on-the-line.md": [
+      "---\n",
+      "id: on-the-line\n",
+      "type: site\n",
+      "title: on-the-line\n",
+      "at: \"70,180\"\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {
+        "where": "locatable.within(65, -180, 75, -170)"
+      },
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              "on-the-line"
+            ],
+            "$by": "id"
+          },
+          "total": 1
+        }
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "where": "locatable.within(65, 170, 75, 180)"
+      },
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              "on-the-line"
+            ],
+            "$by": "id"
+          },
+          "total": 1
+        }
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "where": "locatable.within(65, -170, 75, 170)"
+      },
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [],
+            "$by": "id"
+          },
+          "total": 0
+        }
+      }
+    }
+  ]
+}

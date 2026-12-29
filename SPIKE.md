@@ -18,7 +18,7 @@ checkout. They are installed now and stay on.
 | 0 | Baselines | done | "Baselines" below |
 | 1a | Slot maps in `kb.yaml`, protocol tables, one clause algebra, both databases | done | `pyrite/protocols/`, `tests/protocols/`, `tests/backends/test_protocol_tables.py` |
 | 1b | `--where` and `--agg` on the CLI, MCP and REST | done | `tests/protocols/test_surfaces.py` |
-| 1c | One edge table; `origin` on backlinks, graph, orphans | done | `tests/protocols/test_link_origin.py`; on this repo's KB `all` adds nothing yet, no type binds an edge |
+| 1c | One edge table; `origin` on CLI `backlinks`, MCP `kb_backlinks`, REST `/graph` (outlinks and orphans: the service only) | done; D19's warning is on the CLI only | `tests/protocols/test_link_origin.py`; on this repo's KB `all` adds nothing yet, no type binds an edge |
 | 1d | `protocol check`, `orient`, `schema validate` read slots; parity of `find_overdue`, `get_timeline` | done | `tests/protocols/test_satisfaction.py`, `test_parity.py` (each difference named) |
 | 1e | Pin on plugin method names; `get_protocols` warning; extension contract | done | `tests/test_plugin_contract_is_closed.py`; `pyrite/plugin_api.py` |
 | 1f | zettelkasten as a pack | done | `packs/`, `tests/packs/`: same stored rows, records, refusals and reports as the classes |
@@ -177,6 +177,75 @@ session (`spike/narrow_kb_service.py`):
 So the ADR's recommendation holds, and can be stricter: narrow `kb_service` and take `.db` and
 `.config` off it. Those two are the whole leak. Reversal: cheap.
 
+**S17. Exit codes are ADR-0046's.** The engine's process answered 2 for every refusal of a query.
+ADR-0046 keeps 2 for a wrong use of the command; a refused clause is 1. 25 expectations in this
+branch's own new vectors changed with it, before anything rested on them. Reversal: cheap.
+
+**S18. `now` and `today` are times only where a protocol says so.** `due_date < now` compared text
+with the word "now", and every date is before it: a full, wrong answer. Options: bind the clock for
+plain fields too, or refuse. **Choice: refuse, naming `temporal.due.before(now)`.** A plain field has
+no type the index knows. Reversal: cheap.
+
+**S19. A value that makes no row is kept as a report** (`proto_report`: entry, protocol, field,
+reason), and a total says so: "leaves out `amount` of 2 entries: it has no unit". Options: log at
+index time, or a table. A sum that is short and silent is a wrong number, and the reader is not
+there at index time. Reversal: cheap.
+
+**S20. All names of an inverse count.** A plugin renamed the inverse of `depends_on`, and every file
+that used the old name stopped blocking anything. Declarations are now merged by the edge they name,
+not by the last one read. Reversal: cheap.
+
+## Measurements
+
+`spike/bench.py`, a synthetic KB of 20,000 entries (jobs, payments, notes; dates, amounts, links), one
+machine with 4 cores, other work running beside it, so differences under a tenth are noise. "By
+hand" is what a caller does on `dev`: list everything and filter in Python.
+
+**SQLite** (medians, ms, unless it says otherwise)
+
+| | `dev` | this branch, no slots | this branch, slots |
+|---|---|---|---|
+| rebuild, s | 145.6 | 157.9 | 159.3 |
+| sync, nothing changed / 1 file / 1%, s | 1.58 / 1.72 / 2.75 | 1.67 / 1.69 / 3.16 | 1.71 / 1.78 / 3.19 |
+| index size, MB | 47.3 | 49.9 | 51.0 |
+| listing of 50 / by type / count | 25 / 22 / 9 | 25 / 20 / 9 | 24 / 19 / 8 |
+| text search, 20 | 56 | 54 | 53 |
+| one entry with its links / backlinks / timeline | 4.5 / 0.1 / 16 | 4.3 / 0.1 / 16 | 4.0 / 0.1 / 14 |
+| overdue and open, 50 | 1,139 by hand | 22 | 21 |
+| open jobs by assignee | 1,128 by hand | 22 | 21 |
+| total by unit and purpose | 535 by hand | no slots, no rows | 13 |
+| payments by payer | - | - | 26 |
+| two hops from an entry | - | 94 | 92 |
+| text search among the overdue | - | 47 | 45 |
+
+The rebuild was measured before the projection stopped deleting rows of entries that are new. Its
+own share of a rebuild's CPU was 7.4% and is 2.7% since (this repository's KB: 2.3%).
+
+**Postgres** (the same KB, rows written one by one by the backend, without the parse)
+
+| | `dev` | this branch, slots |
+|---|---|---|
+| 20,000 rows written, s | 325 | 333 |
+| listing of 50 / count / text search / backlinks | 91 / 18 / 51 / 1.0 | 79 / 17 / 51 / 1.1 |
+| overdue and open, 50 | - | 17 |
+| open jobs by assignee | - | 23 |
+| total by unit and purpose | - | 14 |
+| payments by payer | - | 394 |
+| two hops from an entry | - | 22 |
+| text search among the overdue | - | 30 |
+
+Payments by payer on Postgres is the one outlier: 15 times SQLite's.
+
+## Known limits
+
+- **A parent task whose children are partly in a change set.** Main and the change set each say which
+  parents all their children settle, and the two lists are joined. A parent stays done though the
+  change set reopens a child, and is not done though the change set settles the last one.
+- **`get_orphans` is quadratic** (0.45 s on 1,250 entries, 7.7 s on 5,000). Its SQL is `dev`'s,
+  unchanged; not measured there.
+- **`locatable` on Postgres** uses a GiST index on `box`, without PostGIS: distances are computed on
+  the sphere for the rows the index leaves.
+
 ## Open questions for Mark
 
 (with the assumption I am working under)
@@ -202,8 +271,14 @@ No behaviour a test pins has been replaced. Classifications added, as those test
 | `test_entry_file_writers_are_one_function.py` | the other engine's configuration file | not an entry |
 | `test_response_text_is_pyrites.py` | fes2's refusals passed on, with folders cut out; two calls with `origin=` | the second is a name clash: `origin` already means whose text an error quotes (ADR-0052 N3), and ADR-0056 D19 uses it for which links count |
 | `test_cli_numeric_options_declare_a_range.py` | `backlinks --origin` is text | a choice |
+| `test_corrupt_index_refusal.py` | the two places a plugin's own table file is opened | not the index |
+| `test_index_schema_drift.py` | a plugin's SQL refused, and the other engine's socket; `_db_search` is now `_classified` (a search and its total share it) | not faults of the index |
 | `test_requested_effect_exit_code.py` | `protocol show`, `collections entries` are read-only | new commands |
 | `characterization/goldens`, MCP schema snapshots | new options, one new code each; `bindings` in `kb_schema` and `kb_orient` | additions only |
+
+## Security
+
+One security finding withheld.
 
 ## Access
 

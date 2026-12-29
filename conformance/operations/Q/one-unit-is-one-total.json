@@ -1,0 +1,62 @@
+{
+  "why": "No total crosses a unit or a kind, and one unit and kind is one total, though two types keep it to a different number of places (ADR-0056 decision 9).",
+  "fixture": "money",
+  "alone": true,
+  "files": {
+    "money/kb.yaml": [
+      "name: money\n",
+      "kb_type: generic\n",
+      "types:\n",
+      "  coarse:\n",
+      "    fields: {amount: {type: number}}\n",
+      "    slots:\n",
+      "      quantifiable: {value: amount, unit: {const: CHF}, kind: {const: toll}}\n",
+      "  fine:\n",
+      "    fields: {amount: {type: number}}\n",
+      "    slots:\n",
+      "      quantifiable: {value: amount, unit: {const: CHF}, kind: {const: toll}, scale: 4}\n"
+    ],
+    "money/toll-a.md": [
+      "---\n",
+      "id: toll-a\n",
+      "type: coarse\n",
+      "title: toll-a\n",
+      "amount: 5.10\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "money/toll-b.md": [
+      "---\n",
+      "id: toll-b\n",
+      "type: fine\n",
+      "title: toll-b\n",
+      "amount: 1.0050\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "index.aggregate",
+      "params": {
+        "agg": "sum(quantifiable.value)"
+      },
+      "expect": {
+        "result": {
+          "groups": {
+            "$unordered": [
+              {
+                "unit": "CHF",
+                "kind": "toll",
+                "count": 2,
+                "value": {
+                  "$decimal": "6.105"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

@@ -5162,11 +5162,11 @@ class KBService:
 
     def aggregate(self, query: Any, *, text: str | None = None, **filters: Any) -> dict[str, Any]:
         """``query.agg`` over the entries ``query`` and ``filters`` choose, and,
-        with ``text``, of those a keyword search for it matches."""
+        with ``text``, of those a keyword search for it lists."""
         if text is not None:
             from .search_service import SearchService
 
-            filters["text"] = SearchService.sanitize_fts_query(text)
+            return SearchService(self.db).aggregate(query, text, **filters)
         return self.db.backend.aggregate(query, **filters)
 
     def get_distinct_types(
@@ -5257,7 +5257,8 @@ class KBService:
         link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Get entries with no links a caller within ``readable_kbs`` can see."""
-        return self.db.get_orphans(kb_name, readable_kbs=readable_kbs, link_origin=link_origin)
+        more = {} if link_origin == "wikilink" else {"link_origin": link_origin}
+        return self.db.get_orphans(kb_name, readable_kbs=readable_kbs, **more)
 
     def get_tag_tree(
         self,

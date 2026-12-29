@@ -17,7 +17,8 @@ from typing import Any
 from typing import Protocol as Interface
 
 from ..exceptions import QueryClauseError
-from .relations import Relation, Relations
+from .registry import ORIGINS
+from .relations import Relation, Relations, both_ways
 
 Key = tuple[str, str]  # (id, kb)
 
@@ -26,7 +27,6 @@ MAX_HOPS = 50
 #: Where a walk stops, and says so.
 MAX_KEYS = 50_000
 
-ORIGINS = ("wikilink", "reference", "relationship")
 WALKS = ("links_to", "linked_from", "reachable", "descendants_of", "ancestors_of")
 WAITS = ("blocked", "ready")
 
@@ -85,23 +85,18 @@ def _steps(
 ) -> list[tuple[bool, list[str] | None]]:
     """``(follow source to target?, relation names)`` for each read of a level."""
     if op in ("descendants_of", "ancestors_of"):
-        chosen = [relation] if relation else relations.trees()
-        down, up = set(), set()
-        for r in chosen:
-            (up if r.points == "up" else down).add(r.name)
-            if r.inverse:
-                (down if r.points == "up" else up).add(r.inverse)
+        down, up = both_ways([relation] if relation else relations.trees())
         toward = op == "descendants_of"
-        return [(toward, sorted(down)), (not toward, sorted(up))]
+        return [(toward, down), (not toward, up)]
     # `links_to(x)` finds what points at x: it reads x's edges backwards.
     forward = op != "links_to"
     if relation is None:
         return [(forward, None)]
-    steps: list[tuple[bool, list[str] | None]] = [(forward, [relation.name])]
+    steps: list[tuple[bool, list[str] | None]] = [(forward, list(relation.names))]
     if relation.topology == "symmetric":
-        steps.append((not forward, [relation.name]))
-    elif relation.inverse:
-        steps.append((not forward, [relation.inverse]))
+        steps.append((not forward, list(relation.names)))
+    elif relation.inverses:
+        steps.append((not forward, list(relation.inverses)))
     return steps
 
 
@@ -147,4 +142,10 @@ def traverse(
     else:
         if edge and hops > 1 and "hops" not in named:
             notes.append(f"`{op}` stopped at {hops} hops: there may be more")
+    if op in ("descendants_of", "ancestors_of") and relation is None and seen == start:
+        names = ", ".join(sorted(r.name for r in relations.trees()))
+        notes.append(
+            f"`{op}` follows the relations declared `topology: tree`: {names}. Name another "
+            "with `relation=`"
+        )
     return seen - start, notes

@@ -1,0 +1,103 @@
+{
+  "why": "A relation and its inverse are one edge read from its two ends: naming the inverse does not turn the walk round (ADR-0056 section 3).",
+  "fixture": "graph",
+  "alone": true,
+  "files": {
+    "left/whole.md": [
+      "---\n",
+      "id: whole\n",
+      "type: org\n",
+      "title: whole\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "left/part.md": [
+      "---\n",
+      "id: part\n",
+      "type: org\n",
+      "title: part\n",
+      "links: \n  - target: whole\n    relation: is_part_of\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "left/screw.md": [
+      "---\n",
+      "id: screw\n",
+      "type: org\n",
+      "title: screw\n",
+      "links: \n  - target: part\n    relation: is_part_of\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {
+        "where": "connective.descendants_of(part, relation=is_part_of)"
+      },
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              "screw"
+            ],
+            "$by": "id"
+          },
+          "total": 1
+        }
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "where": "connective.descendants_of(part, relation=contains_part)"
+      },
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              "screw"
+            ],
+            "$by": "id"
+          },
+          "total": 1
+        }
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "where": "connective.ancestors_of(part, relation=is_part_of)"
+      },
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              "whole"
+            ],
+            "$by": "id"
+          },
+          "total": 1
+        }
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "where": "connective.ancestors_of(part, relation=contains_part)"
+      },
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              "whole"
+            ],
+            "$by": "id"
+          },
+          "total": 1
+        }
+      }
+    }
+  ]
+}

@@ -17,6 +17,9 @@ from ..protocols.registry import PROTOCOLS
 from ..protocols.relations import Relations
 from ..schema.provenance import get_all_relationship_types
 
+#: Reasons an answer names for what it leaves out.
+MAX_REPORTS = 3
+
 
 def scoped_kbs(config: Any, kb_name: str | None, kb_names: Iterable[str] | None) -> list[Any]:
     """The registered KBs a read covers."""
@@ -79,19 +82,62 @@ def notices(
     kbs = scoped_kbs(config, kb_name, kb_names)
     for kb in kbs:
         held = db.get_distinct_types(kb_name=kb.name)
-        for name, bound in kb_bindings(kb, held).items():
+        bindings = kb_bindings(kb, held)
+        for name, bound in bindings.items():
             satisfied |= bound.satisfied
             fields |= set(kb.kb_schema.type_fields(name))
+        if names and (old := _behind(db, kb.name, held, bindings)):
+            out.append(
+                f"The index of KB '{kb.name}' was made under other slots for "
+                f"{', '.join(old)}: run `pyrite index sync`"
+            )
     where = f"KB '{kb_name}'" if kb_name else "any KB in view"
     for name in sorted(names - satisfied):
         protocol = PROTOCOLS[name]
         if name == "connective":
             continue  # links are edges whatever a type declares
         slots = ", ".join(s.name for s in protocol.slots if s.name in protocol.needs)
+        found = (
+            "only an entry whose file happens to have the usual field can match it"
+            if protocol.default_bound
+            else "no entry can match it"
+        )
         out.append(
-            f"No type in {where} satisfies `{name}`, so no entry can match it. "
+            f"No type in {where} satisfies `{name}`, so {found}. "
             f"Bind a field in kb.yaml: types: <type>: slots: {name}: ({slots})."
         )
     for name in sorted(plain - fields):
         out.append(f"No type in {where} declares a field `{name}`.")
+    if names and query.agg is not None:
+        # A total cannot show what is missing from it; a list says it by not listing.
+        left = omissions(db, names, [kb.name for kb in kbs])
+        out += left[:MAX_REPORTS]
+        if len(left) > MAX_REPORTS:
+            out.append(f"{len(left) - MAX_REPORTS} more reasons: `pyrite protocol check -k <kb>`.")
+    return out
+
+
+def omissions(db: Any, protocols: Iterable[str], kb_names: list[str]) -> list[str]:
+    """The values that made no row, and why; the commonest reason first."""
+    left = sorted(db.backend.protocol_reports(protocols, kb_names).items(), key=lambda r: -r[1])
+    return [
+        f"`{name}` leaves out `{field}` of {'1 entry' if n == 1 else f'{n} entries'}: {why}."
+        for (name, field, why), n in left
+    ]
+
+
+def _behind(
+    db: Any, kb_name: str, held: Iterable[str], bindings: dict[str, TypeBindings]
+) -> list[str]:
+    stamp = db.backend.protocol_stamp(kb_name)
+    return sorted(name for name in held if stamp.get(name) != bindings[name].fingerprint())
+
+
+def behind(config: Any, db: Any, kb_names: Iterable[str] | None = None) -> dict[str, list[str]]:
+    """``{kb: types}`` whose rows were derived under other slots than today's."""
+    out = {}
+    for kb in scoped_kbs(config, None, kb_names):
+        held = db.get_distinct_types(kb_name=kb.name)
+        if old := _behind(db, kb.name, held, kb_bindings(kb, held)):
+            out[kb.name] = old
     return out

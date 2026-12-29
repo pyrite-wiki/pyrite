@@ -347,6 +347,10 @@ def register_search_command(app: typer.Typer):
                     tag=tag,
                     status=status,
                     include_archived=include_archived,
+                    date_from=date_from,
+                    date_to=date_to,
+                    fips=fips,
+                    state=state_filter,
                 )
                 notes = kb_svc.protocol_notices(clause_query, kb_name=kb_name)
                 print_aggregate(answer, notes, output_format)
