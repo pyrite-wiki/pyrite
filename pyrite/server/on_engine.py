@@ -8,9 +8,10 @@ from __future__ import annotations
 from typing import Any
 
 from ..engine.contract import Caller
-from ..engine.surface import EngineService, absent, engine_over
+from ..engine.surface import absent, engine_over
 from ..services.acting import is_local_process
 from ..services.kb_resolver import resolve_kb
+from ..services.on_engine import ServiceOnEngine
 
 
 class ServiceForEach:
@@ -32,7 +33,7 @@ class ServiceForEach:
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__"):
             raise AttributeError(name)
-        if not callable(getattr(EngineService, name, None)):
+        if not callable(getattr(ServiceOnEngine, name, None)):
             raise absent(f"svc.{name}")
 
         def call(*args: Any, **named: Any) -> Any:
@@ -43,6 +44,6 @@ class ServiceForEach:
             if held:
                 grants = {kb: frozenset(["read"]) for kb in set.intersection(*held)}
             who = Caller(reach="local" if is_local_process() else "network", grants=grants)
-            return getattr(EngineService(self.engine, self.config, who), name)(*args, **named)
+            return getattr(ServiceOnEngine(self.engine, self.config, who), name)(*args, **named)
 
         return call

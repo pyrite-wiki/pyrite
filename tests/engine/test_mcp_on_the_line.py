@@ -59,6 +59,9 @@ ASKED = [
     ("kb_tags", {}),
     ("kb_timeline", {}),
     ("kb_recent", {}),
+    ("kb_orient", {}),
+    ("kb_orient", {"kb_name": "open"}),
+    ("kb_orient", {"kb_name": "hidden", "detail": "brief"}),
 ]  # fmt: skip
 
 #: A link row says one thing more on the line: the word the source wrote.

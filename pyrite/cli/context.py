@@ -207,9 +207,10 @@ def cli_context(
 
 
 def engine_service(config: PyriteConfig, db: PyriteDB) -> Any:
-    from ..engine.surface import EngineService, open_engine
+    from ..engine.surface import open_engine
+    from ..services.on_engine import ServiceOnEngine
 
-    return EngineService(open_engine(config, db), config)
+    return ServiceOnEngine(open_engine(config, db), config)
 
 
 @contextmanager

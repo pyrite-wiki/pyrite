@@ -5422,6 +5422,11 @@ class KBService:
             return matches, f"Did you mean: {', '.join(matches)}? {HOW_TO_LIST_KBS}"
         return [], HOW_TO_LIST_KBS
 
+    ORIENT_NEXT = (
+        "Orient in one KB: kb_orient with kb_name (MCP) or `pyrite orient -k <name>` "
+        "(CLI). Add detail='brief' (`--detail brief`) for a read session."
+    )
+
     def orient_overview(
         self,
         *,
@@ -5478,10 +5483,7 @@ class KBService:
         result = {
             "knowledge_bases": kbs,
             "operational_contracts": self._operational_contracts(),
-            "next": (
-                "Orient in one KB: kb_orient with kb_name (MCP) or `pyrite orient -k <name>` "
-                "(CLI). Add detail='brief' (`--detail brief`) for a read session."
-            ),
+            "next": self.ORIENT_NEXT,
         }
         if limit is not None:
             result.update({"limit": limit, "offset": offset, "has_more": has_more})

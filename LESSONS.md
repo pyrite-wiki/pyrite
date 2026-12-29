@@ -329,8 +329,10 @@ What it showed:
   record, so the subsets live in the surface: that is where they belong;
 - only a caller in the operator's own process is told a path of the machine. The engine is told
   the reach and never says a path outside the KB, so the rule moved up to the surface, in one line;
-- `orient`, stats, tasks, QA and the KB registry have no operation. An `orient` can be built from
-  `kb.schema`, `index.tags` and `index.query`; the registry belongs to the surface.
+- stats, tasks, QA and the KB registry have no operation. `orient` needs none: `KBService`'s own
+  body runs on a session, since it is counts, tags and a listing with the schema around them
+  (`pyrite/services/on_engine.py`, equal over CLI and MCP, and it answers on fes2). A plugin's
+  part of it (`get_orient_supplement`) still reads the database.
 
 ## L31. The obvious SQL for a clause was quadratic, and only a big KB said so
 

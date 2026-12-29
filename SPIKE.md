@@ -27,7 +27,7 @@ checkout. They are installed now and stay on.
 | 3 | fes2 behind the same interface | done: 16 of 17 operations | `pyrite/engine/fes.py`, `tests/engine/test_fes.py`, `spike/fes-notes.md`; set `PYRITE_FES` to a fes2 binary; L26 |
 | 4 | Conformance: writes, protocol queries, refusals, authorization | done, 150 cases, both engines | `conformance/operations/`, `conformance/adapters/engine`, `side_by_side.py`; L24 |
 | 5a | An extension on the interface alone | done: `social`, the one most tied to the database | `extensions/social/.../on_engine.py`, equal to the original over 4 grant sets |
-| 5b | Core surfaces on the interface alone | CLI: 12 commands; MCP: the 9 core read tools for every caller; bodies unchanged, on either engine. REST not tried | `PYRITE_ENGINE=native` or `fes`; `pyrite/engine/surface.py`, `tests/engine/test_surface.py`, `test_mcp_on_the_line.py`; L19, L30 |
+| 5b | Core surfaces on the interface alone | CLI: 13 commands; MCP: 10 core read tools (`orient` among them) for every caller; bodies unchanged, on either engine. REST not tried | `PYRITE_ENGINE=native` or `fes`; `pyrite/engine/surface.py`, `tests/engine/test_surface.py`, `test_mcp_on_the_line.py`; L19, L30 |
 | 6 | ADR-0060 questions 6 to 10 | evidence for all five | S13, S14, S16, `tests/engine/test_host.py`, `test_plugin_state.py`, L12, L13 |
 | - | Measurements, invariant tests, reviews, report | to do | |
 

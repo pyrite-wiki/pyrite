@@ -51,6 +51,9 @@ SCRIPT = [
     "backlinks one -k k",
     "timeline -k k",
     "recent -k k",
+    "orient",
+    "orient -k k",
+    "orient -k k --detail brief --recent 1",
     "update one -k k -f stage=sent",
     "update one -k k -f stage=lost",
     "update one -k k --append tags=new",
@@ -105,7 +108,7 @@ def test_every_core_command_says_the_same_and_writes_the_same_bytes(tmp_path, mo
     assert {code for _, code, _ in services} == {0, 1}
 
 
-@pytest.mark.parametrize("args", [["orient", "-k", "k"], ["tags", "-k", "k", "--prefix", "a"]])
+@pytest.mark.parametrize("args", [["tags", "-k", "k", "--prefix", "a"]])
 def test_what_the_interface_has_no_word_for_is_refused_by_name(tmp_path, monkeypatch, args):
     root = tmp_path / "k"
     root.mkdir()
