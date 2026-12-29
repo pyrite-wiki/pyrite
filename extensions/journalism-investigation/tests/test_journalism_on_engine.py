@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from pyrite_journalism_investigation import on_engine
+from pyrite_journalism_investigation import on_engine, slots
 from pyrite_journalism_investigation.money_flow import aggregate_flows
 from pyrite_journalism_investigation.on_engine import JournalismOnEngine, flows_by_counterparty
 from pyrite_journalism_investigation.plugin import JournalismInvestigationPlugin
@@ -619,8 +619,8 @@ def test_a_network_can_show_what_other_entries_assert(three):
 # -- the module ---------------------------------------------------------------------
 
 
-def _tree():
-    return ast.parse(Path(on_engine.__file__).read_text())
+def _tree(module=on_engine):
+    return ast.parse(Path(module.__file__).read_text())
 
 
 def test_it_imports_nothing_of_pyrite_but_the_plugin_api():
@@ -628,7 +628,14 @@ def test_it_imports_nothing_of_pyrite_but_the_plugin_api():
     named = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and not n.level}
     named |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     assert {n for n in named if n and n.startswith("pyrite")} == {"pyrite.plugin_api"}
-    assert not [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level]
+    own = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level}
+    assert own == {"slots"}
+
+
+def test_its_slots_are_data_and_import_nothing():
+    """Every start of ``pyrite`` loads them with the plugin."""
+    imports = [n for n in ast.walk(_tree(slots)) if isinstance(n, ast.Import | ast.ImportFrom)]
+    assert {getattr(n, "module", None) for n in imports} == {"__future__", "typing"}
 
 
 def test_a_type_is_named_only_where_its_slots_are_bound():
@@ -639,7 +646,6 @@ def test_a_type_is_named_only_where_its_slots_are_bound():
     found = [
         node.value
         for top in _tree().body
-        if getattr(top, "name", "") != "get_type_metadata"
         for node in ast.walk(top)
         if isinstance(node, ast.Constant) and node.value in known
     ]
