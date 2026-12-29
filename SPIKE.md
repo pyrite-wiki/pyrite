@@ -301,7 +301,7 @@ No behaviour a test pins has been replaced. Classifications added, as those test
 
 ## Security
 
-One security finding withheld.
+Two security findings withheld.
 
 ## Access
 

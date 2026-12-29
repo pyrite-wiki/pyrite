@@ -23,6 +23,7 @@ from .values import (
     EXACT,
     INT64_MAX,
     MAX_SCALE,
+    is_numeral,
     normal_name,
     parse_box,
     parse_number,
@@ -168,6 +169,10 @@ class Compiler:
             )
             return f"NOT {test}" if op == "!=" else test
         source = "aliases" if name == "aliases" else "metadata"
+        ordered = op not in ("=", "!=", "in") and not quoted
+        if ordered and is_numeral(values[0]) and parse_number(values[0]) is None:
+            # As text, 5 is above 1e999999999.
+            raise _fault(clause, "that number is too large, too small or too long to compare")
         tests = [self._json_test("=" if op in ("in", "!=") else op, v, quoted) for v in values]
         test = f"EXISTS (SELECT 1 FROM {self._elements(source, name)} WHERE {' OR '.join(tests)})"
         return f"NOT {test}" if op == "!=" else test
@@ -578,7 +583,14 @@ class Compiler:
             raise _fault(clause, self._unknown(protocol, rest))
         column = f"{row}.{attribute.column}"
         if attribute.type == KEY:  # an entry's whole name, as a clause takes it
-            return f"({column}_kb || ':' || {column}_id)"
+            whole = f"({column}_kb || ':' || {column}_id)"
+            if self.context.kbs is None:
+                return whole
+            seen = ", ".join(self.params.bind(kb) for kb in self.context.kbs) or "NULL"
+            return (
+                f"(CASE WHEN {row}.origin = 'wikilink' OR {column}_kb IN ({seen}) THEN {whole} "
+                f"ELSE {row}.kb_name || ':' || {whole} END)"
+            )
         if protocol.name == "temporal" and rest in ("year", "month"):
             return f"substr({row}.start_at, 1, {4 if rest == 'year' else 7})"
         if protocol.name == "statusable" and rest == "status" and self.context.done_keys:

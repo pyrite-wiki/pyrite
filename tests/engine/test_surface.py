@@ -126,6 +126,7 @@ def test_every_core_command_says_the_same_and_writes_the_same_bytes(tmp_path, mo
     "args",
     [
         ["tags", "-k", "k", "--prefix", "a"],
+        ["search", "x", "-k", "k", "--from", "2020-01-01", "--format", "json"],
         # These two write files themselves and are not on the line: refused before they do.
         ["ids", "pin", "-k", "k"],
         ["kb", "meta", "move", "-k", "k", "--no-commit"],
@@ -146,6 +147,7 @@ def test_what_the_interface_has_no_word_for_is_refused_by_name(tmp_path, monkeyp
         assert "engine interface has no operation" in " ".join(
             (done.output + str(done.exception)).split()
         )
+        assert "INTERNAL_ERROR" not in done.output
         assert (root / "a.md").read_bytes() == note
     finally:
         world.close()

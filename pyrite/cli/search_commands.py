@@ -15,6 +15,7 @@ from rich.text import Text
 from ..arguments import SEARCH_LIMIT, SEARCH_OFFSET
 from ..config import load_config
 from ..exceptions import (
+    EngineUnsupportedError,
     PyriteError,
     QueryClauseError,
     QuerySyntaxError,
@@ -515,7 +516,7 @@ def register_search_command(app: typer.Typer):
                 suggestion=e.suggestion or e.quoting_suggestion,
                 retryable=False,
             )
-        except (StorageError, QueryClauseError) as e:
+        except (StorageError, QueryClauseError, EngineUnsupportedError) as e:
             from ..utils.errors import cli_error_from
 
             cli_error_from(e, output_format)

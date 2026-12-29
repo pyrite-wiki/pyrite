@@ -2047,19 +2047,14 @@ class IndexManager:
                 raise EntryValueError(
                     f"{key} is a {type(value).__name__}, not a value the index can store"
                 )
-        # ``importance`` is the row's one INTEGER column, and SQLite's INTEGER is 64
-        # bits: a whole number outside it makes the upsert raise ``OverflowError``
-        # after the file is written (#1584). The bound is the one in ``arguments``.
-        importance = bound.get("importance")
-        if (
-            isinstance(importance, int)
-            and not isinstance(importance, bool)
-            and not -ROW_COUNT_MAX - 1 <= importance <= ROW_COUNT_MAX
-        ):
-            raise EntryValueError(
-                f"importance is {importance}, outside the whole numbers the index can store "
-                f"({-ROW_COUNT_MAX - 1} to {ROW_COUNT_MAX})"
-            )
+            # SQLite binds whole numbers of 64 bits, for a TEXT column too: one
+            # outside them raises ``OverflowError`` after the file is written
+            # (#1584). The bound is the one in ``arguments``.
+            if isinstance(value, int) and not -ROW_COUNT_MAX - 1 <= value <= ROW_COUNT_MAX:
+                raise EntryValueError(
+                    f"{key} is {value}, outside the whole numbers the index can store "
+                    f"({-ROW_COUNT_MAX - 1} to {ROW_COUNT_MAX})"
+                )
         for tag in bound.get("tags") or []:
             if not isinstance(tag, str | int | float | bool):
                 raise EntryValueError(

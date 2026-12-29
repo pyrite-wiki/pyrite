@@ -151,11 +151,19 @@ def parse_number(value: Any) -> Decimal | None:
         return None
     try:
         number = Decimal(repr(value) if isinstance(value, float) else str(value).strip())
-    except InvalidOperation:
+    except (InvalidOperation, ValueError):  # ValueError: an int past what Python spells
         return None
     if not number.is_finite() or len(number.as_tuple().digits) > _MAX_DIGITS:
         return None
     return number if not number or abs(number.adjusted()) <= _MAX_EXPONENT else None
+
+
+#: What reads as a number, whatever its size.
+_NUMERAL = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", re.ASCII)
+
+
+def is_numeral(text: str) -> bool:
+    return bool(_NUMERAL.fullmatch(text.strip()))
 
 
 def to_minor(number: Decimal, scale: int) -> int | None:

@@ -91,7 +91,11 @@ def test_a_number_is_exact_or_refused(backend):
     put(backend, "b", tid=1234567890123456788)
     assert found(backend, "tid = 1234567890123456789") == {"a"}
     assert found(backend, "tid > 1234567890123456788") == {"a"}
-    for clause in ("prioritizable.rank = 99999999999999999999", "quantifiable.value > 1e999999999"):
+    for clause in (
+        "prioritizable.rank = 99999999999999999999",
+        "quantifiable.value > 1e999999999",
+        "tid > 1e999999999",  # as text, "1234" would be above it
+    ):
         with pytest.raises(QueryClauseError):
             found(backend, clause)
 
@@ -164,6 +168,30 @@ def test_a_tick_box_groups_as_a_clause_names_it(backend):
     keys = [g["key"]["done"] for g in groups(backend, "COUNT(*) by done")]
     assert keys == ["false", "true"]
     assert found(backend, "done = true") == {"a"}
+
+
+def test_an_edges_end_out_of_reach_is_the_files_words_in_a_total(backend):
+    """As one that no KB has is named: ``hidden:it`` in ``test``, whoever asks."""
+    ends = {"slots": {"connective": {"from": "a", "to": "b"}}}
+    ends["fields"] = {"a": {"type": "text"}, "b": {"type": "text"}}
+    firm = KBSchema.from_dict({"name": "test", "types": {"firm": ends}})
+    for name, kb in (("mine", "test"), ("theirs", "hidden")):
+        entry = {"id": name, "type": "firm", "fields": {"a": "x", "b": "it"}}
+        data = world.row(entry, kb_schema=firm)
+        for row in data["_protocol_rows"]["proto_edge"]:
+            row["target_kb"] = kb
+        backend.upsert_entry(data)
+    query = ProtocolQuery.parse(None, "count(*) by connective.to", now=NOW)
+    said = {
+        kbs: {
+            str(g["key"]["connective.to"]) for g in backend.aggregate(query, kb_names=kbs)["groups"]
+        }
+        for kbs in (("test",), ("test", "hidden"))
+    }
+    assert said == {
+        ("test",): {"test:it", "test:hidden:it"},
+        ("test", "hidden"): {"test:it", "hidden:it"},
+    }
 
 
 # -- relations ----------------------------------------------------------------

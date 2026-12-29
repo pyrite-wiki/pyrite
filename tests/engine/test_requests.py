@@ -231,6 +231,13 @@ def test_what_the_index_cannot_hold_is_refused_before_a_file(
     assert (said.get("error_code"), files(kbs["open"])) == ("VALIDATION_FAILED", before), said
 
 
+@pytest.mark.parametrize("field", ["date", "status", "summary", "importance"])
+def test_a_whole_number_past_64_bits_is_refused_before_a_file(engine, kbs, field):
+    before = files(kbs["open"])
+    said = ask(engine, *edit(op="set", field=field, value=2**70))
+    assert (said.get("error_code"), files(kbs["open"])) == ("VALIDATION_FAILED", before), said
+
+
 def test_the_callers_own_words_are_the_only_ones_in_a_syntax_error(engine):
     for text in ('"', "a AND", "a OR OR b"):
         said = ask(engine, "index.query", {"text": text})
