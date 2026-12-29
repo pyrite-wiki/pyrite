@@ -11,8 +11,17 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from ..exceptions import EngineUnsupportedError, Forbidden, InvalidParameterError, KBNotFoundError
+from ..exceptions import (
+    EngineUnsupportedError,
+    Forbidden,
+    InvalidParameterError,
+    KBNotFoundError,
+    PyriteError,
+)
 from .contract import OPERATIONS, Caller, Engine, Operation, checked
+
+#: What is asked of a KB whose ``kb.yaml`` cannot be read, too.
+_TELLS_OF_FAULTS = ("kb.list", "index.health")
 
 
 class Session:
@@ -61,10 +70,25 @@ class Session:
                 f"No engine operation `{op}`; there is {', '.join(sorted(OPERATIONS))}"
             )
         given = checked(operation, {**(params or {}), **named})
-        given["kb"] = self.__kbs(operation, given.get("kb"))
+        named = given.get("kb")
+        given["kb"] = self.__kbs(operation, named)
         if op not in self.__engine.supports():
             raise EngineUnsupportedError(f"The {self.__engine.name} engine does not offer `{op}`")
-        return self.__engine.execute(op, given, self.__caller)
+        faults = {} if op in _TELLS_OF_FAULTS else self.__faults(given["kb"])
+        if not faults:
+            return self.__engine.execute(op, given, self.__caller)
+        if named is not None or len(faults) == len(given["kb"]):
+            raise next(iter(faults.values()))
+        # One KB's broken file does not stop a read of the others; it is said.
+        given["kb"] = [kb for kb in given["kb"] if kb not in faults]
+        answer = self.__engine.execute(op, given, self.__caller)
+        notes = [f"KB '{kb}' is left out: its kb.yaml cannot be read" for kb in faults]
+        return {**answer, "notes": [*answer.get("notes", ()), *notes]}
+
+    def __faults(self, kbs: str | list[str]) -> dict[str, PyriteError]:
+        asked = [kbs] if isinstance(kbs, str) else kbs
+        found = {kb: self.__engine.fault(kb) for kb in asked}
+        return {kb: fault for kb, fault in found.items() if fault is not None}
 
     def __kbs(self, operation: Operation, named: Any) -> Any:
         """The KB, or for a spanning operation the list of KBs, the call covers."""

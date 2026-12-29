@@ -15,6 +15,7 @@ from typing import Any
 from ..exceptions import (
     InvalidParameterError,
     PyriteError,
+    json_safe_value,
     public_attribute,
     public_text,
     refusal_fields,
@@ -41,7 +42,7 @@ def refusal(exc: Exception) -> dict[str, Any]:
         "error": public_text(exc, log=logger),
         "error_code": code,
         "retryable": bool(getattr(exc, "retryable", False)),
-        **refusal_fields(exc),
+        **json_safe_value(refusal_fields(exc)),
     }
     if suggestion := public_attribute(exc, "suggestion"):
         body["suggestion"] = suggestion
@@ -51,15 +52,23 @@ def refusal(exc: Exception) -> dict[str, Any]:
 def answer(engine: Engine, request: Any) -> dict[str, Any]:
     try:
         if not isinstance(request, dict):
-            raise InvalidParameterError("A request is a JSON object")
+            raise InvalidParameterError("A request is one JSON object")
+        # A guard put one level too high would be a write without its guard.
+        if other := sorted(map(str, set(request) - {"op", "params", "caller"})):
+            raise InvalidParameterError(
+                f"A request has no `{other[0]}`: it is `op`, `params` and `caller`, and what an "
+                "operation takes is in `params`"
+            )
         params, caller = request.get("params"), request.get("caller")
         for name, value in (("params", params), ("caller", caller)):
             if value is not None and not isinstance(value, dict):
                 raise InvalidParameterError(f"`{name}` is a JSON object")
         held = Caller.from_json(caller)
         result = Session(engine, held).call(str(request.get("op")), params or {})
-        # The rule that keeps an engine replaceable: what crosses is JSON.
-        return {"ok": True, "result": json.loads(json.dumps(result)), "exit": 0}
+        # The rule that keeps an engine replaceable: what crosses is JSON. A
+        # file may hold a number that JSON has not: it leaves as text.
+        crossed = json.loads(json.dumps(result), parse_constant=lambda c: str(float(c)))
+        return {"ok": True, "result": crossed, "exit": 0}
     except Exception as exc:
         # A fault of the engine's own is one failed request, not the end of the
         # process and of every request after it.

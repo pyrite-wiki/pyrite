@@ -9,15 +9,22 @@ Operations are named by ADR-0058's ports (entry, index, meta), plus the one
 that ADR left out: ``kb``, because no caller can use an index without knowing
 which KBs, types and slots it has. There is no lock port: a write locks,
 checks, splices, publishes and indexes as one operation (SPIKE.md S1).
+
+What the lock is worth is the engine's to say, in ``locked``. Without one the
+file is still compared with what was read before it is replaced, but these are
+two steps: of two writers in the same instant both can be told they wrote, and
+one write is lost. Pyrite's own engine takes no lock in a KB outside a git work
+tree, so an ``if_hash`` and a claim there are as good as that and no better.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from ..exceptions import InvalidParameterError
+from ..exceptions import InvalidParameterError, PyriteError
 
 VERSION = "0"
 
@@ -28,14 +35,24 @@ REACHES = ("local", "network")
 #: What an edit may be (ADR-0042). All but ``body`` name a field.
 EDITS = ("set", "append", "remove", "unset", "body")
 
+#: How deep a request's values may nest, and the largest count in one. Past
+#: them an engine would fail with a fault of its own.
+MAX_DEPTH = 64
+MAX_COUNT = 2**31 - 1
+#: Bytes of a new id. It names a file, whose name may have 255.
+MAX_ID = 200
+
 
 @dataclass(frozen=True)
 class Param:
-    kind: str  # "text" | "int" | "bool" | "map" | "edits" | "texts" | "any"
+    kind: str  # "text" | "int" | "bool" | "map" | "edits" | "texts" | "clauses"
     required: bool = False
     default: Any = None
     choices: tuple[str, ...] = ()
     doc: str = ""
+    #: The least an "int" may be, and the most bytes of a "text".
+    least: int = 0
+    most: int | None = None
 
 
 @dataclass(frozen=True)
@@ -64,7 +81,7 @@ _FILTERS: dict[str, Param] = {
     "types": Param("texts", doc="keep these types"),
     "exclude_types": Param("texts"),
     "tags": Param("texts", doc="keep entries with every one of these tags"),
-    "where": Param("any", doc="ADR-0056 clauses: text, a list, or clause objects"),
+    "where": Param("clauses", doc="ADR-0056 clauses: text, a list, or clause objects"),
     "archived": Param("bool", default=False, doc="count archived entries too"),
 }
 _TEXT: dict[str, Param] = {
@@ -101,7 +118,7 @@ OPERATIONS: dict[str, Operation] = _ops(
         "one",
         {
             "after": Param("text", doc="the last path of the page before"),
-            "limit": Param("int", default=500),
+            "limit": Param("int", default=500, least=1),
         },
         ("entries", "unreadable", "next"),
         "every entry file in path order, a page at a time; a file that cannot be read is named",
@@ -112,7 +129,7 @@ OPERATIONS: dict[str, Operation] = _ops(
         "one",
         {
             "type": Param("text", required=True),
-            "id": Param("text"),
+            "id": Param("text", most=MAX_ID),
             "fields": Param("map", required=True, doc="frontmatter, `title` among it"),
             "body": Param("text", default=""),
             "dry_run": _DRY,
@@ -148,7 +165,7 @@ OPERATIONS: dict[str, Operation] = _ops(
         "entry.rename",
         "write",
         "one",
-        {"id": _ID, "to": Param("text", required=True)},
+        {"id": _ID, "to": Param("text", required=True, most=MAX_ID)},
         ("id", "changed", "warnings"),
         "give the entry a new id and follow it in the links that name it",
     ),
@@ -275,11 +292,15 @@ class Caller:
         # as the operator, it would be the widest hole there is.
         if data is None or "grants" not in data:
             raise InvalidParameterError("A request names its `caller`, with its `grants`")
-        grants, reach = data["grants"], data.get("reach", "network")
+        if other := sorted(map(str, set(data) - {"acting", "reach", "grants"})):
+            raise InvalidParameterError(f"A `caller` has no `{other[0]}`")
+        acting, grants, reach = data.get("acting"), data["grants"], data.get("reach", "network")
+        if not isinstance(acting, str | None) or _not_json(acting):
+            raise InvalidParameterError("`acting` is text, or null for nobody in particular")
         if reach not in REACHES:
             raise InvalidParameterError(f"`reach` is one of {', '.join(REACHES)}")
         if grants is None:
-            return cls(data.get("acting"), reach, None)
+            return cls(acting, reach, None)
         # A verb nobody has heard of, or `"read"` for `["read"]`, would grant
         # nothing and say nothing.
         if not isinstance(grants, dict) or not all(
@@ -289,7 +310,7 @@ class Caller:
             raise InvalidParameterError(
                 f"`grants` is null, or verbs by KB: {{kb: [some of {', '.join(VERBS)}]}}"
             )
-        return cls(data.get("acting"), reach, {k: frozenset(v) for k, v in grants.items()})
+        return cls(acting, reach, {k: frozenset(v) for k, v in grants.items()})
 
 
 class Engine(Protocol):
@@ -305,6 +326,12 @@ class Engine(Protocol):
         An operation that is absent is not offered."""
         ...
 
+    def fault(self, kb: str) -> PyriteError | None:
+        """Why the KB's ``kb.yaml`` cannot be read now, if it cannot. ``kb.list``
+        still lists such a KB and ``index.health`` names the file; the session
+        asks nothing else of it, and what spans every KB says so in ``notes``."""
+        ...
+
     def execute(self, op: str, params: dict[str, Any], caller: Caller) -> dict[str, Any]: ...
 
     def close(self) -> None: ...
@@ -317,16 +344,50 @@ _KINDS: dict[str, tuple[type, ...]] = {
     "map": (dict,),
     "edits": (list,),
     "texts": (list, str),
+    "clauses": (str, dict, list),
 }
+
+
+def _not_json(value: Any, room: int = MAX_DEPTH) -> str | None:
+    """What ``value`` holds that no JSON text in UTF-8 can carry, or no engine
+    can take. Python's own reader lets each of these through."""
+    if isinstance(value, str) and not value.isascii():
+        try:
+            value.encode()
+        except UnicodeEncodeError:
+            return "text that is not Unicode (half of a surrogate pair)"
+    if isinstance(value, float) and not math.isfinite(value):
+        return f"{value}, and JSON has no such number"
+    if isinstance(value, dict | list):
+        if not room:
+            return f"values nested more than {MAX_DEPTH} deep"
+        items = [*value, *value.values()] if isinstance(value, dict) else value
+        return next(filter(None, (_not_json(item, room - 1) for item in items)), None)
+    return None
+
+
+def config_fault(config: Any) -> PyriteError | None:
+    """``Engine.fault`` from a ``KBConfig``, which reads the file when it changes."""
+    try:
+        config.kb_schema  # noqa: B018
+    except PyriteError as exc:
+        return exc
+    return None
 
 
 def _edit_fault(edit: Any) -> str | None:
     if not isinstance(edit, dict) or edit.get("op") not in EDITS:
         return f"an edit is an object whose `op` is one of {', '.join(EDITS)}"
-    if edit["op"] != "body" and not (isinstance(edit.get("field"), str) and edit["field"]):
-        return f"the edit `{edit['op']}` needs `field`"
-    if edit["op"] != "unset" and "value" not in edit:
-        return f"the edit `{edit['op']}` needs `value`"
+    op = edit["op"]
+    takes = {"op", *(["field"] if op != "body" else []), *(["value"] if op != "unset" else [])}
+    if op != "body" and not (isinstance(edit.get("field"), str) and edit["field"]):
+        return f"the edit `{op}` needs `field`"
+    if op != "unset" and "value" not in edit:
+        return f"the edit `{op}` needs `value`"
+    if other := sorted(map(str, set(edit) - takes)):
+        return f"the edit `{op}` takes no `{other[0]}`"
+    if op == "body" and not isinstance(edit["value"], str):
+        return f"the `value` of `body` is text, not {type(edit['value']).__name__}"
     return None
 
 
@@ -335,11 +396,13 @@ def checked(operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
     that is unknown, missing or the wrong shape. A misspelled ``if_hash`` must
     never become a write without its guard."""
     known = {"kb", *operation.params}
-    for name in params:
+    for name, value in params.items():
         if name not in known:
             raise InvalidParameterError(
                 f"`{operation.name}` has no parameter `{name}`; it takes {', '.join(sorted(known))}"
             )
+        if why := _not_json(value):
+            raise InvalidParameterError(f"`{name}` of `{operation.name}` holds {why}")
     out: dict[str, Any] = {}
     if (kb := params.get("kb")) is not None:
         if operation.kb == "many" and not (
@@ -349,7 +412,8 @@ def checked(operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
         out["kb"] = kb
     for name, param in operation.params.items():
         value = params.get(name)
-        if value is None:
+        blank = param.required and isinstance(value, str) and not value.strip()
+        if value is None or blank:
             if param.required:
                 raise InvalidParameterError(f"`{operation.name}` needs `{name}`")
             out[name] = param.default
@@ -365,8 +429,14 @@ def checked(operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
                 raise InvalidParameterError(f"`{name}` of `{operation.name}` must hold text")
         if param.kind == "edits" and (why := next(filter(None, map(_edit_fault, value)), None)):
             raise InvalidParameterError(f"`{name}` of `{operation.name}`: {why}")
-        if param.kind == "int" and value < 0:
-            raise InvalidParameterError(f"`{name}` of `{operation.name}` must not be negative")
+        if param.kind == "int" and not param.least <= value <= MAX_COUNT:
+            raise InvalidParameterError(
+                f"`{name}` of `{operation.name}` must be from {param.least} to {MAX_COUNT}"
+            )
+        if param.most is not None and len(value.encode()) > param.most:
+            raise InvalidParameterError(
+                f"`{name}` of `{operation.name}` is longer than {param.most} bytes"
+            )
         if name == "fields" and param.kind == "map":
             if own := sorted({"id", "type", "entry_type", "body"} & set(value)):
                 raise InvalidParameterError(

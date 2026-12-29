@@ -42,6 +42,7 @@ from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import IO, Any
 
+from ..config import KBConfig
 from ..exceptions import (
     ConflictError,
     EngineUnsupportedError,
@@ -77,7 +78,7 @@ from ..schema.meta_fields import opted_in_at_all
 from ..schema.meta_ledger import JUDGING_KINDS
 from ..utils.frontmatter import Frontmatter, split_frontmatter
 from ..utils.yaml import load_yaml, read_kb_yaml
-from .contract import Caller
+from .contract import Caller, config_fault
 
 #: fes2 closes a connection it has not heard from for 60 s.
 IDLE_SECONDS = 45
@@ -355,6 +356,7 @@ class FesEngine:
 
     def __init__(self, kbs: Mapping[str, Path], scratch: Path):
         self._kbs = {name: Path(path).resolve() for name, path in kbs.items()}
+        self._configs = {name: KBConfig(name=name, path=path) for name, path in self._kbs.items()}
         self._scratch = Path(scratch).resolve() / "fes"
         self._open: OrderedDict[tuple[str, ...], Library] = OrderedDict()
         self._lock = threading.RLock()
@@ -370,6 +372,9 @@ class FesEngine:
 
     def supports(self) -> Mapping[str, str]:
         return SUPPORTS
+
+    def fault(self, kb: str) -> PyriteError | None:
+        return config_fault(self._configs[kb])
 
     def close(self) -> None:
         with self._lock:
@@ -394,7 +399,10 @@ class FesEngine:
         """The library of the KBs this caller reads, brought up to other libraries' writes."""
         readable = caller.readable()
         found: Library | None
-        names = tuple(n for n in self._kbs if readable is None or n in readable)
+        # One kb.yaml that cannot be read would stop fes2 for every KB beside it.
+        names = tuple(
+            n for n in self._kbs if (readable is None or n in readable) and self.fault(n) is None
+        )
         found = self._open.pop(names, None)
         if found is None:
             while len(self._open) >= MAX_LIBRARIES:
@@ -445,13 +453,18 @@ class FesEngine:
         return dict(read_kb_yaml(self._kbs[kb]).get("types") or {})
 
     def _schema(self, kb: str) -> KBSchema:
-        return KBSchema.from_dict(read_kb_yaml(self._kbs[kb]))
+        schema: KBSchema = self._configs[kb].kb_schema
+        return schema
 
     # -- kb -----------------------------------------------------------------
 
     def _kb_list(self, p: dict[str, Any], caller: Caller) -> dict[str, Any]:
         out = []
         for name in p["kb"]:
+            if self.fault(name) is not None:
+                known = {"type": None, "description": "", "read_only": False, "entries": None}
+                out.append({"name": name, **known})
+                continue
             seen = self._library(caller).ask("orient", {"kb": name})["kbs"][0]
             ask = _Ask()
             self._leave_out(caller, [name], ask, archived=False)
@@ -1010,11 +1023,13 @@ class FesEngine:
         return {"added": new, "updated": new, "removed": removed, "indexed": indexed}
 
     def _index_health(self, p: dict[str, Any], caller: Caller) -> dict[str, Any]:
-        for kb in p["kb"]:
+        broken = [kb for kb in p["kb"] if self.fault(kb) is not None]
+        kbs = [kb for kb in p["kb"] if kb not in broken]
+        for kb in kbs:
             self._library(caller).ask("sync", {"kb": kb})
-        unreadable = [
+        unreadable = [{"kb": kb, "path": "kb.yaml"} for kb in broken] + [
             {"kb": kb, "path": path}
-            for kb in p["kb"]
+            for kb in kbs
             for path in sorted(
                 [*self._skipped(caller, kb)]
                 + [row["path"] for row in self._bare_files(caller, [kb])]
@@ -1544,7 +1559,7 @@ def _words(text: str) -> tuple[str, list[str]]:
     if not text.strip():
         raise QuerySyntaxError("Search query is empty or contains only whitespace.")
     if text.count('"') % 2:
-        raise QuerySyntaxError("Query could not be parsed: unterminated string.")
+        raise QuerySyntaxError("Query could not be parsed: a quotation mark is not closed.")
     words = text.split()
     if re.fullmatch(r"[\w\s]+", text) and not {"AND", "OR", "NOT"} & set(words):
         return text, words

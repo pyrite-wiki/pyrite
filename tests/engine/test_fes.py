@@ -202,6 +202,7 @@ READS = [
     ("index.query", {"text": "text", "exclude_types": ["org"]}),
     ("index.query", {"text": "falcon see", "where": "type = org"}),
     ("index.query", {"types": ["nope"]}),
+    ("index.query", {"types": ["deal", "org"]}),
     ("index.query", {"limit": 0}),
     ("index.query", {"limit": 2, "offset": 100}),
     ("index.query", {"sort": "title", "order": "asc", "limit": 2, "offset": 1}),
@@ -291,9 +292,7 @@ def test_without_a_protocols_list_fes_refuses_each_protocol_query(pair, kbs):
 DIFFERS = {
     "a type's name is not text": ("index.query", {"text": "org"}, {"o1", "o2"}, set()),
     "a tag is text": ("index.query", {"text": "x"}, set(), {"d2", "o1"}),
-    "a listing takes two types": ("index.query", {"types": ["deal", "org"]}, UNSUPPORTED,
-                                  {"d1", "d2", "o1", "o2", "s1"}),
-}  # fmt: skip
+}
 
 
 @pytest.mark.parametrize("case", DIFFERS)
@@ -801,9 +800,8 @@ def test_everything_fes_keeps_is_in_the_scratch_folder(kbs, tmp_path, monkeypatc
 
 def test_the_wire_speaks_fes(kbs):
     lines = [
-        {"id": 1, "op": "kb.list", "caller": OPERATOR.to_json()},
+        {"op": "kb.list", "caller": OPERATOR.to_json()},
         {
-            "id": 2,
             "op": "entry.get",
             "params": {"kb": "open", "id": "zz"},
             "caller": PEER.to_json(),

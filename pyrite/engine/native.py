@@ -21,6 +21,7 @@ from ..exceptions import (
     EntryNotFoundError,
     EntryUnreadableError,
     PyriteError,
+    QuerySyntaxError,
 )
 from ..schema.kb_schema import plugin_validators
 from ..services import protocol_queries
@@ -36,8 +37,8 @@ from ..storage.repository import KBRepository
 from ..utils.frontmatter import Frontmatter, split_frontmatter
 from ..utils.json_utils import SafeEncoder
 from ..utils.kb_files import KBFiles
-from ..utils.yaml import load_yaml
-from .contract import OPERATIONS, Caller
+from ..utils.yaml import load_yaml, read_kb_yaml
+from .contract import OPERATIONS, Caller, config_fault
 from .records import to_link, to_record, without_native
 
 _SORT = {
@@ -97,6 +98,9 @@ class NativeEngine:
     def supports(self) -> Mapping[str, str]:
         return dict.fromkeys(OPERATIONS, "")
 
+    def fault(self, kb: str) -> PyriteError | None:
+        return config_fault(self._config.require_kb(kb))
+
     def close(self) -> None:
         self._db.close()
 
@@ -116,6 +120,10 @@ class NativeEngine:
             except (sqlite3.Error, SQLAlchemyError) as exc:
                 # No driver's exception crosses the line (ADR-0058 decision 3).
                 raise storage_error_from(exc) from exc
+            except QuerySyntaxError as exc:
+                # Nor its sentence about a query, which names the driver's parser.
+                said = str(exc).replace(f": {exc.__cause__}", "")
+                raise QuerySyntaxError(said, suggestion=exc.suggestion) from exc
         return answer
 
     # -- kb ---------------------------------------------------------------
@@ -415,6 +423,9 @@ class NativeEngine:
         unreadable: list[dict[str, Any]] = []
         stale: list[str] = []
         for kb in p["kb"]:
+            if self.fault(kb) is not None:
+                unreadable.append({"kb": kb, "path": "kb.yaml"})
+                continue
             root = self._root(kb).rstrip("/") + "/"
             health = self._svc.check_index_health(kb)
             for file in [*health["unreadable_files"], *health["malformed_frontmatter"]]:
@@ -450,9 +461,12 @@ class NativeEngine:
 
 
 def _kind_of(root: Path) -> str:
-    """The KB's type as its own ``kb.yaml`` says it, which picks its plugin."""
-    given = load_yaml(KBFiles(root).read_bytes(root / "kb.yaml").decode()) or {}
-    return str(given.get("kb_type") or "generic")
+    """The KB's type as its own ``kb.yaml`` says it, which picks its plugin. One
+    that cannot be read is that KB's fault to report, not the others' to share."""
+    try:
+        return str(read_kb_yaml(root).get("kb_type") or "generic")
+    except PyriteError:
+        return "generic"
 
 
 def _frontmatter(text: str) -> tuple[dict[str, Any], str]:
