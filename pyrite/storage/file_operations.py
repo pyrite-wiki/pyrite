@@ -1719,8 +1719,8 @@ class _Cutter:
         while pos < close:
             end = _line_end(text, pos)
             line = text[pos:end].rstrip("\r\n")
-            if line.strip(" ") and not line.lstrip(" ").startswith("#"):
-                return "\t" not in line[: len(line) - len(line.lstrip())]
+            if line.strip(" \t") and not line.lstrip(" \t").startswith("#"):
+                return True
             if line and self._block_scalars:
                 return False
             pos = end

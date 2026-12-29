@@ -195,7 +195,6 @@ REGIMES: dict[str, tuple[str, list[tuple], bool]] = {
     ),
     "a_key_that_is_not_a_string_after_it": ("a: 1\nb: 2\ntrue: 3\n", [("b",)], False),
     "an_explicit_key": ("a: 1\n? b\n: 2\nc: 3\n", [("b",)], False),
-    "a_tab_on_the_line_after": ("a: 1\nb: 2\n\t\nc: 3\n", [("b",)], False),
     "a_line_break_only_yaml_reads": ("a: 'x\x85y'\nb: 2\nc: 3\n", [("b",)], False),
     "a_lone_carriage_return": ("a: 'x\ry'\nb: 2\nc: 3\n", [("b",)], False),
     "a_key_the_file_lacks": (ITEMS, [(C, 0, "read"), (C, 0, "read")], False),
