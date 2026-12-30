@@ -1,0 +1,1 @@
+- When starred entry titles cannot be loaded, debug logs now include the exception. The list still opens without the missing titles (#2790).

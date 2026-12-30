@@ -5,14 +5,20 @@ Business logic for starring, unstarring, listing, and reordering
 bookmarked entries. Keeps ORM queries out of the endpoint layer.
 """
 
+import logging
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import func
 
 from ..exceptions import EntryNotFoundError
 from ..storage.database import PyriteDB
 from ..storage.models import StarredEntry
-from .kb_service import KBService
+
+if TYPE_CHECKING:
+    from .kb_service import KBService
+
+logger = logging.getLogger(__name__)
 
 # The owner of the instance's own star list: a caller with no user identity
 # (auth disabled, an operator API key), and every star made before stars were
@@ -27,7 +33,7 @@ class StarredService:
     reads or changes, and never touches another user's rows.
     """
 
-    def __init__(self, db: PyriteDB, kb_service: KBService):
+    def __init__(self, db: PyriteDB, kb_service: "KBService"):
         self.db = db
         self.kb_service = kb_service
 
@@ -111,7 +117,7 @@ class StarredService:
         """Remove one of ``user_id``'s starred entries.
 
         Returns True if the entry was found and deleted.
-        Raises ValueError if no matching starred entry exists.
+        Raises EntryNotFoundError if no matching starred entry exists.
         """
         query = self.db.session.query(StarredEntry).filter(
             StarredEntry.user_id == user_id, StarredEntry.entry_id == entry_id
@@ -153,7 +159,7 @@ class StarredService:
         """Batch-resolve entry titles from the storage backend.
 
         Returns a mapping of ``"entry_id:kb_name"`` to title string.
-        Failures are silently ignored so callers degrade gracefully.
+        Log failures at debug level and return any titles resolved so far.
         """
         ids_to_fetch = [(r.entry_id, r.kb_name) for r in results]
         title_map: dict[str, str] = {}
@@ -164,5 +170,5 @@ class StarredService:
                     key = f"{e['id']}:{e.get('kb_name', '')}"
                     title_map[key] = e.get("title", "")
             except Exception:
-                pass  # Graceful degradation -- titles will be None
+                logger.debug("Could not resolve starred entry titles", exc_info=True)
         return title_map
