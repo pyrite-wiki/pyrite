@@ -2,20 +2,16 @@
 Tests for index sync: malformed files, file-change rules, timestamp recovery, and rename retirement.
 """
 
-import sqlite3
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
 from pyrite.config import KBConfig, PyriteConfig, Settings
 from pyrite.models import EventEntry
-from pyrite.models.core_types import PersonEntry
 from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
-from pyrite.services.access_policy import UNSCOPED
 
 pytestmark = pytest.mark.core  # the local smoke set; see scripts/test-affected
 
@@ -171,7 +167,6 @@ class TestParseIndexedAt:
 
     def test_parse_with_z_suffix(self):
         """ISO format with Z suffix → UTC-aware."""
-        from datetime import UTC
 
         from pyrite.storage.index import _parse_indexed_at
 
