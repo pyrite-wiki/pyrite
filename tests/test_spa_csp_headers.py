@@ -275,6 +275,7 @@ class TestCspExtraGuardrails:
         assert "a.example" not in r.headers["content-security-policy"]
         assert "x-evil" not in r.headers
 
+
 def test_missing_csp_warning_names_vite_config(tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
         _make_client(tmp_path, "<html></html>")
