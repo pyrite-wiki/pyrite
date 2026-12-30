@@ -312,6 +312,7 @@ No behaviour a test pins has been replaced. Classifications added, as those test
 |---|---|---|
 | `test_layer_boundaries.py` | `pyrite/engine/native.py` below the surfaces | it is the engine; the rest of the package may not (`tests/engine/test_the_line.py`) |
 | `test_kb_reads_are_one_function.py` | the engine's scan, read through `KBFiles` | a new reader; list size 68 to 73, with the two places a KB is opened by folder alone, one whole entry, and the other engine's own scratch files |
+| `test_index_rows_have_one_shape.py` | four methods of the `SearchBackend` protocol: `aggregate`, `protocol_stamp`, `set_protocol_stamp`, `stamp_first` | every backend had them, and the protocol did not say so; none returns an entry row |
 | `test_server_paths_are_placed_by_one_constructor.py` | sites named `path` | clause paths and KB-relative paths; size 85 to 117. A clause's key is called `path`: a poor name in this repository |
 | `test_every_entry_point_passes_the_policy.py` | `Host.tool` reads a tool's handler | reached by no surface; access is asked of the caller's grants below the plugin (ADR-0059). ADR-0060 would make this the one chokepoint |
 | `experimental_surface.py` | `extensions/*/tests/test_*_on_engine.py` are security tests | they hold what each grant set may see |

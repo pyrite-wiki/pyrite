@@ -99,10 +99,10 @@ DECIDED_INSIDE: dict[Site, Entry] = {
         {"path.mkdir": 1, "open": 1},
         "the scratch folder and lock of one library of the other engine; no KB file",
     ),
-    ("pyrite/engine/native.py", "NativeEngine._read"): (
-        {"KBFiles.read_bytes": 2},
-        "one entry whole: the path the repository found, before and after it is parsed, so "
-        "record and hash are of the same bytes; read through KBFiles.read_bytes",
+    ("pyrite/engine/native.py", "NativeEngine._bytes"): (
+        {"KBFiles.read_bytes": 1},
+        "one entry whole: the path the repository found, so record and hash are of the same "
+        "bytes, and again when they changed since; read through KBFiles.read_bytes",
     ),
     ("pyrite/engine/native.py", "NativeEngine._entry_scan"): (
         {"KBFiles.read_bytes": 1},

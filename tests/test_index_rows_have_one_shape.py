@@ -623,6 +623,10 @@ BACKEND_NOT_ROWS = {
     "count_entries_in_folder": "a count",
     "keyword_searched_parts": "a list of entry part names",
     "get_global_counts": "counts",
+    "aggregate": "groups with a count and a value (ADR-0056), no entry rows",
+    "protocol_stamp": "slot fingerprints by type name",
+    "set_protocol_stamp": "write",
+    "stamp_first": "write",
 }
 
 
