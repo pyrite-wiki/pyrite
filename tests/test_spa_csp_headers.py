@@ -151,7 +151,7 @@ class TestSpaCspHonoursBuildHash:
         # (a config regression, an adapter change), the header silently
         # falls back to the bare baseline with no script hash -- the app
         # boots to a blank page with no signal why. Warn loudly instead.
-            from fastapi import FastAPI
+        from fastapi import FastAPI
 
         from pyrite.server.static import mount_static
 
@@ -168,7 +168,7 @@ class TestSpaCspHonoursBuildHash:
         ), [rec.message for rec in caplog.records]
 
     def test_present_build_hash_logs_no_warning_at_mount_time(self, tmp_path, caplog):
-            from fastapi import FastAPI
+        from fastapi import FastAPI
 
         from pyrite.server.static import mount_static
 
