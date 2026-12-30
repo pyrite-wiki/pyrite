@@ -17,6 +17,48 @@ from .utils import parse_meta
 _DEFAULT_ENTITY_TYPES = ["person", "organization", "asset", "account"]
 
 
+def _load_candidates(
+    db, kb_names: list[str] | None, entry_types: list[str]
+) -> list[dict[str, Any]]:
+    """Keep type and KB order stable: the first member of a group is canonical."""
+    entries = []
+    for etype in entry_types:
+        for kb in kb_names or [None]:
+            rows = db.list_entries(kb_name=kb, entry_type=etype, limit=5000)
+            for row in rows:
+                aliases = parse_meta(row).get("aliases") or row.get("aliases") or []
+                entries.append(
+                    {
+                        "id": row["id"],
+                        "kb_name": row["kb_name"],
+                        "title": row["title"],
+                        "entry_type": row.get("entry_type", ""),
+                        "aliases": aliases,
+                    }
+                )
+    return entries
+
+
+def _match(a: dict[str, Any], b: dict[str, Any], threshold: float) -> dict[str, Any] | None:
+    """Prefer exact titles and shared aliases over a fuzzy title match."""
+    if a["kb_name"] == b["kb_name"]:
+        return None
+
+    title_a, title_b = a["title"].lower(), b["title"].lower()
+    if title_a == title_b:
+        return {"match_type": "exact", "confidence": 1.0}
+
+    aliases_a = {alias.lower() for alias in a["aliases"]}
+    aliases_b = {alias.lower() for alias in b["aliases"]}
+    if title_a in aliases_b or title_b in aliases_a or aliases_a & aliases_b:
+        return {"match_type": "alias", "confidence": 0.95}
+
+    ratio = SequenceMatcher(None, title_a, title_b).ratio()
+    if ratio >= threshold:
+        return {"match_type": "fuzzy", "confidence": round(ratio, 4)}
+    return None
+
+
 def find_duplicates(
     db,
     kb_names: list[str] | None = None,
@@ -50,42 +92,7 @@ def find_duplicates(
             [{"canonical": {id, kb_name, title},
               "duplicates": [{id, kb_name, title, match_type, confidence}]}]
     """
-    types = entry_types or _DEFAULT_ENTITY_TYPES
-
-    # Collect all candidate entries across KBs
-    entries: list[dict[str, Any]] = []
-    scan_kbs = kb_names  # None means all KBs via list_entries(kb_name=None)
-
-    for etype in types:
-        if scan_kbs:
-            for kb in scan_kbs:
-                rows = db.list_entries(kb_name=kb, entry_type=etype, limit=5000)
-                for r in rows:
-                    meta = parse_meta(r)
-                    aliases = meta.get("aliases", []) or r.get("aliases", []) or []
-                    entries.append(
-                        {
-                            "id": r["id"],
-                            "kb_name": r["kb_name"],
-                            "title": r["title"],
-                            "entry_type": r.get("entry_type", ""),
-                            "aliases": aliases,
-                        }
-                    )
-        else:
-            rows = db.list_entries(kb_name=None, entry_type=etype, limit=5000)
-            for r in rows:
-                meta = parse_meta(r)
-                aliases = meta.get("aliases", []) or r.get("aliases", []) or []
-                entries.append(
-                    {
-                        "id": r["id"],
-                        "kb_name": r["kb_name"],
-                        "title": r["title"],
-                        "entry_type": r.get("entry_type", ""),
-                        "aliases": aliases,
-                    }
-                )
+    entries = _load_candidates(db, kb_names, entry_types or _DEFAULT_ENTITY_TYPES)
 
     # Build groups using union-find approach
     # Key: (id, kb_name) -> group index
@@ -107,49 +114,10 @@ def find_duplicates(
     # Compare all pairs across different KBs
     for i in range(n):
         for j in range(i + 1, n):
-            if entries[i]["kb_name"] == entries[j]["kb_name"]:
-                continue  # Only cross-KB dedup
-
-            title_i = entries[i]["title"]
-            title_j = entries[j]["title"]
-            aliases_i = entries[i]["aliases"]
-            aliases_j = entries[j]["aliases"]
-
-            match_type = None
-            confidence = 0.0
-
-            # 1. Exact title match (case-insensitive)
-            if title_i.lower() == title_j.lower():
-                match_type = "exact"
-                confidence = 1.0
-            else:
-                # 2. Alias overlap: title matches alias or shared alias
-                aliases_i_lower = {a.lower() for a in aliases_i}
-                aliases_j_lower = {a.lower() for a in aliases_j}
-
-                if (
-                    title_i.lower() in aliases_j_lower
-                    or title_j.lower() in aliases_i_lower
-                    or (aliases_i_lower & aliases_j_lower)
-                ):
-                    match_type = "alias"
-                    confidence = 0.95
-                else:
-                    # 3. Fuzzy title match
-                    ratio = SequenceMatcher(None, title_i.lower(), title_j.lower()).ratio()
-                    if ratio >= threshold:
-                        match_type = "fuzzy"
-                        confidence = round(ratio, 4)
-
-            if match_type is not None:
+            match = _match(entries[i], entries[j], threshold)
+            if match is not None:
                 union(i, j)
-                key = (min(i, j), max(i, j))
-                # Keep the highest-confidence match
-                if key not in match_info or confidence > match_info[key]["confidence"]:
-                    match_info[key] = {
-                        "match_type": match_type,
-                        "confidence": confidence,
-                    }
+                match_info[i, j] = match
 
     # Build groups from union-find
     groups_map: dict[int, list[int]] = {}
