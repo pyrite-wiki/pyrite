@@ -82,7 +82,7 @@ class ServiceOnEngine(EngineService):
         return out | ({"warnings": warnings} if warnings else {})
 
     def get_distinct_types(self, kb_name: str | None = None) -> list[str]:
-        kb = {"kb": kb_name} if kb_name else {}
+        kb: dict[str, Any] = {"kb": kb_name} if kb_name else {}
         groups = self.session.call("index.aggregate", agg="count(*) by type", **kb)["groups"]
         return [group["key"]["type"] for group in groups]
 

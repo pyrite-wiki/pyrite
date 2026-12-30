@@ -103,18 +103,19 @@ def _temporal(out: Projection, binding: Binding, values: dict[str, Any], _: Type
     start_src, end_src = binding.first("start"), binding.first("end")
     start = parsed("start", start_src) if start_src else None
     end = parsed("end", end_src) if end_src else None
-    if start is None and end is None:
+    named, seen = (start_src, start) if start else (end_src, end)
+    if named is None or seen is None:
         return
-    if start and end and end.end_excl is not None and end.end_excl <= start.start:
+    if start and end and end_src and end.end_excl is not None and end.end_excl <= start.start:
         out.report("temporal", "end", end_src, end_src.read(values), "ends before it starts")
         return
     out.add(
         "temporal",
-        slot=(start_src if start else end_src).value,
+        slot=named.value,
         role="span",
         start_at=start.start if start else None,
         end_excl=end.end_excl if end else None,
-        precision=(start or end).precision,
+        precision=seen.precision,
         open_ended=int(start is None or end is None),
     )
 
@@ -221,12 +222,12 @@ def _location(out: Projection, binding: Binding, values: dict[str, Any], _: Type
         raw = source.read(values)
         if _absent(raw):
             continue
-        box = parse_box(raw)
-        if box is None:
+        area = parse_box(raw)
+        if area is None:
             out.report("locatable", "area", source, raw, "not a south,west,north,east box")
             continue
         spot = {"slot": source.value, "kind": "area", "label": label or None}
-        sides = dict(zip(("south", "west", "north", "east"), box, strict=True))
+        sides = dict(zip(("south", "west", "north", "east"), area, strict=True))
         out.add("locatable", **{**empty, **spot, **sides})
     for source in binding.slots.get("jurisdiction", ()):
         for item in _items(source.read(values)):

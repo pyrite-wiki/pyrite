@@ -6,6 +6,7 @@ Commands: build, sync, stats, embed, health
 
 import logging
 from pathlib import Path
+from typing import Any
 
 import typer
 from rich.table import Table
@@ -396,7 +397,8 @@ def index_sync(
     # (`_SyncCommand`), a usage error, exit 2.
     if on_engine():
         with cli_context(kbs=(kb_name,)) as (_, _, service):
-            return Outcome.done(service.sync(kb_name))
+            engine: Any = service  # not the KBService of a plain run
+            return Outcome.done(engine.sync(kb_name))
     config, db = get_config_and_db()
     # The KB is resolved once, here (T3-1, #1530); the confirm takes the handle.
     resolved = require_kb(config, kb_name, db=db)

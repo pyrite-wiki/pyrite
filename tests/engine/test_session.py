@@ -19,6 +19,7 @@ from pyrite.exceptions import (
     PyriteError,
 )
 from pyrite.services.acting import may_read_kb
+from pyrite.utils.kb_files import KBFiles
 from tests._world import build_world
 from tests.engine.conftest import READ, WRITE, write
 
@@ -216,3 +217,35 @@ def test_a_reference_out_of_reach_is_the_text_of_its_field(tmp_path, kbs):
     assert said[0] == said[1]
     assert not any(link["resolved"] for link in said[0])
     assert {(link["kb"], link["id"]) for link in said[0]} == {("open", "secret:s1")}
+
+
+def _goes_as_it_is_read(monkeypatch, name: str) -> None:
+    """Another program takes the file away between its row, or the list, and its bytes."""
+    real = KBFiles.read_bytes
+
+    def read_bytes(self, path, **within):
+        if path.name == name:
+            path.unlink(missing_ok=True)
+        return real(self, path, **within)
+
+    monkeypatch.setattr(KBFiles, "read_bytes", read_bytes)
+
+
+def test_a_file_that_goes_during_a_scan_is_not_listed(operator, monkeypatch):
+    _goes_as_it_is_read(monkeypatch, "d2.md")
+    scanned = operator.call("entry.scan", kb="open")
+    assert "d2" not in {entry["id"] for entry in scanned["entries"]}
+    assert scanned["unreadable"] == []
+
+
+def test_a_file_that_goes_during_a_get_is_not_found(operator, kbs, monkeypatch):
+    row = {
+        "id": "d2",
+        "kb_name": "open",
+        "content_hash": "",
+        "file_path": str(kbs["open"] / "d2.md"),
+    }
+    monkeypatch.setattr(NativeEngine, "_get", lambda *_: row)
+    _goes_as_it_is_read(monkeypatch, "d2.md")
+    with pytest.raises(EntryNotFoundError):
+        operator.call("entry.get", kb="open", id="d2")

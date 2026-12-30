@@ -50,7 +50,10 @@ row for fes2's refusals, now with its reason in a commit, as the check asks. Its
 CI's versions, failed eight times on what a start of `pyrite` loads; the engine and the query
 compiler are loaded when used now, and the ceiling is as it was. CI's second run (`4555019`) failed on the
 same count for `get`, `search` and `create`, by 2 to 4 modules: it has packages this container
-lacks, so its margin is smaller. Those three load no query compiler now unless a clause is given. CodeQL reports nine
+lacks, so its margin is smaller. Those three load no query compiler now unless a clause is given. Its
+third (`550a658`) passed `pins`, and `postgres` and `experimental` ran for the first time and passed; the
+advisory `mypy` job counted 54 findings that `dev` does not have. They are gone, 19 below `dev`'s count.
+One led to a small fault: a file taken away between two reads was a type error, and is not found now. CodeQL reports nine
 alerts: eight on lines this branch does not change, and one on the pattern for a quoted value in
 `pyrite/protocols/where.py`, which it calls slow. It is not: it is tried at one place only, and its
 time grew about in step with the length, up to a million characters (75 ms).

@@ -440,3 +440,21 @@ class SearchBackend(Protocol):
     def get_global_counts(self, kb_names: set[str] | list[str] | None = None) -> dict[str, int]:
         """Get tag and link counts, restricted to ``kb_names`` when given."""
         ...
+
+    # ── protocol tables (ADR-0056) ───────────────────────────────────
+
+    def aggregate(self, query: ProtocolQuery, **filters: Any) -> dict[str, Any]:
+        """``query.agg`` over the entries ``list_entries(**filters)`` would give."""
+        ...
+
+    def protocol_stamp(self, kb_name: str) -> dict[str, str]:
+        """``{type: fingerprint}`` of the slots the KB's derived rows were made under."""
+        ...
+
+    def set_protocol_stamp(self, kb_name: str, bindings: dict[str, str]) -> None:
+        """Record them, when a sync has made the rows again."""
+        ...
+
+    def stamp_first(self, kb_name: str, entry_type: str, binding: str) -> None:
+        """Record them for a type with the KB's first entry of it."""
+        ...

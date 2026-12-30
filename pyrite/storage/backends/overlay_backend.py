@@ -10,6 +10,7 @@ own pending edits overlaid on the shared main index.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -252,23 +253,28 @@ class OverlaySearchBackend:
 
     def protocol_step(self, keys: Any, **kwargs: Any) -> set[Key]:
         main: Any = self._main
-        mine = main.protocol_step(keys, **kwargs, exclude=self._overridden())
-        return mine | self._diff_backend.protocol_step(keys, **kwargs)
+        mine: set[Key] = main.protocol_step(keys, **kwargs, exclude=self._overridden())
+        theirs: set[Key] = self._diff_backend.protocol_step(keys, **kwargs)
+        return mine | theirs
 
     def protocol_keys(self, entry_id: str, kbs: list[str] | None) -> set[Key]:
         main: Any = self._main
-        kept = main.protocol_keys(entry_id, kbs) - self._tombstones()
-        return kept | self._diff_backend.protocol_keys(entry_id, kbs)
+        kept: set[Key] = main.protocol_keys(entry_id, kbs) - self._tombstones()
+        theirs: set[Key] = self._diff_backend.protocol_keys(entry_id, kbs)
+        return kept | theirs
 
     def protocol_identifiers(self, keys: Any) -> set[tuple[str, str]]:
         main: Any = self._main
         kept = set(keys) - self._overridden()
-        return main.protocol_identifiers(kept) | self._diff_backend.protocol_identifiers(keys)
+        mine: set[tuple[str, str]] = main.protocol_identifiers(kept)
+        theirs: set[tuple[str, str]] = self._diff_backend.protocol_identifiers(keys)
+        return mine | theirs
 
-    def protocol_reports(self, protocols: Any, kbs: list[str] | None) -> dict[Any, int]:
+    def protocol_reports(self, protocols: Any, kbs: list[str] | None) -> Counter[Any]:
         main: Any = self._main
-        mine = main.protocol_reports(protocols, kbs, exclude=self._overridden())
-        return mine + self._diff_backend.protocol_reports(protocols, kbs)
+        mine: Counter[Any] = main.protocol_reports(protocols, kbs, exclude=self._overridden())
+        theirs: Counter[Any] = self._diff_backend.protocol_reports(protocols, kbs)
+        return mine + theirs
 
     def protocol_stamp(self, kb_name: str) -> dict[str, str]:
         main: Any = self._main
@@ -286,7 +292,9 @@ class OverlaySearchBackend:
 
     def protocol_kb_names(self) -> set[str]:
         main: Any = self._main
-        return main.protocol_kb_names() | self._diff_backend.protocol_kb_names()
+        mine: set[str] = main.protocol_kb_names()
+        theirs: set[str] = self._diff_backend.protocol_kb_names()
+        return mine | theirs
 
     def protocol_waiting(self, relations: list[Relation], context: Context) -> set[Key]:
         """Dependencies and statuses can be in different halves, so the join is
@@ -296,11 +304,12 @@ class OverlaySearchBackend:
         done = set(context.done_keys)
         unsettled: set[Key] = set()
         edges: set[tuple[Key, Key]] = set()
-        for half, gone in ((self._main, dead), (self._diff_backend, set())):
-            for row in half.protocol_unsettled(context.kbs):  # type: ignore[attr-defined]
+        halves: list[tuple[Any, set[Key]]] = [(self._main, dead), (self._diff_backend, set())]
+        for half, gone in halves:
+            for row in half.protocol_unsettled(context.kbs):
                 if row not in gone and f"{row[1]}\x1f{row[0]}" not in done:
                     unsettled.add(row)
-            for owner, source, target, relation in half.protocol_edges(  # type: ignore[attr-defined]
+            for owner, source, target, relation in half.protocol_edges(
                 [*names, *backs], context.kbs
             ):
                 if owner not in gone:

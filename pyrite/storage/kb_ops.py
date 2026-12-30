@@ -16,6 +16,8 @@ from ..protocols.tables import STAMP
 from .models import KB
 
 if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
     from ..config import PyriteConfig
 
 logger = logging.getLogger(__name__)
@@ -39,6 +41,11 @@ def is_ephemeral_kb_path(root: Path, path: str) -> bool:
 
 class KBOpsMixin:
     """KB registration, stats, and indexing metadata."""
+
+    if TYPE_CHECKING:
+        # ConnectionMixin supplies the session on PyriteDB.
+        @property
+        def session(self) -> Session: ...
 
     def register_kb(
         self,

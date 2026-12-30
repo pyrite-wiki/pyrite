@@ -63,8 +63,8 @@ def _csv_rows(data: dict, fields: list[str] | None, single_entry: bool) -> Itera
         said = [n for n in ("unit", "kind", "refused") if any(n in g for g in groups)]
         yield [*data["by"], *said, "count", "value"]
         for group in groups:
-            row = [*(group["key"][name] for name in data["by"]), *(group.get(n) for n in said)]
-            yield [*map(cell_text, row), group["count"], group["value"]]
+            cells = [*(group["key"][name] for name in data["by"]), *(group.get(n) for n in said)]
+            yield [*map(cell_text, cells), group["count"], group["value"]]
         return
 
     # The key-value fallback historically uses csv.writer's native conversion.

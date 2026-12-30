@@ -566,9 +566,10 @@ class SearchService:
         those with every word or, as a search does, those with any when none has."""
 
         def over(words: str, asked: ProtocolQuery) -> dict[str, Any]:
-            return self._classified(
+            answer: dict[str, Any] = self._classified(
                 text, words, lambda: self.db.backend.aggregate(asked, text=words, **filters)
             )
+            return answer
 
         words = self.sanitize_fts_query(text)
         relaxed = self._relax_to_or(text)
@@ -618,7 +619,7 @@ class SearchService:
             ) from e
 
     @staticmethod
-    def _offending_token(query: str, error: sqlite3.OperationalError) -> str | None:
+    def _offending_token(query: str, error: Exception) -> str | None:
         """Name the query token SQLite read as a column reference, or ``None``.
 
         SQLite reports the *fragment* it kept after splitting a token on one of

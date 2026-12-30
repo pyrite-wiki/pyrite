@@ -230,12 +230,13 @@ class HostSession(Session):
         self, op: str, params: Mapping[str, Any] | None = None, **named: Any
     ) -> dict[str, Any]:
         given = {**(params or {}), **named}
-        step: Callable[[dict[str, Any]], dict[str, Any]] | None = {
+        steps: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
             "entry.create": self.__create,
             "entry.edit": partial(self.__edit, op),
             "entry.claim": partial(self.__edit, op),
             "entry.delete": self.__delete,
-        }.get(op)
+        }
+        step = steps.get(op)
         if step is None:
             return super().call(op, given)
         self._admitted(op, given)

@@ -140,7 +140,7 @@ class Compiler:
             raise _fault(
                 clause, f"`{path}` is not a field: a field path is one name, or `metadata.<name>`"
             )
-        values = clause.get("args") if op == "in" else [clause.get("value")]
+        values: list[Any] = (clause.get("args") or []) if op == "in" else [clause.get("value")]
         if op not in ("=", "!=", ">", ">=", "<", "<=", "in") or not values or values == [None]:
             meant = f": did you mean `{name.lower()}`?" if name.lower() in PROTOCOLS else ""
             raise _fault(clause, f"`{op}` is not an operator on a field{meant}")
@@ -242,7 +242,7 @@ class Compiler:
         if attribute is None:
             raise _fault(clause, self._unknown(protocol, name))
         op = clause["op"]
-        values = clause.get("args") if op == "in" else [clause.get("value")]
+        values: list[Any] = (clause.get("args") or []) if op == "in" else [clause.get("value")]
         if op not in ("=", "!=", ">", ">=", "<", "<=", "in") or not values or values == [None]:
             raise _fault(clause, self._unknown(protocol, f"{name}.{op}" if name else op))
         if protocol.name == "quantifiable" and name == "value":

@@ -6,6 +6,8 @@ Commands: list-entries, batch-read, orient, recent, timeline, tags, backlinks
 
 from __future__ import annotations
 
+from typing import Any
+
 import typer
 from rich.table import Table
 from rich.text import Text
@@ -749,7 +751,7 @@ def register_browse_commands(app: typer.Typer) -> None:
             except PyriteError as e:
                 cli_error_from(e, output_format)
 
-            graph_svc = svc if on_engine() else GraphService(db)
+            graph_svc: Any = svc if on_engine() else GraphService(db)
             try:
                 links = graph_svc.get_backlinks(
                     entry_id, kb_name, readable_kbs=UNSCOPED, link_origin=origin or "wikilink"

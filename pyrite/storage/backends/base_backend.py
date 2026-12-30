@@ -1178,7 +1178,7 @@ class BaseBackend(ProtocolOps, ABC):
         if min_importance is not None:
             query = query.filter(Entry.importance >= min_importance)
         query = self._with_protocols(query, where, kb_name, kb_names)
-        return query.distinct().count()
+        return int(query.distinct().count())
 
     def _with_protocols(
         self,

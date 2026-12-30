@@ -176,11 +176,9 @@ class StateHandle:
         self._conn = conn
         try:
             conn.execute(f"ATTACH DATABASE ? AS {self._real}", (str(state.path),))
-            for table, kbs in (("_reads", readable), ("_writes", writable)):
-                conn.execute(f"CREATE TEMP TABLE {table} (kb text PRIMARY KEY)")
-                conn.executemany(
-                    f"INSERT INTO temp.{table} VALUES (?)", [(kb,) for kb in kbs or ()]
-                )
+            for held, kbs in (("_reads", readable), ("_writes", writable)):
+                conn.execute(f"CREATE TEMP TABLE {held} (kb text PRIMARY KEY)")
+                conn.executemany(f"INSERT INTO temp.{held} VALUES (?)", [(kb,) for kb in kbs or ()])
             for name, table in state.tables.items():
                 for statement in self._views(name, table, readable, writable, change_set):
                     conn.execute(statement)

@@ -190,12 +190,17 @@ class NativeEngine:
     def _read(self, entry_id: str, kb: str) -> dict[str, Any]:
         """The entry's record with the fields its file has, no more and no less."""
         row = self._get(entry_id, kb)
-        path = Path(row["file_path"])
-        raw = KBFiles(Path(self._root(kb))).read_bytes(path)
+        raw = self._bytes(row)
         if content_hash(raw) != row["content_hash"]:  # written between the two reads
             row = self._get(entry_id, kb)
-            raw = KBFiles(Path(self._root(kb))).read_bytes(path)
+            raw = self._bytes(row)
         return self._record(row, _written_fields(raw.decode("utf-8")))
+
+    def _bytes(self, row: Mapping[str, Any]) -> bytes:
+        raw = KBFiles(Path(self._root(row["kb_name"]))).read_bytes(Path(row["file_path"]))
+        if raw is None:  # taken away since the row was read
+            raise EntryNotFoundError(f"Entry '{row['id']}' not found")
+        return raw
 
     def _get(self, entry_id: str, kb: str) -> dict[str, Any]:
         row = self._svc._read_entry(entry_id, kb)
@@ -224,6 +229,8 @@ class NativeEngine:
             try:
                 file = root / path
                 raw = files.read_bytes(file)
+                if raw is None:  # taken away since the files were listed
+                    continue
                 entry = repo.load_entry_from_bytes(file, raw)
                 row = self._svc._index_mgr.read_fields(
                     entry, kb.name, file, content_hash=content_hash(raw), row=None, refused=[]

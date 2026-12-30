@@ -68,6 +68,11 @@ def engine_over(service: Any) -> Any:
     return open_engine(service.config)
 
 
+def _of(kb_name: str | None) -> dict[str, Any]:
+    """The one KB asked for, or nothing: every KB of the session."""
+    return {"kb": kb_name} if kb_name else {}
+
+
 def absent(name: str) -> EngineUnsupportedError:
     return EngineUnsupportedError(f"the engine interface has no operation for `{name}`")
 
@@ -139,7 +144,7 @@ class EngineService:
             raise AmbiguousEntryError(entry_id, held)
         if not held:
             raise EntryNotFoundError(f"Entry '{entry_id}' not found")
-        return held[0]
+        return str(held[0])
 
     # A method that must be told what the caller reads must be told here too: the
     # session decides, and a call that forgets is found by the same test
@@ -271,7 +276,7 @@ class EngineService:
 
     def count_entries(self, kb_name: str | None = None, where: Any = None, **filters: Any) -> int:
         asked = self._filters(kb_name, where=where, **filters)
-        return self.session.call("index.query", limit=1, **asked)["total"]
+        return int(self.session.call("index.query", limit=1, **asked)["total"])
 
     def aggregate(self, query: Any, **filters: Any) -> dict[str, Any]:
         answer = self.session.call(
@@ -313,7 +318,9 @@ class EngineService:
         """Dated entries by the `date` field as text, as `pyrite timeline` has
         always compared it; `temporal` would find spans and months too."""
         bounds = [(">=", date_from or "0000-01-01"), ("<=", date_to)]
-        clauses = [{"path": "date", "op": op, "value": v} for op, v in bounds if v]
+        clauses: list[dict[str, Any]] = [
+            {"path": "date", "op": op, "value": v} for op, v in bounds if v
+        ]
         if min_importance > 1:
             clauses.append({"path": "importance", "op": ">=", "value": min_importance})
         answer = self.session.call(
@@ -324,7 +331,7 @@ class EngineService:
             offset=offset,
             include=["fields", "body", "native"],
             where=clauses,
-            **({"kb": kb_name} if kb_name else {}),
+            **_of(kb_name),
         )
         said = ("id", "kb_name", "title", "date", "importance", "location", "summary")
         rows = [self._row(hit) for hit in answer["hits"]]
@@ -348,10 +355,12 @@ class EngineService:
     def get_tags(
         self, kb_name: str | None = None, limit: int = 100, prefix: str | None = None, **_: Any
     ) -> list[dict[str, Any]]:
-        given = {"kb": kb_name} if kb_name else {}
         if prefix:
             raise absent("tags by prefix")
-        return self.session.call("index.tags", limit=limit, **given)["tags"]
+        tags: list[dict[str, Any]] = self.session.call("index.tags", limit=limit, **_of(kb_name))[
+            "tags"
+        ]
+        return tags
 
     def search_response(self, query: str, **asked: Any) -> dict[str, Any]:
         for name in ("expand", "date_from", "date_to", "fips", "state"):
@@ -436,7 +445,7 @@ class EngineService:
                 for one in value if isinstance(value, list) else [value]:
                     ops.append({"op": op, "field": name, "value": one})
         ops += [{"op": "unset", "field": name} for name in unset or ()]
-        guard = {"if_hash": content_hash} if content_hash else {}
+        guard: dict[str, Any] = {"if_hash": content_hash} if content_hash else {}
         return self._written(
             self.session.call("entry.edit", kb=kb_name, id=entry_id, ops=ops, **guard)
         )
@@ -472,7 +481,7 @@ class EngineService:
     # -- the index ------------------------------------------------------------
 
     def sync(self, kb_name: str | None = None) -> dict[str, Any]:
-        return self.session.call("index.sync", **({"kb": kb_name} if kb_name else {}))
+        return self.session.call("index.sync", **_of(kb_name))
 
 
 class _Deleted:

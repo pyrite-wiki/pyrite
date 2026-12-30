@@ -143,9 +143,9 @@ def traverse(
         if edge and hops > 1 and "hops" not in named:
             notes.append(f"`{op}` stopped at {hops} hops: there may be more")
     if op in ("descendants_of", "ancestors_of") and relation is None and seen == start:
-        names = ", ".join(sorted(r.name for r in relations.trees()))
+        trees = ", ".join(sorted(r.name for r in relations.trees()))
         notes.append(
-            f"`{op}` follows the relations declared `topology: tree`: {names}. Name another "
+            f"`{op}` follows the relations declared `topology: tree`: {trees}. Name another "
             "with `relation=`"
         )
     return seen - start, notes

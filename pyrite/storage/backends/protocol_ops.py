@@ -33,7 +33,7 @@ class ProtocolOps:
 
     @property
     def protocol_dialect(self) -> str:
-        return self._session.get_bind().dialect.name
+        return str(self._session.get_bind().dialect.name)
 
     @property
     def protocol_rtree(self) -> bool:
@@ -63,7 +63,8 @@ class ProtocolOps:
         said = self._session.execute(
             text(f"SELECT bindings FROM {tables.STAMP} WHERE kb_name = :kb"), {"kb": kb_name}
         ).scalar()
-        return json.loads(said or "{}")
+        stamp: dict[str, str] = json.loads(said or "{}")
+        return stamp
 
     def stamp_first(self, kb_name: str, entry_type: str, binding: str) -> None:
         """A KB's first entry of a type has its rows under today's slots; with
@@ -74,13 +75,14 @@ class ProtocolOps:
 
     def protocol_held(self, kb_name: str, entry_type: str) -> int:
         """How many entries of the type the KB has: 0, 1, or 2 for more."""
-        return self._session.execute(
+        held = self._session.execute(
             text(
                 "SELECT COUNT(*) FROM (SELECT 1 FROM entry WHERE kb_name = :kb "
                 "AND entry_type = :type LIMIT 2) held"
             ),
             {"kb": kb_name, "type": entry_type},
-        ).scalar()
+        )
+        return int(held.scalar())
 
     def set_protocol_stamp(self, kb_name: str, bindings: dict[str, str]) -> None:
         params = {
@@ -99,7 +101,7 @@ class ProtocolOps:
 
     def protocol_reports(
         self, protocols: Iterable[str], kbs: list[str] | None, *, exclude: set[Key] | None = None
-    ) -> dict[tuple[str, str, str], int]:
+    ) -> Counter[tuple[str, str, str]]:
         """``{(protocol, field, reason): entries}`` of the values that made no row."""
         params: dict[str, Any] = {}
         where = self._in("protocol", "p", sorted(protocols), params)
@@ -332,7 +334,8 @@ class ProtocolOps:
         if status:
             from .. import effective_status
 
-            keys = effective_status.derived_done_keys(self._session, kb_name, kb_names)
+            view = None if kb_names is None else set(kb_names)
+            keys = effective_status.derived_done_keys(self._session, kb_name, view)
             sql += f" AND {effective_status.status_sql('e.', keys, params)} = :l_status"
             params["l_status"] = status
         if min_importance is not None:
