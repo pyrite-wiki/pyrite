@@ -276,3 +276,11 @@ class TestCspExtraGuardrails:
         assert r.status_code == 200
         assert "a.example" not in r.headers["content-security-policy"]
         assert "x-evil" not in r.headers
+
+def test_missing_csp_warning_names_vite_config(tmp_path, caplog):
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        _make_client(tmp_path, "<html></html>")
+    assert "web/vite.config.ts" in caplog.text
+    assert "svelte.config.js" not in caplog.text
