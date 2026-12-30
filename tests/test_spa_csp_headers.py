@@ -6,6 +6,8 @@ still run script, because nothing stops an injected ``<script>`` tag or
 inline event handler from executing on the app's own origin.
 """
 
+import logging
+
 import pytest
 
 
@@ -149,9 +151,7 @@ class TestSpaCspHonoursBuildHash:
         # (a config regression, an adapter change), the header silently
         # falls back to the bare baseline with no script hash -- the app
         # boots to a blank page with no signal why. Warn loudly instead.
-        import logging
-
-        from fastapi import FastAPI
+            from fastapi import FastAPI
 
         from pyrite.server.static import mount_static
 
@@ -168,9 +168,7 @@ class TestSpaCspHonoursBuildHash:
         ), [rec.message for rec in caplog.records]
 
     def test_present_build_hash_logs_no_warning_at_mount_time(self, tmp_path, caplog):
-        import logging
-
-        from fastapi import FastAPI
+            from fastapi import FastAPI
 
         from pyrite.server.static import mount_static
 
@@ -278,8 +276,6 @@ class TestCspExtraGuardrails:
         assert "x-evil" not in r.headers
 
 def test_missing_csp_warning_names_vite_config(tmp_path, caplog):
-    import logging
-
     with caplog.at_level(logging.WARNING):
         _make_client(tmp_path, "<html></html>")
     assert "web/vite.config.ts" in caplog.text
