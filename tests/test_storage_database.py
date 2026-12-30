@@ -6,16 +6,10 @@ import logging
 import sqlite3
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
-from pyrite.config import KBConfig, PyriteConfig, Settings
-from pyrite.models import EventEntry
-from pyrite.models.core_types import PersonEntry
 from pyrite.storage.database import PyriteDB
-from pyrite.storage.index import IndexManager
-from pyrite.storage.repository import KBRepository
 from pyrite.services.access_policy import UNSCOPED
 
 pytestmark = pytest.mark.core  # the local smoke set; see scripts/test-affected
