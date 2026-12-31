@@ -1,6 +1,7 @@
 """Tests for money flow tracing and aggregation."""
 
 import pytest
+
 from pyrite.storage.database import PyriteDB
 from pyrite_journalism_investigation.money_flow import (
     _get_entity_info,
