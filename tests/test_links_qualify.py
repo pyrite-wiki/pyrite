@@ -376,6 +376,43 @@ def test_frontmatter_that_cannot_take_the_change_is_left_and_the_rest_is_written
     assert (world.kbs / "a/host.md").read_text() == entry("host", "[[kbb:foo]]", after)
 
 
+def test_a_value_the_editor_would_respell_is_left(make):
+    """`"f\\u006fo"` is `foo`; setting it anew would rewrite the escape too."""
+    text = entry("host", fields='owner: "f\\u006fo"\n')
+    world = make({"a/host.md": text, "kbb/foo.md": entry("foo")})
+    assert left(run(world, "--apply", code=3)) == [("foo", "unpatchable_frontmatter")]
+    assert (world.kbs / "a/host.md").read_text() == text
+
+
+def test_a_text_that_does_not_read_back_as_planned_is_not_written(make, monkeypatch):
+    from pyrite.services import link_qualify_service as service
+
+    text = entry("host", "[[foo]] [[here]]")
+    world = make({"a/host.md": text, "a/here.md": entry("here"), "kbb/foo.md": entry("foo")})
+    real = service.links_read
+
+    def loses_one(*args):
+        links = real(*args)
+        return links[:1] if any(r.kb == "kbb" for r in links) else links
+
+    monkeypatch.setattr(service, "links_read", loses_one)
+    assert left(run(world, "--apply", code=3)) == [("[[foo]]", "unpatchable_frontmatter")]
+    assert (world.kbs / "a/host.md").read_text() == text
+
+
+def test_a_link_read_from_no_value_in_the_file_is_still_reported(make, monkeypatch):
+    """A type can build a link its file does not spell out."""
+    from pyrite.services import link_qualify_service as service
+
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    real = service.links_read
+    built = index.ReadLink("references", "foo", "a")
+    monkeypatch.setattr(service, "links_read", lambda *args: [*real(*args), built])
+    answer = run(world, "--apply", code=3)
+    assert changed(answer) == [("[[foo]]", "[[kbb:foo]]")]
+    assert left(answer) == [("foo", "unpatchable_frontmatter")]
+
+
 def test_a_file_changed_between_the_plan_and_the_write_is_left(make, monkeypatch):
     from pyrite.services import link_qualify_service as service
 
@@ -424,6 +461,37 @@ def test_a_file_its_type_cannot_load_is_reported_and_never_written(make):
     assert [row["path"] for row in answer["unreadable"]] == ["host.md"]
     assert answer["files"] == []
     assert (world.kbs / "a/host.md").read_text() == text
+
+
+def test_a_folder_of_the_kb_that_cannot_be_listed_stops_every_guess(make, monkeypatch):
+    """Its files may hold any target. (A root test process ignores chmod.)"""
+    from pyrite.storage.repository import KBRepository
+
+    text = entry("host", "[[foo]]")
+    world = make({"a/host.md": text, "a/shut/foo.md": entry("foo"), "kbb/foo.md": entry("foo")})
+    real = KBRepository.walk_files
+
+    def walk(self, *args, unreadable=None, **kw):
+        for path, target in real(self, *args, unreadable=unreadable, **kw):
+            if path.parent.name != "shut":
+                yield path, target
+        if unreadable is not None and self.path.name == "a":
+            unreadable.append("shut")
+
+    monkeypatch.setattr(KBRepository, "walk_files", walk)
+    answer = run(world, "--apply", code=3)
+    assert left(answer) == [("[[foo]]", "ambiguous")]
+    assert "shut" in answer["files"][0]["left"][0]["detail"]
+    assert (world.kbs / "a/host.md").read_text() == text
+
+
+def test_a_target_whose_only_file_its_type_refuses_is_held_by_no_kb(make):
+    """The index holds what loads, so the qualified link would be missing too."""
+    refused = entry("foo").replace("title: T foo", "title: [a, b]")
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": refused})
+    answer = run(world, code=3)
+    assert left(answer) == [("[[foo]]", "missing_everywhere")]
+    assert "kbb" in answer["files"][0]["left"][0]["detail"]
 
 
 def test_a_target_another_kbs_unloadable_file_may_hold_is_ambiguous(make):
@@ -531,7 +599,7 @@ def test_apply_makes_one_commit_of_exactly_the_files_it_wrote(make):
     assert git(a, "status", "--porcelain").splitlines() == [" M four.md", "M  three.md"]
 
 
-@pytest.mark.parametrize("state", ["unstaged", "staged", "untracked"])
+@pytest.mark.parametrize("state", ["unstaged", "staged", "untracked", "untracked-folder"])
 @pytest.mark.parametrize("flags", [(), ("--no-commit",)])
 def test_apply_refuses_a_file_with_uncommitted_changes(make, state, flags):
     world = make(
@@ -542,18 +610,21 @@ def test_apply_refuses_a_file_with_uncommitted_changes(make, state, flags):
         }
     )
     a = world.kbs / "a"
-    if state == "untracked":
+    if state.startswith("untracked"):
         git(a, "rm", "-q", "--cached", "dirty.md")
         git(a, "commit", "-q", "-m", "untrack")
+        if state == "untracked-folder":  # git may name the folder alone
+            (a / "new").mkdir()
+            (a / "dirty.md").rename(a / "new" / "dirty.md")
     else:
         (a / "dirty.md").write_text(entry("dirty", "[[foo]] edit"))
         if state == "staged":
             git(a, "add", "dirty.md")
-    before = {p.name: p.read_bytes() for p in a.glob("*.md")}
+    before = {p.name: p.read_bytes() for p in a.rglob("*.md")}
     head = git(a, "rev-parse", "HEAD")
     answer = run(world, "--apply", *flags, code=1)
     assert "dirty.md" in answer["error"] and "clean.md" not in answer["error"]
-    assert {p.name: p.read_bytes() for p in a.glob("*.md")} == before
+    assert {p.name: p.read_bytes() for p in a.rglob("*.md")} == before
     assert git(a, "rev-parse", "HEAD") == head
 
 

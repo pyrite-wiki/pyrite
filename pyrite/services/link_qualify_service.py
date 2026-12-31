@@ -178,6 +178,8 @@ class _Scanned:
 
     held: dict[str, bool] = field(default_factory=dict)
     may_hold: set[str] = field(default_factory=set)
+    #: folders that could not be listed: any id may be there
+    unlisted: list[str] = field(default_factory=list)
 
     def add(self, entry_id: str, pinned: bool) -> None:
         self.held[entry_id] = self.held.get(entry_id, True) and pinned
@@ -262,6 +264,14 @@ def _where(target: str, host: KBConfig, own: _Scanned, others: list) -> _Answer:
             (host.name,),
             f"a file of '{host.name}' that cannot be loaded may hold it: "
             f"pyrite ids unreadable -k {host.name}",
+        )
+    if own.unlisted:
+        return _Answer(
+            None,
+            AMBIGUOUS,
+            (host.name,),
+            f"a folder of '{host.name}' that cannot be listed may hold it: "
+            + ", ".join(own.unlisted),
         )
     held = [(kb, s) for kb, s in others if target in s.held]
     maybe = [kb for kb, s in others if target in s.may_hold and target not in s.held]
@@ -577,8 +587,7 @@ def plan(config: PyriteConfig, kb: KBConfig, *, readable_kbs: set[str] | None) -
     repo = KBRepository(kb)
     own = _Scanned()
     read: list[tuple[Path, bytes, str, list[ReadLink]]] = []
-    folders: list[str] = []
-    for path in _entry_files(repo, folders):
+    for path in _entry_files(repo, own.unlisted):
         raw = _read(repo, path)
         try:
             if raw is None:
@@ -597,7 +606,7 @@ def plan(config: PyriteConfig, kb: KBConfig, *, readable_kbs: set[str] | None) -
         if entry_id is not None:
             own.add(entry_id, True)
         read.append((path, raw, entry.entry_type, links))
-    result.unreadable += [{"path": f, "reason": "folder_unreadable"} for f in folders]
+    result.unreadable += [{"path": f, "reason": "folder_unreadable"} for f in own.unlisted]
 
     def missing(links: list[ReadLink]) -> list[ReadLink]:
         return [
