@@ -838,6 +838,16 @@ def _run(status, conclusion, name="gate"):
     return _as_ci_reports({"status": status, "conclusion": conclusion, "name": name})
 
 
+def _assert_no_e2e_check(cmd):
+    """No composed command may require or dispatch an `e2e` check.
+
+    Match `e2e` as a whole word: a temp folder name such as
+    `pyrite-release-notes-wxt6e2ed/notes.md` embeds the letters in a random
+    suffix and is not an e2e check, while `--require-check e2e` still is.
+    """
+    assert not re.search(r"\be2e\b", " ".join(cmd)), cmd
+
+
 class TestCiDecision:
     """The verdict is over NAMED checks, not "everything on the SHA".
 
@@ -984,7 +994,18 @@ class TestCiDecision:
         says nothing about what the run actually does. This asserts over the
         commands composed on the happy path and every failure path."""
         for cmd in every_composed_command:
-            assert "e2e" not in " ".join(cmd), cmd
+            _assert_no_e2e_check(cmd)
+
+    def test_no_e2e_check_matches_whole_words_only(self):
+        """A random temp folder named `...-wxt6e2ed/...` is not an e2e check,
+        while `--require-check e2e` and `e2e-smoke` still are."""
+        _assert_no_e2e_check(
+            ["gh", "release", "create", "v0.24.2", "--notes-file", "/tmp/pyrite-release-notes-wxt6e2ed/notes.md"]
+        )
+        with pytest.raises(AssertionError):
+            _assert_no_e2e_check(["gh", "release", "create", "--require-check", "e2e"])
+        with pytest.raises(AssertionError):
+            _assert_no_e2e_check(["gh", "workflow", "run", "e2e-smoke"])
 
     def test_never_dispatches_a_run(self, every_composed_command):
         """A run this script started is not the run the merge gate saw, so it
