@@ -58,6 +58,11 @@ CHANGED_SINCE_READ = "changed_since_read"
 #: The write itself was refused (a permission, a lock that never came free).
 WRITE_REFUSED = "write_refused"
 
+#: What a file that does not load raises: its bytes, its YAML or its type.
+_NOT_LOADED = (PyriteError, OSError, ValueError)
+#: Put round a collection file's YAML while a value in it is set; never written.
+_FENCE = "---\n"
+
 
 class LinksNotQualifiedError(ValidationError):
     """The run was refused before anything was written."""
@@ -240,7 +245,7 @@ def _holders(kb: KBConfig, wanted: set[str]) -> _Scanned | None:
                     repo.load_entry_from_bytes(path, raw)
                     found.add(entry_id, _states_its_id(path, text))
                     continue
-            except Exception:  # noqa: BLE001 - any fault: the file may hold its ids
+            except _NOT_LOADED:  # the file may still hold its ids
                 pass
         found.may_hold |= _may_hold(repo, path, raw) & wanted
     return found
@@ -372,7 +377,7 @@ class _File:
 
     # Text with [[links]]: a Markdown body, a collection's `body:`.
 
-    def _text(self, text: str, changes: list[Change | None], at: str | None = None) -> list:
+    def _body_targets(self, text: str, changes: list[Change | None], at: str | None = None) -> list:
         """Each link's new target (None: as it is), in the order they are read."""
 
         def new_target(link: wikilinks.WrittenLink) -> tuple[str, str] | None:
@@ -411,8 +416,8 @@ class _File:
         text = self.plan.new_text
         if not self.collection:
             return text, 0, 0
-        end = "---\n" if text.endswith("\n") else "\n---\n"
-        return f"---\n{text}{end}", 4, len(end)
+        end = _FENCE if text.endswith("\n") else f"\n{_FENCE}"
+        return f"{_FENCE}{text}{end}", len(_FENCE), len(end)
 
     @staticmethod
     def _span(text: str) -> FrontmatterSpan | None:
@@ -501,7 +506,7 @@ class _File:
 
     def _collection_body(self, path: tuple, body: str) -> None:
         changes: list[Change | None] = []
-        targets = self._text(body, changes, _dotted(path))
+        targets = self._body_targets(body, changes, _dotted(path))
         wanted, targets = targets, [None] * len(targets)
         for i, change in enumerate(changes):
             if change is None:
@@ -526,7 +531,7 @@ class _File:
                 self._collection_body(found.at, found.value)
         if span:
             changes: list[Change | None] = []
-            targets = self._text(text[span.body :], changes)
+            targets = self._body_targets(text[span.body :], changes)
             head = self.plan.new_text[: len(self.plan.new_text) - len(text) + span.body]
             self.plan.new_text = head + self._with(text[span.body :], targets)
             self.plan.changed += [c for c in changes if c is not None]
@@ -599,7 +604,7 @@ def plan(config: PyriteConfig, kb: KBConfig, *, readable_kbs: set[str] | None) -
                 raise FileNotFoundError(path.name)
             entry = repo.load_entry_from_bytes(path, raw)
             links = links_read(config, entry, kb.name, path)
-        except Exception:  # noqa: BLE001 - what the index cannot load it reads no link in
+        except _NOT_LOADED:  # what the index cannot load it reads no link in
             row = repo.unloadable_file(path)
             if row is not None:
                 result.unreadable.append(

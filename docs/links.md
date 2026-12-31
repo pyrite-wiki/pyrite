@@ -211,7 +211,7 @@ The command changes links in entry bodies (`[[foo]]`, `[[foo#Heading|text]]`,
 and fields declared `object-ref`. The prefix is the full KB name, or the
 `shortname` where the full name is not a valid prefix. Nothing else in the file
 changes. These links are never changed: one that already names a KB, one inside
-code, and a Markdown path link such as `[Foo](foo.md)`.
+code, and a Markdown link to a file such as `foo.md`.
 
 It never guesses. A link it leaves has one of these reasons:
 
