@@ -44,10 +44,9 @@ def _get_all_transactions(
 
 def _get_entity_info(db: Any, kb_name: str, entity_id: str) -> dict[str, str]:
     """Get basic info for an entity. Returns id and title."""
-    entries = db.list_entries(kb_name=kb_name, limit=5000)
-    for e in entries:
-        if e.get("id") == entity_id:
-            return {"id": entity_id, "title": e.get("title", entity_id)}
+    entry = db.get_entry(entity_id, kb_name)
+    if entry:
+        return {"id": entity_id, "title": entry.get("title", entity_id)}
     return {"id": entity_id, "title": entity_id}
 
 
