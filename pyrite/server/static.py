@@ -115,7 +115,7 @@ def build_site_csp(extra: str = "") -> str:
 
 
 # The hash SvelteKit's build emits in its own <meta http-equiv> CSP tag for
-# the inline bootstrap script (`kit.csp.mode: 'hash'` in web/svelte.config.js).
+# the inline bootstrap script (`kit.csp.mode: 'hash'` in web/vite.config.ts).
 # A nonce is forbidden for prerendered pages (adapter-static prerenders
 # everything) and is unsafe there anyway; a hash changes on every build
 # because the bootstrap embeds a per-build-randomised `__sveltekit_<id>`
@@ -336,7 +336,7 @@ def mount_static(app: FastAPI, dist_dir: Path) -> None:
             "'sha256-...' <meta http-equiv=\"content-security-policy\"> tag). "
             "The served app's script-src 'self' will have no allowance for "
             "the build's own inline bootstrap script, so it will load to a "
-            "blank page. Check kit.csp.mode in web/svelte.config.js and that "
+            "blank page. Check kit.csp.mode in web/vite.config.ts and that "
             "the app was built with adapter-static's prerendering."
         )
 
