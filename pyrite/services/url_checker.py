@@ -11,6 +11,7 @@ import sqlite3
 import urllib.error
 import urllib.request
 from collections import defaultdict
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +25,24 @@ from ..utils.public_destination import PinnedAddresses, pinned_url_handlers
 from ..utils.public_destination import check_url_safe as _check_url_safe
 
 logger = logging.getLogger(__name__)
+
+
+def _request(url: str, method: str) -> urllib.request.Request:
+    return urllib.request.Request(
+        url, headers={"User-Agent": "Pyrite-QA/1.0 (URL liveness check)"}, method=method
+    )
+
+
+def _source_urls(sources: Iterable[Any]) -> Iterator[str]:
+    for source in sources:
+        if isinstance(source, dict):
+            url = source.get("url", "")
+        elif isinstance(source, str):
+            url = source
+        else:
+            continue
+        if url and url.startswith("http"):
+            yield url
 
 
 @dataclass
@@ -79,12 +98,10 @@ class URLChecker:
         db: Any,
         cache_path: Path | None = None,
         timeout: int = 10,
-        max_concurrent: int = 5,
     ):
         self.db = db
         self.cache_path = cache_path
         self.timeout = timeout
-        self.max_concurrent = max_concurrent
 
     def collect_urls(
         self,
@@ -113,16 +130,8 @@ class URLChecker:
                         full = self.db.get_entry(entry_id, kb_name)
                         if not full:
                             continue
-                        sources = full.get("sources") or []
-
-                        for src in sources:
-                            url = ""
-                            if isinstance(src, dict):
-                                url = src.get("url", "")
-                            elif isinstance(src, str):
-                                url = src
-                            if url and url.startswith("http"):
-                                url_entries[url].append(entry_id)
+                        for url in _source_urls(full.get("sources") or []):
+                            url_entries[url].append(entry_id)
 
                     if len(results) < 10000:
                         break
@@ -159,8 +168,7 @@ class URLChecker:
     def check_url(self, url: str) -> URLCheckResult:
         """Check a single URL for liveness."""
         try:
-            req = urllib.request.Request(url, method="HEAD")
-            req.add_header("User-Agent", "Pyrite-QA/1.0 (URL liveness check)")
+            req = _request(url, "HEAD")
             try:
                 response = self._urlopen(req)
             except urllib.error.HTTPError as exc:
@@ -169,8 +177,7 @@ class URLChecker:
                     raise
                 # A server may serve a live page without implementing HEAD.
                 # GET the headers instead, then close without reading its body.
-                req = urllib.request.Request(url, method="GET")
-                req.add_header("User-Agent", "Pyrite-QA/1.0 (URL liveness check)")
+                req = _request(url, "GET")
                 response = self._urlopen(req)
             with response as resp:
                 return URLCheckResult(
