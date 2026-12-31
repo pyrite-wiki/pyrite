@@ -148,3 +148,15 @@ KBs, choose the intended KB; do not guess from the first result. A read-only
 account can inspect content while the server refuses writes outside its grants.
 
 For failures and upgrade symptoms, use [Troubleshooting](troubleshooting.md).
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Cmd+O` | Quick Switcher (fuzzy entry search) |
+| `Cmd+K` | Command Palette |
+| `Cmd+D` | Navigate to today's daily note |
+| `Cmd+Shift+K` | Toggle AI chat sidebar |
+| `Cmd+Shift+B` | Toggle backlinks panel (entry page) |
+| `Cmd+Shift+O` | Toggle outline panel (entry page) |
+| `Cmd+Shift+H` | Toggle version history (entry page) |
