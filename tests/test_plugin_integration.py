@@ -39,6 +39,7 @@ from pyrite.schema import (
     get_inverse_relation,
 )
 from pyrite.storage.database import PyriteDB
+from tests.cli_help import plain
 
 # =========================================================================
 # Fixtures
@@ -313,22 +314,13 @@ class TestCLIRegistration:
             if name in ("zettel", "social", "wiki"):
                 assert isinstance(app, typer.Typer), f"{name} should be a Typer app"
 
-    def test_cli_wiring_in_main_app(self, patched_registry):
-        """Plugin commands register into the main CLI app."""
-        from pyrite.cli import app
-
-        # The main app should have registered plugin sub-apps
-        # Typer stores registered commands internally
-        # We can check by looking at registered_groups
-        registered_names = []
-        for group in getattr(app, "registered_groups", []):
-            if hasattr(group, "typer_instance") and hasattr(group, "name"):
-                registered_names.append(group.name)
-
-        # At minimum the core sub-apps should be there
-        # Plugin commands may or may not be registered depending on import order
-        # The important thing is the registration code doesn't crash
-        assert True  # If we got here, CLI wiring didn't raise
+    @pytest.mark.control(reason="the three plugin groups already run through the main CLI")
+    def test_cli_wiring_in_main_app(self, cli_world):
+        world = cli_world()
+        for name, command in (("zettel", "inbox"), ("social", "reputation"), ("wiki", "stubs")):
+            result = world.cli(name, "--help")
+            assert result.exit_code == 0, result.output
+            assert command in plain(result.stdout)
 
 
 # =========================================================================
@@ -445,20 +437,16 @@ class TestValidatorExecution:
         all_issues = result.get("errors", []) + result.get("warnings", [])
         assert any(e.get("rule") == "ga_min_sources" for e in all_issues)
 
+    @pytest.mark.control(reason="the same fields already trigger the rule only for a zettel")
     def test_validators_ignore_unrelated_types(self, patched_registry):
-        """Plugin validators don't produce errors for types they don't handle."""
         schema = KBSchema(name="test")
-        result = schema.validate_entry("note", {"title": "Regular note"})
-        # Should have no plugin-specific errors
-        plugin_rules = {
-            "required_for_fleeting",
-            "hub_min_links",
-            "ga_min_sources",
-            "b_min_length",
-            "permanent_should_link",
-        }
-        for e in result.get("errors", []):
-            assert e.get("rule") not in plugin_rules
+        fields = {"title": "Regular note"}
+        zettel = schema.validate_entry("zettel", fields)
+        assert any(item["rule"] == "required_for_fleeting" for item in zettel["errors"])
+
+        note = schema.validate_entry("note", fields)
+        assert note["errors"] == []
+        assert note["warnings"] == []
 
     def test_validator_context_passed(self, patched_registry):
         """The context parameter reaches validators."""

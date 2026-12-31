@@ -2,8 +2,8 @@
 
 Every installed plugin's ``get_validators()`` callables must bind
 ``(entry_type: str, fields: dict, ctx: dict)`` and return ``list[dict]``
-where each item carries ``severity`` and ``message``. Every hook callable
-returned by ``get_hooks()`` must bind ``(entry, ctx)``.
+where each item carries a ``message`` or ``field`` and optionally ``severity``.
+Every hook callable returned by ``get_hooks()`` must bind ``(entry, ctx)``.
 
 This is a registration-time guarantee, not just a runtime one: the registry
 checks the signature with ``inspect.signature(...).bind`` when a plugin is
@@ -44,29 +44,39 @@ class TestValidatorSignatures:
         if checked == 0:
             pytest.skip("no installed plugin declares a validator in this environment")
 
-    def test_every_validator_returns_list_of_dicts_with_severity_and_message(self):
-        """Calling each validator with a benign, empty-ish payload yields
-        ``list[dict]`` items that carry ``severity``/``message`` when they
-        report anything at all (an empty return is fine and common)."""
+    @pytest.mark.control(reason="each bundled validator already reports a known invalid entry")
+    def test_validators_return_lists_of_findings(self):
+        """Check every installed validator and exercise findings from the bundled plugins."""
+        invalid = {
+            "encyclopedia": ("talk_page", {}),
+            "journalism_investigation": ("asset", {}),
+            "social": ("writeup", {}),
+            "software_kb": ("adr", {"adr_number": -1, "date": "2025-01-01"}),
+            "zettelkasten": ("zettel", {"zettel_type": "fleeting"}),
+        }
         reg = _discovered_registry()
         checked = 0
-        for plugin in reg._plugins.values():
+        for name, plugin in reg._plugins.items():
             if not hasattr(plugin, "get_validators"):
                 continue
-            for validator in plugin.get_validators() or []:
-                # Use an entry_type unlikely to match any type-dispatch branch
-                # plus an empty fields dict, so a well-behaved validator
-                # returns [] rather than raising.
-                result = validator("__contract_probe_unknown_type__", {}, {})
-                assert isinstance(result, list)
-                for item in result:
-                    assert isinstance(item, dict)
-                    assert "message" in item or "field" in item, (
-                        f"{validator} returned an item with neither 'message' nor 'field': {item!r}"
-                    )
-                checked += 1
+            validators = plugin.get_validators() or []
+            probes = [("__contract_probe_unknown_type__", {})]
+            if name in invalid:
+                probes.append(invalid[name])
+            for entry_type, fields in probes:
+                findings = []
+                for validator in validators:
+                    result = validator(entry_type, fields, {})
+                    assert isinstance(result, list), validator
+                    findings.extend(result)
+                if entry_type != "__contract_probe_unknown_type__":
+                    assert findings, f"{name} accepted an invalid {entry_type}"
+                    checked += 1
+                for item in findings:
+                    assert isinstance(item, dict), name
+                    assert "message" in item or "field" in item, (name, item)
         if checked == 0:
-            pytest.skip("no installed plugin declares a validator in this environment")
+            pytest.skip("no bundled validator installed in this environment")
 
 
 class TestHookSignatures:

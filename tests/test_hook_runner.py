@@ -22,16 +22,6 @@ import pytest
 from pyrite.exceptions import ValidationError
 
 
-class TestHookRunnerExists:
-    """The first RED: assert HookRunner is importable from the new module."""
-
-    def test_hook_runner_module_importable(self):
-        import pyrite.services.hook_runner  # noqa: F401
-
-    def test_hook_runner_class_importable(self):
-        from pyrite.services.hook_runner import HookRunner  # noqa: F401
-
-
 class TestHookRunnerInterface:
     """Pin the public interface from the ticket."""
 

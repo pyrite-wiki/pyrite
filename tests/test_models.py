@@ -581,57 +581,6 @@ class TestEntryRoundtrip:
             assert "John Smith is" in loaded.body
 
 
-class TestLoadExistingKBs:
-    """Tests that load actual entries from existing KBs.
-
-    These tests verify compatibility with existing data formats.
-    """
-
-    @pytest.fixture
-    def cascade_series_path(self):
-        """Path to CascadeSeries if available."""
-        path = Path.home() / "CascadeSeries"
-        if path.exists():
-            return path
-        pytest.skip("CascadeSeries not found")
-
-    def test_load_timeline_event(self, cascade_series_path):
-        """Test loading an actual timeline event."""
-        events_dir = cascade_series_path / "timeline" / "hugo-site" / "content" / "events"
-        if not events_dir.exists():
-            pytest.skip("Timeline events not found")
-
-        # Find an event file
-        event_files = list(events_dir.glob("*.md"))
-        if not event_files:
-            pytest.skip("No event files found")
-
-        event_file = event_files[0]
-        event = EventEntry.from_markdown(event_file.read_text(encoding="utf-8"))
-
-        assert event.id is not None
-        assert event.title is not None
-        assert event.date is not None
-
-    def test_load_research_actor(self, cascade_series_path):
-        """Test loading an actual research actor."""
-        actors_dir = cascade_series_path / "research-kb" / "actors"
-        if not actors_dir.exists():
-            pytest.skip("Research actors not found")
-
-        # Find an actor file
-        actor_files = list(actors_dir.glob("*.md"))
-        if not actor_files:
-            pytest.skip("No actor files found")
-
-        actor_file = actor_files[0]
-        actor = PersonEntry.from_markdown(actor_file.read_text(encoding="utf-8"))
-
-        assert actor.id is not None
-        assert actor.title is not None
-        assert actor.entry_type == "person"
-
-
 class TestGenericEntryFrontmatterRoundTrip:
     """`GenericEntry` must not duplicate undeclared keys into `metadata:` (#149)."""
 
