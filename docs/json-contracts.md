@@ -3008,8 +3008,10 @@ run or with `--apply`:
   (`"outcome": "partial"`) when at least one is, whether or not others were
   changed, and 1 on an error. `--apply` refuses before the first write, naming
   the files, when a file to be written has uncommitted changes
-  (`VALIDATION_FAILED`). `COMMIT_FAILED` means that the files were written but
-  not committed; the message names them.
+  (`VALIDATION_FAILED`). `COMMIT_FAILED` means that the files were written and
+  git did not commit all of them; `STORAGE_ERROR` with a message that begins
+  "The links were" means that they were written, and committed if the message
+  gives a hash, but the index was not updated. Both messages name the files.
 
 ### KB meta conversion answer
 

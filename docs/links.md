@@ -205,19 +205,33 @@ left. The command exits 0 when every such link is qualified or there are none,
 to start, and names the files, when a file it would write has uncommitted
 changes. `--no-commit` writes the files and leaves the commit to you. A KB
 outside git is written without a commit. A second run finds nothing to change.
+The dry run does not ask git, so it does not say that `--apply` would refuse.
+
+If git refuses the commit, the files stay written: the error names them, and a
+second run does not commit them. Commit them yourself, or restore them with
+git. If the index cannot be updated afterwards, the error names the commit and
+the files; run `pyrite index sync`.
 
 The command changes links in entry bodies (`[[foo]]`, `[[foo#Heading|text]]`,
 `![[foo]]`), items of `links:` (which gain a `kb:` key), `references:` values,
 and fields declared `object-ref`. The prefix is the full KB name, or the
 `shortname` where the full name is not a valid prefix. Nothing else in the file
-changes. These links are never changed: one that already names a KB, one inside
-code, and a Markdown link to a file such as `foo.md`.
+changes. A link that already names a KB is not changed, and neither is a
+Markdown link to a file such as `foo.md`.
 
-It never guesses. A link it leaves has one of these reasons:
+A link inside code is left alone where the index recognises the code: an inline
+code span, and a fence (three backticks or tildes) that starts at the beginning
+of a line. The index does not recognise indented code: a fence under a list
+item, or a block indented by four spaces. It reads a link there as a link, so
+this command qualifies it. Look for those in the dry run.
+
+It never guesses. One file whose id cannot be told, in this KB or in a KB that
+does not hold the target, may hold any target, so it stops the links it could
+answer for until it is repaired. A link it leaves has one of these reasons:
 
 | Reason | What it means | What to do |
 |---|---|---|
-| `ambiguous` | More than one KB holds the target, or a file that does not load may hold it | Write the prefix you mean, or repair the file |
+| `ambiguous` | More than one KB holds the target, or a file or folder that cannot be read may hold it; `detail` names it | Write the prefix you mean, or repair the file (`pyrite ids unreadable -k <that KB>`) |
 | `missing_everywhere` | No other KB you can read holds the target. A name that differs only in letter case does not count | Correct the link or create the entry |
 | `target_not_pinned` | The target's file states no `id:`, so its id can change with its title | Run `pyrite ids pin -k <that KB>`, then run again |
 | `no_link_prefix` | Neither the KB's name nor its `shortname` can be written as a prefix there | Give the KB a `shortname` of lowercase letters, digits and hyphens |

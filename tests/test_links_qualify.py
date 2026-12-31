@@ -16,6 +16,7 @@ import inspect
 import json
 import os
 import re
+import sqlite3
 import subprocess
 from pathlib import Path
 
@@ -465,6 +466,71 @@ def test_an_entry_the_kb_holds_but_cannot_load_is_not_replaced_by_another_kbs(ma
     assert (world.kbs / "a/host.md").read_text() == entry("host", "[[foo]]")
 
 
+#: A file that holds `foo` once it is repaired. No reader can tell that now
+#: (ADR-0057): a scan for `id:` lines sees none of these.
+UNTOLD = {
+    "id-from-the-title": b"---\ntype: note\ntitle: foo\nbad: [\n---\n",
+    "quoted-key": b'---\n"id": foo\ntitle: T\nbad: [\n---\n',
+    "flow-mapping": b"---\n{id: foo, title: T, bad: [}\n---\n",
+    "id-on-the-next-line": b"---\nid:\n  foo\ntitle: T\nbad: [\n---\n",
+    "not-utf-8": b"---\ntitle: foo\nx: \xff\n---\n",
+}
+
+
+def put_untold(world, shape: str, path: Path) -> None:
+    """A file at ``path`` whose id cannot be told: by its bytes, or because
+    Pyrite does not read it (its other name may be outside the KB)."""
+    outside = world.kbs.parent / "outside.md"
+    if shape in UNTOLD:
+        path.write_bytes(UNTOLD[shape])
+        return
+    outside.write_text(entry("foo"))
+    if shape == "hard-link":
+        os.link(outside, path)
+    else:
+        path.symlink_to(outside)
+
+
+@pytest.mark.parametrize("shape", [*UNTOLD, "hard-link", "link-out"])
+@pytest.mark.parametrize("where", ["a", "kbc"])
+def test_a_file_whose_id_cannot_be_told_may_hold_any_target(make, shape, where):
+    """In this KB the link may mean its entry; in a third KB it may be a second
+    holder. Both are a guess, and the answer names the file."""
+    text = entry("host", "[[foo]] [[here]]")
+    files = {"a/host.md": text, "a/here.md": entry("here"), "kbb/foo.md": entry("foo")}
+    world = make({**files, "kbc/x.md": entry("x")}, in_git=False)
+    put_untold(world, shape, world.kbs / where / "n1.md")
+    answer = run(world, "--apply", code=3)
+    assert left(answer) == [("[[foo]]", "ambiguous")]
+    [row] = answer["files"][0]["left"]
+    assert "n1.md" in row["detail"] and where in row["kbs"]
+    assert [u["path"] for u in answer["unreadable"]] == (["n1.md"] if where == "a" else [])
+    assert (world.kbs / "a/host.md").read_text() == text
+
+
+def test_a_broken_file_beside_the_holder_does_not_hide_it(make):
+    """Whatever `n1.md` holds, `foo` is in kbb and in no other KB."""
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    put_untold(world, "id-from-the-title", world.kbs / "kbb/n1.md")
+    assert changed(run(world, "--apply")) == [("[[foo]]", "[[kbb:foo]]")]
+
+
+def test_two_holders_are_not_explained_by_a_broken_file(make):
+    files = {"kbb/foo.md": entry("foo"), "kbc/foo.md": entry("foo")}
+    world = make({"a/host.md": entry("host", "[[foo]]"), **files})
+    put_untold(world, "id-from-the-title", world.kbs / "kbb/n1.md")
+    [row] = run(world, code=3)["files"][0]["left"]
+    assert row["kbs"] == ["kbb", "kbc"] and "detail" not in row
+
+
+def test_a_link_to_nothing_holds_no_id(make):
+    files = {"kbb/foo.md": entry("foo"), "kbc/x.md": entry("x")}
+    world = make({"a/host.md": entry("host", "[[foo]]"), **files})
+    for kb in ("a", "kbc"):
+        (world.kbs / kb / "gone.md").symlink_to("nowhere.md")
+    assert changed(run(world)) == [("[[foo]]", "[[kbb:foo]]")]
+
+
 def test_a_file_its_type_cannot_load_is_reported_and_never_written(make):
     """YAML that parses and a type that refuses it: the index reads no link there."""
     text = entry("host", "[[foo]]").replace("title: T host", "title: [a, b]")
@@ -475,25 +541,29 @@ def test_a_file_its_type_cannot_load_is_reported_and_never_written(make):
     assert (world.kbs / "a/host.md").read_text() == text
 
 
-def test_a_folder_of_the_kb_that_cannot_be_listed_stops_every_guess(make, monkeypatch):
-    """Its files may hold any target. (A root test process ignores chmod.)"""
+@pytest.mark.parametrize("where", ["a", "kbc"])
+def test_a_folder_that_cannot_be_listed_may_hold_any_target(make, monkeypatch, where):
+    """(A root test process ignores chmod.)"""
     from pyrite.storage.repository import KBRepository
 
     text = entry("host", "[[foo]]")
-    world = make({"a/host.md": text, "a/shut/foo.md": entry("foo"), "kbb/foo.md": entry("foo")})
+    world = make(
+        {"a/host.md": text, "kbb/foo.md": entry("foo"), f"{where}/shut/foo.md": entry("foo")}
+    )
     real = KBRepository.walk_files
 
     def walk(self, *args, unreadable=None, **kw):
         for path, target in real(self, *args, unreadable=unreadable, **kw):
             if path.parent.name != "shut":
                 yield path, target
-        if unreadable is not None and self.path.name == "a":
+        if unreadable is not None and self.path.name == where:
             unreadable.append("shut")
 
     monkeypatch.setattr(KBRepository, "walk_files", walk)
     answer = run(world, "--apply", code=3)
     assert left(answer) == [("[[foo]]", "ambiguous")]
-    assert "shut" in answer["files"][0]["left"][0]["detail"]
+    [row] = answer["files"][0]["left"]
+    assert "shut" in row["detail"] and where in row["kbs"]
     assert (world.kbs / "a/host.md").read_text() == text
 
 
@@ -655,14 +725,72 @@ def test_a_file_git_ignores_is_refused_before_writing_unless_no_commit(make):
 
 def test_a_commit_git_refuses_is_an_error_that_names_the_written_files(make):
     world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
-    hook = world.kbs / "a/.git/hooks/pre-commit"
-    hook.parent.mkdir(exist_ok=True)
-    hook.write_text("#!/bin/sh\nexit 1\n")
-    hook.chmod(0o755)
+    refuse_commits(world.kbs / "a")
     answer = run(world, "--apply", code=1)
     assert answer["error_code"] == "COMMIT_FAILED", answer
     assert "host.md" in answer["error"]
     assert missing(world) == set()  # written, and the index follows the files
+
+
+@pytest.fixture
+def sync_fails(monkeypatch):
+    """The index is locked by the time the links are written."""
+    from pyrite.services.kb_service import KBService
+
+    def locked(self, kb_name=None):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(KBService, "sync_index", locked)
+
+
+def refuse_commits(root: Path) -> None:
+    hook = root / ".git/hooks/pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+
+
+def test_a_failed_sync_does_not_hide_a_failed_commit(make, sync_fails):
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    refuse_commits(world.kbs / "a")
+    answer = run(world, "--apply", code=1)
+    assert answer["error_code"] == "COMMIT_FAILED"
+    assert "host.md" in answer["error"] and "pyrite index sync" in answer["error"]
+
+
+@pytest.mark.parametrize("flags", [(), ("--no-commit",)])
+def test_a_failed_sync_names_the_commit_and_the_files(make, sync_fails, flags):
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    answer = run(world, "--apply", *flags, code=1)
+    assert answer["error_code"] == "STORAGE_ERROR"
+    assert "host.md" in answer["error"] and "pyrite index sync" in answer["error"]
+    head = git(world.kbs / "a", "rev-parse", "HEAD").strip()
+    assert (head in answer["error"]) == (not flags)
+    assert (world.kbs / "a/host.md").read_text() == entry("host", "[[kbb:foo]]")
+
+
+def test_a_commit_that_raises_still_names_the_written_files(make, monkeypatch):
+    from pyrite.exceptions import PyriteError
+    from pyrite.services.export_service import ExportService
+
+    def raises(*_a, **_kw):
+        raise PyriteError("git could not start")
+
+    monkeypatch.setattr(ExportService, "commit_kb", raises)
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    answer = run(world, "--apply", code=1)
+    assert answer["error_code"] == "COMMIT_FAILED"
+    assert "host.md" in answer["error"] and "git could not start" in answer["error"]
+
+
+def test_a_commit_that_left_a_file_out_is_named_as_made(make, monkeypatch):
+    from pyrite.services.export_service import ExportService
+
+    done = {"success": True, "commit_hash": "abc123", "skipped": [{"path": "host.md"}]}
+    monkeypatch.setattr(ExportService, "commit_kb", lambda *_a, **_kw: done)
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    answer = run(world, "--apply", code=1)
+    assert "abc123" in answer["error"] and "host.md" in answer["error"]
 
 
 def test_no_commit_writes_and_leaves_the_commit_to_the_owner(make):
