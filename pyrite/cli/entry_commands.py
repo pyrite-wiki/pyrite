@@ -190,6 +190,19 @@ def _read_stdin() -> str:
     return sys.stdin.read()
 
 
+def _resolve_body(body: str | None, body_file: Path | None, *, stdin: bool) -> str | None:
+    """Read the body after Click has checked for conflicting sources (#1780).
+
+    A lone ``--body-file -`` names a literal file here. On update, ``None``
+    leaves the body alone and ``""`` clears it.
+    """
+    if stdin:
+        return _read_stdin()
+    if body_file:
+        return read_input_file(body_file, "Body file")
+    return body
+
+
 def _field_type_for(kb_config: Any, entry_type: str | None, field_name: str) -> str | None:
     """Return the declared type for a field, including core-type metadata."""
     if field_name in ("content_hash", "metadata.content_hash"):
@@ -386,6 +399,28 @@ def _parse_field_flags(
             )
         field_type = _field_type_for(kb_config, entry_type, k)
         out[k] = _parse_field_value(v, field_type)
+    return out
+
+
+def _parse_item_flags(
+    pairs: list[str] | None, flag: str, kb_config: Any, entry_type: str | None
+) -> dict[str, list[Any]]:
+    """Group ``--append`` or ``--remove`` items by field in the order given.
+
+    A repeated field collects every item, including each element of a JSON list (#1035).
+    """
+    out: dict[str, list[Any]] = {}
+    for fv in pairs or []:
+        if "=" not in fv:
+            message = f"expected key=value, got '{fv}'"
+            raise ValidationError(
+                message,
+                errors=[{"field": flag, "rule": "format", "message": message}],
+            )
+        k, v = fv.split("=", 1)
+        field_type = _field_type_for(kb_config, entry_type, k)
+        value = _parse_field_value(v, field_type)
+        out.setdefault(k, []).extend(value if isinstance(value, list) else [value])
     return out
 
 
@@ -595,14 +630,8 @@ def register_entry_commands(app: typer.Typer) -> None:
         # not malformed; that still fails the link alone, after the create.
         link_specs = [_parse_link_option(spec) for spec in link or []]
 
-        # Body resolution: --stdin > --body-file > --body
-        if stdin:
-            body = _read_stdin()
-        elif body_file:
-            body = read_input_file(body_file, "Body file")
-
-        # Extract YAML frontmatter from body content (--body-file or --stdin)
-        _file_meta, body = _body_frontmatter(body)
+        body_text = _resolve_body(body, body_file, stdin=stdin)
+        _file_meta, body_text = _body_frontmatter(body_text)
 
         extra: dict = {**_file_meta}
         if date:
@@ -624,7 +653,7 @@ def register_entry_commands(app: typer.Typer) -> None:
             # --body-file/--stdin read), the undeclared-type refusal (core types
             # not exempt, #197), schema validation, the exists check -- is made by
             # the service's write pipeline, the same one REST and MCP use (#378).
-            spec = {**extra, "entry_type": entry_type, "title": title, "body": body}
+            spec = {**extra, "entry_type": entry_type, "title": title, "body": body_text}
             try:
                 written = svc.create(kb_name, spec, allow_undeclared=allow_undeclared)
             except ValidationError as e:
@@ -820,18 +849,14 @@ def register_entry_commands(app: typer.Typer) -> None:
         output_format: str = OUTPUT_FORMAT,
     ) -> Outcome:
         """Update an existing entry."""
-        # Body resolution: --stdin > --body-file > --body
-        if stdin_flag:
-            body = _read_stdin()
-        elif body_file:
-            body = read_input_file(body_file, "Body file")
+        body_text = _resolve_body(body, body_file, stdin=stdin_flag)
 
         # A request that names nothing to change is malformed, refused before
         # the entry is read or written, as `task update` refuses it (#846).
         # Without this the service rewrote the file in its own spelling.
         if (
             title is None
-            and body is None
+            and body_text is None
             and tags is None
             and importance is None
             and lifecycle is None
@@ -849,8 +874,8 @@ def register_entry_commands(app: typer.Typer) -> None:
         updates: dict[str, Any] = {}
         if title is not None:
             updates["title"] = title
-        if body is not None:
-            updates["body"] = body
+        if body_text is not None:
+            updates["body"] = body_text
         if importance is not None:
             updates["importance"] = importance
         if lifecycle is not None:
@@ -884,24 +909,6 @@ def register_entry_commands(app: typer.Typer) -> None:
                 _parse_field_flags(field or [], kb_config=kb_config, entry_type=entry_type)
             )
 
-            def items(pairs: list[str] | None, flag: str) -> dict[str, Any]:
-                # Every pair is kept, in the order given: a field named twice
-                # collects its items (a JSON list means each item), as the
-                # service's `{field: [items]}` form does (#1035).
-                out: dict[str, Any] = {}
-                for fv in pairs or []:
-                    if "=" not in fv:
-                        message = f"expected key=value, got '{fv}'"
-                        raise ValidationError(
-                            message,
-                            errors=[{"field": flag, "rule": "format", "message": message}],
-                        )
-                    k, v = fv.split("=", 1)
-                    field_type = _field_type_for(kb_config, entry_type, k)
-                    value = _parse_field_value(v, field_type)
-                    out.setdefault(k, []).extend(value if isinstance(value, list) else [value])
-                return out
-
             # ADR-0034 rule 2 and schema validation are the service's (#378):
             # `updates` goes through as given, marker keys included.
             try:
@@ -909,8 +916,8 @@ def register_entry_commands(app: typer.Typer) -> None:
                     entry_id,
                     kb_name,
                     updates,
-                    append=items(append, "--append") or None,
-                    remove=items(remove, "--remove") or None,
+                    append=_parse_item_flags(append, "--append", kb_config, entry_type) or None,
+                    remove=_parse_item_flags(remove, "--remove", kb_config, entry_type) or None,
                     unset=list(unset) if unset else None,
                     content_hash=content_hash,
                 )
