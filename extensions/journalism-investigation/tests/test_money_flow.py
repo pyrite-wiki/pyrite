@@ -371,3 +371,4 @@ def test_entity_title_resolved_by_direct_lookup(self, db):
     result = trace_money_flow(db, "test", "alice")
     assert result["entity"]["title"] == "Alice Smith"
     assert result["flows"][0]["counterparty"]["title"] == "Bob Jones"
+
