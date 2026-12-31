@@ -199,6 +199,10 @@ Run `ruff check --fix` and `ruff format` on the files you touched before every
 push, a fix round included. CI's `lint` job runs before any test, so one
 trailing space on a blank line means no test runs on that head.
 
+Our config ignores unused imports under `tests/`, so `ruff check` stays quiet about
+the ones a split or a moved test leaves behind. After either, run
+`ruff check --isolated --select F401,F821 <file>` on each file.
+
 **When you move or share code:**
 - A helper that another module now imports gets a public name (no leading
   underscore) in the module that owns it.
@@ -1025,7 +1029,9 @@ and "it's in a local commit" has cost a round trip more than once.
    one worktree, so parallel work never shares a tree. A worktree is required
    when several sessions or agents work in one clone at once; a single
    session on a plain clone is fine.
-2. Write the failing test, then the fix. Commit each passing step.
+2. Write the failing test, then the fix. Commit each passing step. Give the test
+   the conditions the issue names: a bug that needs 5,001 newer entries is not
+   shown by a test with two, which passes with or without the fix.
 3. Push; the pre-push hook runs the bounded set — core, pins, and changed tests (PR CI runs the suite minus untouched wide walks, and the merge queue runs the full suite; `--affected` runs import-affected tests locally)
 4. Open the PR against `dev` and fill in the template (`Fixes #N` for bugs).
    The template's lines are prompts: replace each with your answer. If your
@@ -1040,7 +1046,12 @@ and "it's in a local commit" has cost a round trip more than once.
    body, each fixed or out of scope. When you change a rule, grep for every
    statement of it (docs, docstrings, error text, the conformance suite) and
    change them together. If you claim "no differences from `dev`", list the input
-   shapes you compared and the ones you did not, such as a null key.
+   shapes you compared and the ones you did not, such as a null key. If you
+   rename a test or move it to another file or class, list it as old id -> new id.
+   When a new key or marker uses a name that stored data could already hold, test
+   old data whose value equals the new one, written by `dev`'s own code in every
+   style it accepts; if some old data cannot be told apart, state the property
+   that does hold, not a list of the exceptions you found.
    From a fork, name the upstream:
    `gh pr create --repo pyrite-wiki/pyrite --base dev --draft`. Review and
    merge are the maintainer's; you do not arm auto-merge. See "From a fork"

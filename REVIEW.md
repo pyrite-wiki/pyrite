@@ -40,7 +40,7 @@ Anything else, other changes under `scripts/` included, may be merged once a rev
 - A finding that means every instance says so: "every shape in `SHAPES`", not "those shapes", which an author reads as the ones you named.
 - Then what holds, against the issue's acceptance.
 - Then notes that don't block.
-- End with exactly one line: `Recommendation: merge`, `Recommendation: merge once <x>`, or `Recommendation: changes`, followed by `(maintainer's merge)` when the section above applies.
+- End with exactly one line, in bold, because the maintainer's tooling looks for the bold form: `**Recommendation: merge**`, `**Recommendation: merge once <x>**`, or `**Recommendation: changes**`, with `(maintainer's merge)` inside the bold when the section above applies.
 - Review the current head. When the author pushes again, review the delta, and say which earlier findings it answers.
 - **Re-read the head just before posting** (`gh pr view N --json headRefOid`). If it moved while you read, say which head the review covers; it is not a review of the new one.
 - **A design call left to the maintainer** is named as such, and the review says the PR waits for it. The author pushes no fix across a pending decision.
