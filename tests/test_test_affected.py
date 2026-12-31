@@ -917,6 +917,7 @@ class TestThisRepository:
         "tests/test_storage.py",
         "tests/test_storage_sync.py",
         "tests/test_entry_lifecycle.py",
+        "tests/test_storage_database.py",
         # the KB service
         "tests/test_services.py::TestKBService",
         # authentication, including refusal and session verification
