@@ -1,7 +1,7 @@
 """Tests for money flow tracing and aggregation."""
 
 import pytest
-from pyrite_journalism_investigation.money_flow import aggregate_flows, trace_money_flow
+from pyrite_journalism_investigation.money_flow import _get_entity_info, aggregate_flows, trace_money_flow
 
 from pyrite.storage.database import PyriteDB
 
@@ -365,9 +365,35 @@ class TestMissingAmounts:
         assert result["outflows"][0]["total"] == "50000.0"
 
     def test_entity_title_resolved_by_direct_lookup(self, db):
-        _create_entity(db, "alice", "Alice Smith")
-        _create_entity(db, "bob", "Bob Jones")
+        db.upsert_entry(
+            {
+                "id": "alice",
+                "title": "Alice Smith",
+                "entry_type": "person",
+                "updated_at": "2020-01-01T00:00:00",
+            },
+            kb_name="test",
+        )
+        db.upsert_entry(
+            {
+                "id": "bob",
+                "title": "Bob Jones",
+                "entry_type": "person",
+                "updated_at": "2020-01-01T00:00:00",
+            },
+            kb_name="test",
+        )
+        db.upsert_entry(
+            {"id": "empty-title", "title": "", "entry_type": "person"}, kb_name="test"
+        )
+        for i in range(5001):
+            _create_entity(db, f"filler-{i}")
         _create_txn(db, "txn-1", "alice", "bob")
+        aggregate = aggregate_flows(db, "test", "alice")
+        assert aggregate["entity"]["title"] == "Alice Smith"
+        assert aggregate["outflows"][0]["counterparty"]["title"] == "Bob Jones"
         result = trace_money_flow(db, "test", "alice")
         assert result["entity"]["title"] == "Alice Smith"
-        assert result["flows"][0]["counterparty"]["title"] == "Bob Jones"
+        assert "Alice Smith" in result["summary"]
+        assert _get_entity_info(db, "missing", "test")["title"] == "missing"
+        assert _get_entity_info(db, "empty-title", "test")["title"] == "empty-title"
