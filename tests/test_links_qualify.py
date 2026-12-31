@@ -376,6 +376,18 @@ def test_frontmatter_that_cannot_take_the_change_is_left_and_the_rest_is_written
     assert (world.kbs / "a/host.md").read_text() == entry("host", "[[kbb:foo]]", after)
 
 
+def test_a_link_that_names_its_own_kb_is_neither_changed_nor_reported(make):
+    """`a:foo` says where it means: it is a broken link, not a bare one."""
+    text = entry(
+        "host",
+        "[[a:foo]] ![[a:foo]]",
+        "owner: [a:foo]\nreferences: [a:foo]\nlinks:\n- target: foo\n  kb: a\n",
+    )
+    world = make({"a/host.md": text, "kbb/foo.md": entry("foo")})
+    assert run(world, "--apply")["files"] == []
+    assert (world.kbs / "a/host.md").read_text() == text
+
+
 def test_a_value_the_editor_would_respell_is_left(make):
     """`"f\\u006fo"` is `foo`; setting it anew would rewrite the escape too."""
     text = entry("host", fields='owner: "f\\u006fo"\n')

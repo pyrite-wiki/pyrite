@@ -325,6 +325,10 @@ class _File:
     ):
         self.config, self.host, self.plan, self.where = config, host, plan, where
         self.missing = Counter((r.shape, r.field, r.target) for r in missing)
+        #: those of ``missing`` found in the file, by the same key
+        self.met: Counter = Counter()
+        #: values that name this KB themselves: the index's row does not say so
+        self.explicit: set[tuple[str, str]] = set()
         self.collection = plan.path.name == "__collection.yaml"
 
     # The question asked of every link found in the file.
@@ -342,6 +346,7 @@ class _File:
         link recorded as left when the index reads it as missing here."""
         if not isinstance(target, str) or (shape, name, target) not in self.missing:
             return None
+        self.met[shape, name, target] += 1
         answer = self.where(target)
         if answer.kb is None:
             self._leave(shape, before, answer.reason, answer.kbs, answer.detail, at)
@@ -437,6 +442,7 @@ class _File:
         mapping = isinstance(item, dict)
         parsed = Link.from_dict(item) if mapping else None
         if parsed is not None and parsed.kb:
+            self.explicit.add(("links", as_stored_text(parsed.target)))
             return
         target = as_stored_text(parsed.target) if parsed is not None else str(item)
         found = self._new(
@@ -479,7 +485,8 @@ class _File:
         host = self.host.name
         target, _ = wikilinks.object_ref_target(self.config, value, host)
         if not target or wikilinks._strip_wikilink_brackets(value) != target:
-            return  # it names its KB already
+            self.explicit.add(("object_ref", target))  # it names its KB already
+            return
         name = next(p for p in reversed(path) if isinstance(p, str))
 
         def spell(new: str) -> str | None:
@@ -528,21 +535,19 @@ class _File:
 def _unplaced(file: _File) -> None:
     """Report a link the index reads that was found nowhere in the file (a
     value its type builds, say): never dropped in silence."""
-    seen = Counter((c.shape, c.target) for c in file.plan.changed)
-    unread = Counter({(s, t): n for (s, _f, t), n in file.missing.items()})
-    placed = len(file.plan.changed) + len(file.plan.left)
-    if placed >= sum(unread.values()):
-        return
-    for (shape, target), n in (unread - seen).items():
-        have = sum(1 for item in file.plan.left if item.shape == shape and target in item.before)
-        for _ in range(n - have):
-            answer = file.where(target)
+    for (shape, name, target), n in (file.missing - file.met).items():
+        if (shape, target) in file.explicit:
+            continue
+        answer = file.where(target)
+        why = "the index reads this link, but not from a value Pyrite can patch"
+        for _ in range(n):
             file._leave(
                 shape,
                 target,
                 answer.reason or UNPATCHABLE,
                 answer.kbs,
-                answer.detail or "the index reads this link, but not from a value Pyrite can patch",
+                answer.detail or why,
+                name,
             )
 
 
