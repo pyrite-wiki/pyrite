@@ -183,13 +183,15 @@ def links_qualify(
         raise ValidationError("--no-commit needs --apply: a dry run commits nothing")
     if apply:
         with cli_context(kbs=(kb_name,)) as (config, db, svc):
-            plan = link_qualify_service.plan(
+            plan = link_qualify_service.plan_qualify(
                 config, config.require_kb(kb_name, db=db), readable_kbs=UNSCOPED
             )
             link_qualify_service.apply(plan, config, db, svc, commit=not no_commit)
     else:
         config = id_pin_service.config_without_writes()
-        plan = link_qualify_service.plan(config, config.require_kb(kb_name), readable_kbs=UNSCOPED)
+        plan = link_qualify_service.plan_qualify(
+            config, config.require_kb(kb_name), readable_kbs=UNSCOPED
+        )
     data = plan.to_dict(dry_run=not apply)
     # A link left is exit 3 even when none was changed: the run did its work.
     return (Outcome.partial if plan.links_left else Outcome.done)(data, rich=_print_qualified)

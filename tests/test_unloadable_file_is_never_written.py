@@ -1135,7 +1135,7 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         "writes the plan's files alone, and plan leaves out a file that does not load "
         "(test_links_qualify.py::test_a_file_its_type_cannot_load_is_reported_and_never_written)",
     ),
-    "pyrite/services/link_qualify_service.py::plan": (
+    "pyrite/services/link_qualify_service.py::plan_qualify": (
         READER,
         "the plan: loads strictly; a file that does not load is reported, never planned",
     ),

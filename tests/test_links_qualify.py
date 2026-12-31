@@ -537,7 +537,7 @@ def test_a_write_the_system_refuses_is_a_link_left_with_the_cause(make, monkeypa
 
 
 def test_an_unreadable_kb_counts_as_absent_and_is_not_named(make):
-    from pyrite.services.link_qualify_service import plan
+    from pyrite.services.link_qualify_service import plan_qualify as plan
 
     files = {
         "a/host.md": entry("host", "[[both]] [[hidden]]"),

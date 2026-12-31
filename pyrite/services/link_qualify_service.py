@@ -2,7 +2,7 @@
 
 A bare link means the host KB (ADR-0049 section 4). When the host does not hold
 the target and exactly one other readable KB does, the link is red (Q2), and
-the remedy is an explicit prefix. ``plan`` finds those links and computes each
+the remedy is an explicit prefix. ``plan_qualify`` finds those links and computes each
 file's new text; ``apply`` writes them and commits them as one commit.
 
 No link rule lives here. What the index reads in a file is asked of the index's
@@ -583,7 +583,9 @@ def _reads_as_planned(before: list[ReadLink], after: list[ReadLink], file: _File
 # --- the KB ------------------------------------------------------------------
 
 
-def plan(config: PyriteConfig, kb: KBConfig, *, readable_kbs: set[str] | None) -> QualifyPlan:
+def plan_qualify(
+    config: PyriteConfig, kb: KBConfig, *, readable_kbs: set[str] | None
+) -> QualifyPlan:
     """Every link of ``kb`` that is missing there: the ones exactly one other
     readable KB holds, with their new text, and the ones left, with the reason.
     Writes nothing, and needs no index.

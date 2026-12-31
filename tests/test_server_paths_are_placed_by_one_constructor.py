@@ -232,7 +232,7 @@ CLASSIFIED: dict[Site, tuple[int, str]] = {
     ("pyrite/services/id_pin_service.py", "plan", "path"): (2, _CLI_ONLY),
     ("pyrite/services/ephemeral_service.py", "_register", "path"): (1, _CONFIG),
     ("pyrite/services/kb_meta_convert.py", "_where", "path"): (1, _KB_RELATIVE),
-    ("pyrite/services/link_qualify_service.py", "plan", "path"): (3, _KB_RELATIVE),
+    ("pyrite/services/link_qualify_service.py", "plan_qualify", "path"): (3, _KB_RELATIVE),
     ("pyrite/services/link_qualify_service.py", "to_dict", "path"): (1, _KB_RELATIVE),
     ("pyrite/services/kb_meta_convert.py", "_put_back", "path"): (
         2,
