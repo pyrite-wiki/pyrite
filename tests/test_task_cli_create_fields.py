@@ -17,7 +17,6 @@ task's `managed_fields` (`status_change_log`, `evidence`, `agent_context`,
 
 import json
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from typer.testing import CliRunner
@@ -25,8 +24,7 @@ from typer.testing import CliRunner
 from tests.cli_help import plain
 
 from pyrite.cli import app
-from pyrite.config import KBConfig, PyriteConfig, Settings
-from pyrite.storage.database import PyriteDB
+from pyrite.config import KBConfig, PyriteConfig
 from pyrite.utils.yaml import load_yaml
 
 runner = CliRunner()
@@ -41,41 +39,29 @@ def _task_frontmatter(config: PyriteConfig, kb_name: str, entry_id: str, subdir:
 
 
 @pytest.fixture
-def desk_env(tmp_path):
+def desk_env(tmp_path, cli_world):
     """A KB initialised from `tests/fixtures/desk-schema.yaml`, a task schema with
     required fields `project` and `kind` on `task`."""
     desk_path = tmp_path / "desk"
     (desk_path / "tasks").mkdir(parents=True)
-    (desk_path / "kb.yaml").write_text(DESK_SCHEMA_PATH.read_text(encoding="utf-8"))
-    config = PyriteConfig(
-        knowledge_bases=[KBConfig(name="test-desk", path=desk_path, kb_type="task")],
-        settings=Settings(index_path=tmp_path / "index.db"),
+    (desk_path / "kb.yaml").write_text(
+        DESK_SCHEMA_PATH.read_text(encoding="utf-8"), encoding="utf-8"
     )
-    db = PyriteDB(config.settings.index_path)
-    db.register_kb(name="test-desk", kb_type="task", path=str(desk_path), description="desk")
-    db.close()
-    with patch("pyrite.cli.context.load_config", return_value=config):
-        yield {"config": config}
+    world = cli_world(
+        kbs=[KBConfig(name="test-desk", path=desk_path, kb_type="task", description="desk")]
+    )
+    return {"config": world.config}
 
 
 @pytest.fixture
-def task_cli_env(tmp_path):
+def task_cli_env(tmp_path, cli_world):
     tasks_path = tmp_path / "tasks-kb"
     (tasks_path / "tasks").mkdir(parents=True)
     kb_config = KBConfig(
         name="test-tasks", path=tasks_path, kb_type="task", description="Test task KB"
     )
-    config = PyriteConfig(
-        knowledge_bases=[kb_config],
-        settings=Settings(index_path=tmp_path / "index.db"),
-    )
-    db = PyriteDB(config.settings.index_path)
-    db.register_kb(
-        name="test-tasks", kb_type="task", path=str(tasks_path), description="Test task KB"
-    )
-    db.close()
-    with patch("pyrite.cli.context.load_config", return_value=config):
-        yield {"config": config}
+    world = cli_world(kbs=[kb_config])
+    return {"config": world.config}
 
 
 @pytest.mark.cli
