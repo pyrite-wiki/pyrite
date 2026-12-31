@@ -1,5 +1,6 @@
 """Format registry and content negotiation for Pyrite API responses."""
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -67,17 +68,8 @@ def _register_defaults(registry: FormatRegistry):
     registry.register(FormatSpec("yaml", "text/yaml", "yaml", yaml_serialize))
 
 
-def negotiate_format(accept_header: str) -> str | None:
-    """Parse Accept header and return best matching format name.
-
-    Returns 'json' as default. Returns None if Accept specifies something
-    we don't support and doesn't include */*.
-    """
-    if not accept_header:
-        return "json"
-
-    import re
-
+def _parse_accept(accept_header: str) -> list[tuple[str, float, int]]:
+    """Return each media range with its quality and position in the header."""
     ranges = []
     for position, part in enumerate(accept_header.split(",")):
         media, *parameters = (piece.strip() for piece in part.split(";"))
@@ -92,26 +84,39 @@ def negotiate_format(accept_header: str) -> str | None:
                     else 0.0
                 )
         ranges.append((media.lower(), quality, position))
+    return ranges
 
+
+def _specificity(pattern: str, media: str) -> int:
+    """Rank exact, type wildcard and global wildcard matches, or return -1."""
+    if pattern == media:
+        return 2
+    if pattern == media.split("/")[0] + "/*":
+        return 1
+    if pattern == "*/*":
+        return 0
+    return -1
+
+
+def negotiate_format(accept_header: str) -> str | None:
+    """Parse Accept header and return best matching format name.
+
+    Returns 'json' as default. Returns None if Accept specifies something
+    we don't support and doesn't include */*.
+    """
+    if not accept_header:
+        return "json"
+
+    ranges = _parse_accept(accept_header)
     choices = []
     registry = get_format_registry()
-    for name in registry.available_formats():
-        spec = registry.get(name)
-        assert spec is not None
+    for name, spec in registry._formats.items():
         if not spec.negotiable:
             continue
         media = spec.media_type.lower()
         matches = []
         for pattern, quality, position in ranges:
-            specificity = (
-                2
-                if pattern == media
-                else 1
-                if pattern == media.split("/")[0] + "/*"
-                else 0
-                if pattern == "*/*"
-                else -1
-            )
+            specificity = _specificity(pattern, media)
             if specificity >= 0:
                 matches.append((specificity, quality, -position))
         if matches:
