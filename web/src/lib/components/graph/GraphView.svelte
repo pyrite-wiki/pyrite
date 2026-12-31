@@ -68,6 +68,16 @@
 		return [...nodeElements, ...edgeElements];
 	}
 
+	interface CoseBilkentLayoutOptions extends cytoscape.BaseLayoutOptions {
+		name: 'cose-bilkent';
+		animate: boolean;
+		nodeDimensionsIncludeLabels: boolean;
+		idealEdgeLength: number;
+		nodeRepulsion: number;
+		tilingPaddingVertical: number;
+		tilingPaddingHorizontal: number;
+	}
+
 	function getLayoutConfig(name: string) {
 		const base = {
 			animate: false,
@@ -83,12 +93,12 @@
 			default:
 				return {
 					...base,
-					name: 'cose-bilkent' as any,
+					name: 'cose-bilkent',
 					idealEdgeLength: compact ? 60 : 100,
 					nodeRepulsion: compact ? 3000 : 4500,
 					tilingPaddingVertical: 10,
 					tilingPaddingHorizontal: 10
-				};
+				} satisfies CoseBilkentLayoutOptions;
 		}
 	}
 
