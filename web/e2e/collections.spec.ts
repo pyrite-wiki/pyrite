@@ -41,7 +41,7 @@ test.describe('Collections Page', () => {
 		await page.goto('/collections');
 		await page.getByRole('link', { name: SEEDED_COLLECTION.title }).click();
 		await expect(page).toHaveURL(new RegExp(`/collections/${SEEDED_COLLECTION.id}`));
-		await expect(page.getByRole('heading', { name: SEEDED_COLLECTION.title })).toBeVisible();
+		await expect(page.getByRole('heading', { name: SEEDED_COLLECTION.title, level: 1 })).toBeVisible();
 
 		for (const person of SEEDED_PEOPLE) {
 			// entryHref() appends `?kb=<name>` when the entry carries a kb; the

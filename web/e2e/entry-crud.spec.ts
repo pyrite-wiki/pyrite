@@ -167,7 +167,9 @@ test.describe('New Entry Page', () => {
 			await page.getByRole('button', { name: 'Create' }).click();
 
 			await expect(page).toHaveURL(new RegExp(`/entries/${id}\\?kb=${E2E_KB}$`), { timeout: COLD_ROUTE_TIMEOUT });
-			await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible();
+			const heading = page.getByRole('heading', { name: title, level: 1 });
+			await expect(heading).toHaveCount(1);
+			await expect(heading).toBeVisible();
 		} finally {
 			await deleteEntry(request, id);
 		}
