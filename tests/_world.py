@@ -228,6 +228,20 @@ class World:
 
 
 @contextlib.contextmanager
+def _set_env(name: str, value: str) -> Iterator[None]:
+    """Set one environment variable and restore only it on exit."""
+    previous = os.environ.get(name)
+    os.environ[name] = value
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = previous
+
+
+@contextlib.contextmanager
 def pointed(config_dir: Path) -> Iterator[None]:
     """Point this process's config location at ``config_dir``.
 
@@ -242,22 +256,14 @@ def pointed(config_dir: Path) -> Iterator[None]:
     """
     import pyrite.config as config_module
 
-    saved = (
-        config_module.CONFIG_DIR,
-        config_module.CONFIG_FILE,
-        os.environ.get("PYRITE_CONFIG_DIR"),
-    )
+    saved = (config_module.CONFIG_DIR, config_module.CONFIG_FILE)
     config_module.CONFIG_DIR = config_dir
     config_module.CONFIG_FILE = config_dir / "config.yaml"
-    os.environ["PYRITE_CONFIG_DIR"] = str(config_dir)
     try:
-        yield
+        with _set_env("PYRITE_CONFIG_DIR", str(config_dir)):
+            yield
     finally:
-        config_module.CONFIG_DIR, config_module.CONFIG_FILE = saved[0], saved[1]
-        if saved[2] is None:
-            os.environ.pop("PYRITE_CONFIG_DIR", None)
-        else:
-            os.environ["PYRITE_CONFIG_DIR"] = saved[2]
+        config_module.CONFIG_DIR, config_module.CONFIG_FILE = saved
 
 
 def _create_app_without_static(config: PyriteConfig, root: Path):
@@ -273,15 +279,8 @@ def _create_app_without_static(config: PyriteConfig, root: Path):
 
     empty = root / "empty-static-dir"
     empty.mkdir(parents=True, exist_ok=True)
-    prior = os.environ.get("PYRITE_STATIC_DIR")
-    os.environ["PYRITE_STATIC_DIR"] = str(empty)
-    try:
+    with _set_env("PYRITE_STATIC_DIR", str(empty)):
         return create_app(config=config)
-    finally:
-        if prior is None:
-            os.environ.pop("PYRITE_STATIC_DIR", None)
-        else:
-            os.environ["PYRITE_STATIC_DIR"] = prior
 
 
 def _requested(settings: Settings) -> dict[str, Any]:
