@@ -134,6 +134,20 @@ class KBConfig:
         if self.ephemeral and self.landing != "canonical":
             raise ConfigError(f"KB '{self.name}': an ephemeral KB's landing is canonical")
 
+    @property
+    def is_read_only(self) -> bool:
+        """Whether this KB is read-only from the registry or its ``kb.yaml``.
+
+        ``kb.yaml`` may only add a restriction (ADR-0055 7.8): ``read_only: true``
+        there makes the KB read-only even when the registry has ``false``;
+        ``read_only: false`` in ``kb.yaml`` never lifts the registry's ``true``.
+        """
+        if self.read_only:
+            return True
+        if not self.kb_yaml_present:
+            return False
+        return bool(self.kb_schema.read_only)
+
     def refuse_writes(self) -> None:
         """Raise `KBReadOnlyError` if this KB is marked ``read_only``.
 
@@ -148,7 +162,7 @@ class KBConfig:
         `tests/test_kb_repository_writes_pass_the_read_only_guard.py` keeps
         every GitService commit, push, merge and worktree-add behind it.
         """
-        if self.read_only:
+        if self.is_read_only:
             from pyrite.exceptions import KBReadOnlyError
 
             raise KBReadOnlyError(f"KB is read-only: {self.name}")
