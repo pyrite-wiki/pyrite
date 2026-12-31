@@ -23,7 +23,7 @@ from __future__ import annotations
 from typing import Any
 
 
-def _network_reach() -> bool:
+def network_reach() -> bool:
     from ..services.acting import is_local_process
 
     return not is_local_process()
@@ -47,7 +47,7 @@ def _ca_bundle() -> Any:
 def _settings(proxy: str | None, kwargs: dict[str, Any]) -> dict[str, Any]:
     if {"trust_env", "proxy", "mounts", "verify"} & set(kwargs):
         raise TypeError("github_client decides trust_env, proxy, mounts and verify itself")
-    if _network_reach():
+    if network_reach():
         return {**kwargs, "trust_env": False, "proxy": proxy, "verify": _ca_bundle()}
     return kwargs
 
