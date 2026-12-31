@@ -1,6 +1,6 @@
 # kb.yaml Exemplar
 
-Annotated guide to writing a high-quality kb.yaml for an intellectual-biography KB. These patterns apply to movement KBs as well, with minor adaptations.
+Annotated guide to writing a high-quality kb.yaml for an intellectual-biography KB. These patterns apply to movement KBs as well, with minor adaptations. What each key does, and every key Pyrite reads (including `subdirectory` and `file_pattern`), is in the [`kb.yaml` reference](../../../../docs/kb-yaml.md).
 
 ## Top-Level Structure
 
