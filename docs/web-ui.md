@@ -138,9 +138,9 @@ non-admin submits.
 | Entries / entry detail | Browse, inspect and edit an entry | list-entries, get, update |
 | Search | Keyword or semantic queries | search |
 | Graph | Follow connections between entries | backlinks, links discover |
-| Daily notes | Open a dated note | daily |
+| Daily notes | Open a dated note | — (web UI / REST `GET /api/daily/{date}` only) |
 | Timeline | Inspect dated entries | timeline |
-| Collections | Group entries and change views | collection commands |
+| Collections | Group entries and change views | collections list, collections query |
 | Settings | Operator configuration, users and personal provider keys | config and admin commands |
 
 An entry link carries its KB context. When an ID exists in several readable
