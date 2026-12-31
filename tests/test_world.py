@@ -187,7 +187,7 @@ def test_close_is_idempotent(tmp_path):
     w.close()
 
 
-def test_pointed_restores_what_it_found(world):
+def test_pointed_restores_what_it_found(world, monkeypatch):
     import os
 
     import pyrite.config as config_module
@@ -199,12 +199,14 @@ def test_pointed_restores_what_it_found(world):
     )
     with world.pointed():
         assert config_module.CONFIG_DIR == world.config_dir
+        monkeypatch.setenv("PYRITE_TEST_WORLD_UNRELATED", "kept")
     after = (
         config_module.CONFIG_DIR,
         config_module.CONFIG_FILE,
         os.environ.get("PYRITE_CONFIG_DIR"),
     )
     assert after == before
+    assert os.environ["PYRITE_TEST_WORLD_UNRELATED"] == "kept"
 
 
 # -- the other surfaces ------------------------------------------------------
