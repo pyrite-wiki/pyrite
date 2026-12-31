@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ..config import PyriteConfig
@@ -102,22 +104,81 @@ def reference_parts(value: object) -> tuple[str | None, str]:
     return None, text
 
 
-def rewrite_targets(
-    text: str, old_id: str, new_id: str, kb_name: str, config: PyriteConfig
-) -> tuple[str, int]:
-    """Splice just the target into the original text, once per link or embed."""
+@dataclass(frozen=True)
+class WrittenLink:
+    """One ``[[...]]`` the index reads in a text, as it is written there."""
+
+    prefix: str | None
+    target: str
+    text: str
+    embed: bool
+
+
+def rewrite_targets(text: str, new_target: Callable[[WrittenLink], str | None]) -> tuple[str, int]:
+    """Splice just the target of each link and embed ``new_target`` answers for.
+
+    The one function that changes a link's target in a text: a rename gives
+    another id, ``links qualify`` gives ``kb:id``. ``new_target`` sees each link
+    the index reads, once, in order; None leaves it. Every other byte is kept."""
     pieces: list[str] = []
     start = count = 0
     for match in _WIKILINK_RE.finditer(_strip_code_regions(text)):
         raw = match.group(2)
         target = raw.strip()
-        if target != old_id or not _is_valid_link_target(target):
+        if not _is_valid_link_target(target):
             continue
-        if config.link_kb(match.group(1), kb_name) != kb_name:
+        written = text[match.start() : match.end()]
+        embed = match.start() > 0 and text[match.start() - 1] == "!"
+        new = new_target(WrittenLink(match.group(1), target, written, embed))
+        if new is None:
             continue
         pos = match.start(2) + len(raw) - len(raw.lstrip())
-        pieces.extend((text[start:pos], new_id))
+        pieces.extend((text[start:pos], new))
         start = pos + len(target)
         count += 1
     pieces.append(text[start:])
     return "".join(pieces), count
+
+
+@dataclass(frozen=True)
+class FrontmatterValue:
+    """A frontmatter value that may name an entry: its kind (``link``, an item
+    of ``links:``; ``reference``; ``object_ref``; ``other``, any value that
+    names none by itself), where it is and the value."""
+
+    kind: str
+    at: tuple
+    value: Any
+
+
+def ref_fields(type_schema: Any) -> set[str]:
+    """The fields of a type that name an entry by the object-ref rule: its
+    ``object-ref`` fields and, on an edge type, its endpoints."""
+    if not type_schema:
+        return set()
+    refs = {k for k, field in type_schema.fields.items() if field.field_type == "object-ref"}
+    if type_schema.edge_type:
+        refs.update(endpoint.field for endpoint in type_schema.endpoints.values())
+    return refs
+
+
+def frontmatter_values(values: Mapping, refs: set[str]) -> Iterator[FrontmatterValue]:
+    """Each frontmatter value by the way it names an entry. A field can also be
+    spelled ``metadata.<field>``; the path keeps the file's spelling."""
+    for parent, mapping in [((), values), (("metadata",), values.get("metadata"))]:
+        if not isinstance(mapping, Mapping):
+            continue
+        for key, value in mapping.items():
+            key_path = (*parent, key)
+            if key == "links" and isinstance(value, list):
+                for i, link in enumerate(value):
+                    yield FrontmatterValue("link", (*key_path, i), link)
+            elif key == "references" and isinstance(value, list):
+                for i, ref in enumerate(value):
+                    yield FrontmatterValue("reference", (*key_path, i), ref)
+            elif key in refs:
+                for i, item in enumerate(value if isinstance(value, list) else [value]):
+                    at = (*key_path, i) if isinstance(value, list) else key_path
+                    yield FrontmatterValue("object_ref", at, item)
+            elif key not in ("id", "metadata"):
+                yield FrontmatterValue("other", key_path, value)
