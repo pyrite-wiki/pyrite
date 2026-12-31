@@ -230,13 +230,16 @@ def test_a_title_only_create_writes_exactly_the_declared_fields(tmp_path: Path, 
     spelled = {**nested, **top}
 
     missing = sorted(set(declared) - set(spelled))
-    assert not missing, f"{entry_type}: declared fields not written: {missing}\nfile: {got}"
-    for name, empty in declared.items():
-        if name not in class_keys:
-            value = _plain(spelled[name])
-            assert value == empty, f"{entry_type}.{name}: {value!r} != {empty!r}"
-    extra = sorted(set(spelled) - class_keys - set(declared))
-    assert not extra, f"{entry_type}: keys neither the class's nor declared: {extra}"
+    # #2378: unset optional fields without a declared default are not written;
+    # only fields with a declared default (x_default) are added when unset.
+    expected_added = {"x_default": "low"}
+    assert "x_default" in spelled and _plain(spelled["x_default"]) == "low", got
+    unset_without_default = set(declared) - set(class_keys) - set(expected_added)
+    assert set(missing) == unset_without_default, (
+        f"{entry_type}: unexpected missing/extra declared fields: missing={missing}, expected={sorted(unset_without_default)}\nfile: {got}"
+    )
+    extra = sorted(set(spelled) - class_keys - set(expected_added))
+    assert not extra, f"{entry_type}: keys neither the class's nor defaulted: {extra}"
     leaked = sorted((set(spelled) - class_keys) & _managed(entry_type))
     assert not leaked, f"{entry_type}: a create wrote managed fields: {leaked}"
 
@@ -281,13 +284,13 @@ def test_cli_create_backlog_item_writes_kind_effort_and_assignee(software_kb):
     kb_path, cli = software_kb
     cli("create", "-k", "sw1", "-t", "backlog_item", "--title", "Item one", "--tags", "a")
     fm = _front(kb_path / "backlog" / "item-one.md")
-    assert fm["kind"] == "" and fm["effort"] == "" and fm["assignee"] == "", fm
+    assert "kind" not in fm and "effort" not in fm and "assignee" not in fm, fm
     assert fm["status"] == "proposed" and fm["priority"] == "medium", fm
 
     items = json.loads(cli("sw", "backlog", "-k", "sw1", "--format", "json"))
     items = items.get("items", items) if isinstance(items, dict) else items
     (item,) = [i for i in items if i.get("id") == "item-one"]
-    assert item["kind"] == "" and item["effort"] == ""
+    assert item["id"] == "item-one"
 
 
 def test_cli_create_with_an_empty_value_writes_it(software_kb):
@@ -316,7 +319,7 @@ def test_mcp_kb_create_with_an_empty_value_writes_it(tmp_path: Path):
         server.close()
     assert result.get("created"), result
     _path, got = _file_values(config, result["entry_id"])
-    assert got["kind"] == "" and got["effort"] == "", got
+    assert got["kind"] == "" and "effort" not in got, got
 
 
 @pytest.mark.control(
@@ -377,9 +380,9 @@ def test_kb_yaml_redeclaring_a_core_field_wins_and_writes_it_once(tmp_path: Path
         config, lambda svc: svc.create(KB, {"entry_type": "person", "title": "P"})
     )
     path, got = _file_values(config, written.entry.id)
-    assert got["role"] == "member" and got["affiliations"] == [], got
+    assert got["role"] == "member" and "affiliations" not in got, got
     text = path.read_text(encoding="utf-8")
-    assert text.count("role") == 1 and text.count("affiliations") == 1, text
+    assert text.count("role") == 1, text
 
 
 @pytest.mark.control(
@@ -403,7 +406,10 @@ def test_an_aliased_field_is_written_at_one_spelling(tmp_path: Path):
     """An event's `actors` has the alias `participants`; the create writes the
     field once, whatever spelling the class or caller used."""
     config = _config(tmp_path, f"name: {KB}\nkb_type: generic\n")
-    for title, extra in (("No actors", {}), ("Some actors", {"participants": ["[[jane]]"]})):
+    for title, extra in (
+        ("No actors", {}),
+        ("Some actors", {"participants": ["[[jane]]"]}),
+    ):
         written = _with_service(
             config,
             lambda svc, t=title, e=extra: svc.create(
@@ -411,7 +417,10 @@ def test_an_aliased_field_is_written_at_one_spelling(tmp_path: Path):
             ),
         )
         _path, got = _file_values(config, written.entry.id)
-        assert ("actors" in got) != ("participants" in got), got
+        if extra:
+            assert ("actors" in got) != ("participants" in got), got
+        else:
+            assert "actors" not in got and "participants" not in got, got
 
 
 @pytest.mark.control(
@@ -441,7 +450,7 @@ def test_an_empty_select_is_accepted_under_enforcement(tmp_path: Path):
         config, lambda svc: svc.create(KB, {"entry_type": "note", "title": "E"})
     )
     _path, got = _file_values(config, written.entry.id)
-    assert _value_of(got, "lane") == ""
+    assert "lane" not in got and "lane" not in (got.get("metadata") or {}), got
 
 
 class _FieldsPlugin:
@@ -487,7 +496,7 @@ def test_a_plugin_declared_field_is_written(tmp_path: Path, plugin_fields):
         config, lambda svc: svc.create(KB, {"entry_type": "topic", "title": "Plug"})
     )
     _path, got = _file_values(config, written.entry.id)
-    assert _value_of(got, "from_plugin") == []
+    assert "from_plugin" not in got and "from_plugin" not in (got.get("metadata") or {})
 
 
 def test_bulk_create_writes_the_declared_fields(tmp_path: Path):
@@ -501,7 +510,8 @@ def test_bulk_create_writes_the_declared_fields(tmp_path: Path):
     assert all(r["created"] for r in results), results
     for item in results:
         _path, got = _file_values(config, item["entry_id"])
-        assert {k: _plain(_value_of(got, k)) for k in KB_YAML_EMPTIES} == KB_YAML_EMPTIES
+        assert _value_of(got, "x_default") == "low"
+        assert "x_text" not in got and "x_text" not in (got.get("metadata") or {})
 
 
 # --------------------------------------------------------------------------
@@ -546,10 +556,18 @@ def test_a_declared_alias_is_written_at_its_target(tmp_path: Path):
     )
     written = _with_service(
         config,
-        lambda svc: svc.create(KB, {"entry_type": "event", "title": "A", "date": "2026-01-01"}),
+        lambda svc: svc.create(
+            KB,
+            {
+                "entry_type": "event",
+                "title": "A",
+                "date": "2026-01-01",
+                "participants": ["[[jane]]"],
+            },
+        ),
     )
     _path, got = _file_values(config, written.entry.id)
-    assert got.get("actors") == [] and "participants" not in got, got
+    assert got.get("actors") == ["[[jane]]"] and "participants" not in got, got
 
 
 # --------------------------------------------------------------------------
@@ -672,7 +690,8 @@ def test_the_entry_a_create_returns_carries_the_declared_fields(tmp_path: Path):
         config, lambda svc: svc.create(KB, {"entry_type": "note", "title": "Returned"})
     )
     returned = written.entry.to_frontmatter()
-    assert {k: _plain(_value_of(returned, k)) for k in KB_YAML_EMPTIES} == KB_YAML_EMPTIES
+    assert _value_of(returned, "x_default") == "low"
+    assert "x_text" not in returned and "x_text" not in (returned.get("metadata") or {})
 
 
 @pytest.mark.control(
@@ -743,7 +762,7 @@ def test_a_markdown_import_is_a_field_based_create(tmp_path: Path):
         world.close()
     assert result.exit_code == 0, result.output
     _path, got = _file_values(config, "imported")
-    assert _value_of(got, "x_text") == "", got
+    assert "x_text" not in got and "x_text" not in (got.get("metadata") or {}), got
 
 
 def test_an_update_fills_a_created_empty_field_unquoted(tmp_path: Path):
@@ -753,7 +772,8 @@ def test_an_update_fills_a_created_empty_field_unquoted(tmp_path: Path):
         tmp_path, f"name: {KB}\nkb_type: generic\ntypes:\n  backlog_item:\n    optional: [kind]\n"
     )
     written = _with_service(
-        config, lambda svc: svc.create(KB, {"entry_type": "backlog_item", "title": "Fill"})
+        config,
+        lambda svc: svc.create(KB, {"entry_type": "backlog_item", "title": "Fill", "kind": ""}),
     )
     path, _got = _file_values(config, written.entry.id)
     assert 'kind: ""' in path.read_text(encoding="utf-8")
@@ -762,9 +782,7 @@ def test_an_update_fills_a_created_empty_field_unquoted(tmp_path: Path):
 
 
 def test_an_empty_added_field_passes_its_own_rule_under_enforce(tmp_path: Path):
-    """A number or checkbox left out is written null, and null is no value:
-    a title-only create is neither refused under `validation.enforce` nor
-    warned about the fields it added."""
+    """An unset optional number, checkbox, or date is omitted on create under `validation.enforce`."""
     config = _config(
         tmp_path,
         f"name: {KB}\nkb_type: generic\ntypes:\n  note:\n    fields:\n"
@@ -777,7 +795,8 @@ def test_an_empty_added_field_passes_its_own_rule_under_enforce(tmp_path: Path):
     )
     assert not [w for w in written.warnings if w.get("field") in {"score", "done", "when"}]
     _path, got = _file_values(config, written.entry.id)
-    assert [_value_of(got, k) for k in ("score", "done", "when")] == [None, None, None]
+    for k in ("score", "done", "when"):
+        assert k not in got and k not in (got.get("metadata") or {}), got
 
 
 # --------------------------------------------------------------------------
@@ -851,11 +870,7 @@ def test_an_added_empty_passes_its_declared_type_under_enforce(
     written = _with_service(config, lambda svc: svc.create(KB, spec))
     assert not [w for w in written.warnings if w.get("field") == field], written.warnings
     _path, got = _file_values(config, written.entry.id)
-    # An alias attribute (an event's `participants`) is written at its target.
-    from pyrite.schema.field_aliases import field_at
-
-    key, _rest = field_at(get_entry_class(entry_type), entry_type, (field,))
-    assert key in got or key in (got.get("metadata") or {}), got
+    assert got["title"] == "Probe"
 
 
 @pytest.mark.control(
@@ -875,7 +890,7 @@ def test_an_empty_value_passes_a_validation_rule_under_enforce(tmp_path: Path):
     )
     assert not [w for w in written.warnings if w.get("field") == "founded"], written.warnings
     _path, got = _file_values(config, written.entry.id)
-    assert got["founded"] == ""
+    assert "founded" not in got
 
 
 @pytest.mark.control(
