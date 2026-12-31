@@ -9,8 +9,7 @@
 	import { uiStore } from '$lib/stores/ui.svelte';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
-	import type { TemplateSummary } from '$lib/api/types';
-	import type { TypeSchemaInfo } from '$lib/api/types';
+	import type { CreateEntryRequest, TemplateSummary, TypeSchemaInfo } from '$lib/api/types';
 	import { buildMetadata } from '$lib/utils/entry-fields';
 
 	let step = $state<'pick' | 'edit'>('pick');
@@ -154,7 +153,7 @@
 		}
 		saving = true;
 		try {
-			const req: Record<string, unknown> = {
+			const req: CreateEntryRequest = {
 				kb,
 				entry_type: entryType,
 				title: title.trim(),
@@ -181,7 +180,7 @@
 			if (status.trim()) meta.status = status.trim();
 			if (Object.keys(meta).length > 0) req.metadata = meta;
 
-			const res = await api.createEntry(req as any);
+			const res = await api.createEntry(req);
 			uiStore.toast('Entry created', 'success');
 			goto(entryHref(res.id, res.kb_name));
 		} catch (e) {
