@@ -6,7 +6,6 @@ Commands: backup, restore
 
 import logging
 import shutil
-import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -16,6 +15,7 @@ import typer
 from pyrite.cli.output import cli_console, path_line
 
 from ..config import load_config
+from ..exceptions import ValidationError
 from ..utils.errors import cli_error
 from ..utils.private_files import create_private_file, ensure_private_dir
 
@@ -82,16 +82,12 @@ def db_restore(
             suggestion="check the path or list backups with `ls *.db`",
         )
 
-    # Validate it's a real SQLite database
+    from ..services.index_backup import check_restorable
+
     try:
-        conn = sqlite3.connect(str(backup))
-        conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
-        conn.close()
-    except sqlite3.DatabaseError:
-        cli_error(
-            f"Not a valid SQLite database: {backup}",
-            error_code="VALIDATION_FAILED",
-        )
+        check_restorable(backup)
+    except ValidationError as exc:
+        cli_error(str(exc), error_code="VALIDATION_FAILED")
 
     if not force:
         console.print(
