@@ -1,0 +1,51 @@
+{
+  "why": "Appending to a key the file lacks makes a block list on its last lines; the indent is the tool's choice.",
+  "fixture": "writes",
+  "files": {
+    "notes/append-to-a-missing-key.md": [
+      "---\n",
+      "id: append-to-a-missing-key\n",
+      "type: note\n",
+      "title: No list yet\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "append-to-a-missing-key",
+        "ops": [{"op": "append", "field": "tags", "value": "alpha"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "append-to-a-missing-key"}}},
+      "after": {
+        "notes/append-to-a-missing-key.md": {
+          "$any_of": [
+            [
+              "---\n",
+              "id: append-to-a-missing-key\n",
+              "type: note\n",
+              "title: No list yet\n",
+              "tags:\n",
+              "- alpha\n",
+              "---\n",
+              "Text.\n"
+            ],
+            [
+              "---\n",
+              "id: append-to-a-missing-key\n",
+              "type: note\n",
+              "title: No list yet\n",
+              "tags:\n",
+              "  - alpha\n",
+              "---\n",
+              "Text.\n"
+            ]
+          ]
+        }
+      }
+    }
+  ]
+}

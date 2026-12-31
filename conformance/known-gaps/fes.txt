@@ -1,0 +1,27 @@
+# What fes2, behind Pyrite's contract, answers wrongly at the operation levels (ADR-0061):
+#     python3 conformance/run.py --adapter "conformance/adapters/engine --engine fes" --level L2,Q,O3,O4
+# One case per line: `<case>  #<issue>`, the issue the level belongs to; what
+# follows the issue says who is wrong. What it does not support is not listed:
+# a run reports that as UNSUP. The list only shrinks: conformance/run.py fails
+# when a listed case passes (remove its line).
+
+# Writes.
+L2/a-deletion-is-a-boundary  #2581 engine: the ledger moves to `.kb/meta/.archive/` when its id is used again
+L2/a-ledger-nobody-closed  #2581 engine: the same, and no deletion record is appended
+L2/append-copies-quoting  #2581 engine: a new item is plain beside quoted ones
+L2/delete-leaves-the-links  #2581 engine: a delete starts a ledger in a KB that has not opted in to meta (ADR-0055 decision 1)
+L2/items-of-a-flow-list  #2581 engine: a one-line list is rewritten as a block list
+L2/nothing-of-the-tools-own-is-left  #2581 engine: `.kb/.write.lock` and `.kb/.tmp/` stay in the KB
+L2/set-keeps-the-gap-before-a-comment  #2581 engine: the spaces before a comment become one
+L2/set-keeps-the-quotes  #2581 engine: single quotes become double
+L2/the-hash-is-of-the-bytes  #2581 engine: `content_hash` is BLAKE3, `blake3:...`
+
+# Protocol queries.
+Q/a-protocol-nothing-satisfies  #2725 engine: the answer is empty and `notes` does not say why
+Q/a-type-may-name-its-protocols  #2725 engine: a kb.yaml with `protocols: [assignable]` is not opened at all
+Q/what-is-left-out-is-said  #2725 engine: an amount without a unit is left out of a sum and `notes` does not say so
+Q/whole-numbers-are-exact  #2725 engine: a whole number is compared as a double, so an id of 19 digits finds its neighbours
+
+# Refusals.
+O3/an-anchor-is-not-edited  #2725 engine: a file with a YAML anchor is ENTRY_UNREADABLE, to a read too
+O3/clause-position-of-a-wrong-name  #2725 shared code: a wrong name is always at character 0, of its own clause

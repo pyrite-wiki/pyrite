@@ -1,0 +1,64 @@
+{
+  "why": "A key that defines or uses a YAML anchor is refused: its change would reach another key (ADR-0042). A key with none is edited and the anchor stays.",
+  "fixture": "writes",
+  "files": {
+    "notes/an-anchor-is-not-edited.md": [
+      "---\n",
+      "id: an-anchor-is-not-edited\n",
+      "type: note\n",
+      "title: Target\n",
+      "first: &both [a, b]\n",
+      "second: *both\n",
+      "stage: draft\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "an-anchor-is-not-edited",
+        "ops": [{"op": "set", "field": "first", "value": ["c"]}]
+      },
+      "expect": {"refused": "VALIDATION_FAILED", "exit": 1, "mentions": ["first"]}
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "notes", "id": "an-anchor-is-not-edited", "ops": [{"op": "unset", "field": "first"}]},
+      "expect": {"refused": "VALIDATION_FAILED", "exit": 1}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "an-anchor-is-not-edited",
+        "ops": [{"op": "append", "field": "second", "value": "c"}]
+      },
+      "expect": {"refused": "VALIDATION_FAILED", "exit": 1}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "an-anchor-is-not-edited",
+        "ops": [{"op": "set", "field": "stage", "value": "review"}]
+      },
+      "expect": {"result": {"changed": true}},
+      "after": {
+        "notes/an-anchor-is-not-edited.md": [
+          "---\n",
+          "id: an-anchor-is-not-edited\n",
+          "type: note\n",
+          "title: Target\n",
+          "first: &both [a, b]\n",
+          "second: *both\n",
+          "stage: review\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

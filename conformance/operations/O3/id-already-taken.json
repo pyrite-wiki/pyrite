@@ -1,0 +1,27 @@
+{
+  "why": "A create or a rename onto an existing id is refused and leaves both files as they were.",
+  "fixture": "writes",
+  "files": {
+    "notes/id-already-taken.md": [
+      "---\n",
+      "id: id-already-taken\n",
+      "type: note\n",
+      "title: Target\n",
+      "summary: one\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.create",
+      "params": {"kb": "notes", "type": "note", "id": "bystander", "fields": {"title": "Usurper"}},
+      "expect": {"refused": "ENTRY_EXISTS", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "entry.rename",
+      "params": {"kb": "notes", "id": "id-already-taken", "to": "bystander"},
+      "expect": {"refused": "ENTRY_EXISTS", "exit": 1, "retryable": false}
+    }
+  ]
+}

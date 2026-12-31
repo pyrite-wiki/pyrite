@@ -250,6 +250,10 @@ class TypeSchema:
     #: reported by ``pyrite schema validate`` and ignored by
     #: ``schema.meta_fields.meta_spec_for``, never a crash at load.
     meta_fields: Any = None
+    #: ``{protocol: {slot: field}}`` as the operator wrote it (ADR-0056 section
+    #: 4). Kept raw like ``field_aliases``: ``protocols.bindings`` reads it and
+    #: ``pyrite schema validate`` reports what it refuses.
+    slots: Any = field(default_factory=dict)
 
     def resolve_subdirectory(self, entry: Entry) -> str:
         """Return the resolved subdirectory, expanding template placeholders."""
@@ -463,6 +467,8 @@ class TypeSchema:
             result["fields"] = {name: fs.to_dict() for name, fs in self.fields.items()}
         if self.protocols:
             result["protocols"] = self.protocols
+        if self.slots:
+            result["slots"] = self.slots
         if self.layout:
             result["layout"] = self.layout
         if self.ai_instructions:

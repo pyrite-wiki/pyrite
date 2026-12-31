@@ -1,0 +1,57 @@
+{
+  "why": "Text a YAML reader would take for a boolean or a number is quoted when written (ADR-0042 decision 6); which quotes is the tool's choice.",
+  "fixture": "writes",
+  "files": {
+    "notes/set-text-yaml-would-misread.md": [
+      "---\n",
+      "id: set-text-yaml-would-misread\n",
+      "type: note\n",
+      "title: words\n",
+      "summary: maybe\n",
+      "owner: ann\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "set-text-yaml-would-misread",
+        "ops": [
+          {"op": "set", "field": "title", "value": "2024"},
+          {"op": "set", "field": "summary", "value": "no"},
+          {"op": "set", "field": "owner", "value": "012"}
+        ]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "set-text-yaml-would-misread"}}},
+      "after": {
+        "notes/set-text-yaml-would-misread.md": {
+          "$any_of": [
+            [
+              "---\n",
+              "id: set-text-yaml-would-misread\n",
+              "type: note\n",
+              "title: \"2024\"\n",
+              "summary: \"no\"\n",
+              "owner: \"012\"\n",
+              "---\n",
+              "Text.\n"
+            ],
+            [
+              "---\n",
+              "id: set-text-yaml-would-misread\n",
+              "type: note\n",
+              "title: '2024'\n",
+              "summary: 'no'\n",
+              "owner: '012'\n",
+              "---\n",
+              "Text.\n"
+            ]
+          ]
+        }
+      }
+    }
+  ]
+}

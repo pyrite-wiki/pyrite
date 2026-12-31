@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, cast, overload
 if TYPE_CHECKING:
     from sqlalchemy.engine import CursorResult
 
+    from ..protocols.query import ProtocolQuery
     from .kb_registry_service import KBRegistryService
 
 from ..config import KBConfig, PyriteConfig
@@ -41,6 +42,7 @@ from ..exceptions import (
     KBUnreadableError,
     NotAGitRepoError,
     PyriteError,
+    QueryClauseError,
     SchemaViolationError,
     StorageBusyError,
     StorageError,
@@ -93,7 +95,12 @@ from ..storage.file_operations import (
     values_equal,
 )
 from ..storage.index import IndexManager, content_hash
-from ..storage.repository import KBRepository, _text_of, unreadable_entry_error
+from ..storage.repository import (
+    KBRepository,
+    _text_of,
+    new_entry_text,
+    unreadable_entry_error,
+)
 from ..utils.atomic_write import HardLinked
 from ..utils.file_lock import LOCK_TIMEOUT, LockDirError, LockTimeout
 from ..utils.frontmatter import Frontmatter, NoFrontmatter, describe, split_frontmatter
@@ -649,6 +656,8 @@ class WriteResult:
     #: Such removes that matched no item, each ``{field, key}``: nothing was
     #: written, and every surface answers ``outcome: "nothing"`` (#2568).
     not_found: list[dict[str, Any]] | None = None
+    #: The file's text as this write leaves it: set by a dry run only.
+    preview: str | None = None
 
 
 @dataclass
@@ -2384,6 +2393,7 @@ class KBService:
         ingest: bool = False,
         must_be_declared: AbstractSet[str] = frozenset(),
         tool_label: str = "kb_create",
+        dry_run: bool = False,
     ) -> WriteResult:
         """The one create pipeline: :meth:`_prepare`, then hooks, save, index, embed."""
         entry, warnings = self._prepare(
@@ -2429,6 +2439,11 @@ class KBService:
             self._validate_write(entry, kb_name, kb_config),
             explicit=bool(spec.get("id")) and entry.id == prepared_id,
         )
+        # As `_update` does (ADR-0042 decision 10): what the index cannot hold is
+        # refused while there is no file. The path plays no part in that.
+        self._index_mgr.row_for(entry, kb_name, kb_config.path / "new.md", content_hash="")
+        if dry_run:
+            return WriteResult(entry=entry, warnings=warnings, preview=new_entry_text(entry))
         try:
             self._doc_mgr.save_entry(
                 entry,
@@ -3214,6 +3229,7 @@ class KBService:
         hash_in_updates: bool = True,
         precondition: Callable[[Entry, Path, bytes], Any] | None = None,
         must_be_declared: AbstractSet[str] = frozenset(),
+        dry_run: bool = False,
     ) -> WriteResult:
         """The one update: the request as operations applied to the file's own
         bytes (ADR-0042; #955, B6 P3a).
@@ -3473,6 +3489,9 @@ class KBService:
             # it changes in place is this write's index row, until the next
             # sync (P6 replaces that with an index-time derivation).
             self._run_hooks("before_save", new_entry, hook_ctx)
+            if dry_run:
+                # The rules above have refused what they refuse; nothing is written.
+                return WriteResult(entry=new_entry, warnings=warnings, preview=new_text)
             try:
                 row = self._index_mgr.row_for(
                     new_entry, kb_name, path, content_hash=content_hash(new_bytes)
@@ -4394,9 +4413,9 @@ class KBService:
         )
         # A relation nobody declared is reported, not refused (principle 2):
         # the write lands and the result carries the warning (#1274).
-        warning = relation_warning(relation)
         kb_config = self.require_kb(source_kb)
         kb_config.refuse_writes()
+        warning = relation_warning(relation, kb_config.kb_schema.relationship_types)
 
         repo = KBRepository(kb_config)
         # Strict: EntryLoadError for a source its type cannot load (ADR-0042 8a).
@@ -4567,7 +4586,7 @@ class KBService:
             # loaded as "related") matches this method's "related_to" default.
             # A relation nobody declared is reported on the row, not refused
             # (#1274): the batch still writes it.
-            warning = relation_warning(relation)
+            warning = relation_warning(relation, kb_config.kb_schema.relationship_types)
             if any(
                 _same_target(existing.target, target_id)
                 and self._same_link_kb(existing.kb, kb_name, tkb)
@@ -4803,6 +4822,8 @@ class KBService:
         min_importance: int | None = None,
         *,
         include_warnings: bool = False,
+        include_archived: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         """List entries with pagination."""
         rows = self.db.list_entries(
@@ -4816,6 +4837,8 @@ class KBService:
             offset=offset,
             status=status,
             min_importance=min_importance,
+            include_archived=include_archived,
+            where=where,
         )
         if include_warnings:
             rows = attach_importance_warnings(self.db, rows)
@@ -5039,8 +5062,45 @@ class KBService:
         # Default kb_name if not set in query
         if not query.kb_name:
             query.kb_name = kb_name
+        if query.where:
+            return self._saved_view(query, readable_kbs=readable_kbs)
 
         return evaluate_query_cached(query, self.db, readable_kbs=readable_kbs)
+
+    def _saved_view(
+        self, query: Any, *, readable_kbs: set[str] | None
+    ) -> tuple[list[dict[str, Any]], int]:
+        """A collection whose ``entry_filter`` has a ``where`` (ADR-0056's clauses).
+
+        The database answers all of it, so the total is exact. The filters the
+        older kind applies in Python after one page are refused beside it: each
+        has a clause that says the same.
+        """
+        if query.tags_all or query.date_from or query.date_to or query.fields:
+            raise ValidationError(
+                "an `entry_filter` with `where` takes `type`, `tags` (one), `status` and `kb`; "
+                "write the rest as clauses"
+            )
+        if readable_kbs is not None and query.kb_name not in readable_kbs:
+            return [], 0
+        tags = query.tags_any or []
+        if len(tags) > 1:
+            raise ValidationError("an `entry_filter` with `where` takes one tag")
+        chosen = {
+            "kb_name": query.kb_name,
+            "entry_type": query.entry_type,
+            "tag": tags[0] if tags else None,
+            "status": query.status,
+            "where": self.protocol_query(query.where, kb_name=query.kb_name),
+        }
+        rows = self.db.list_entries(
+            **chosen,
+            sort_by=query.sort_by,
+            sort_order=query.sort_order,
+            limit=query.limit,
+            offset=query.offset,
+        )
+        return rows, self.count_entries(**chosen)
 
     def evaluate_collection_query(
         self, query: Any, *, readable_kbs: set[str] | None
@@ -5064,6 +5124,7 @@ class KBService:
         include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
+        where: ProtocolQuery | None = None,
     ) -> int:
         """Count entries, optionally filtered.
 
@@ -5078,7 +5139,44 @@ class KBService:
             include_archived=include_archived,
             status=status,
             min_importance=min_importance,
+            where=where,
         )
+
+    def aggregate_search(
+        self, query: Any, text: str, *, mode: str = "keyword", **filters: Any
+    ) -> dict[str, Any]:
+        """The aggregate over a keyword search's matches. The other modes rank
+        every entry by nearness and have no set of matches to count."""
+        if mode != "keyword":
+            raise QueryClauseError(
+                f"`agg` counts the matches of a keyword search; a {mode} search ranks entries "
+                "and has no set of matches. Use mode=keyword",
+            )
+        return self.aggregate(query, text=text, **filters)
+
+    def protocol_query(self, where: Any = None, agg: Any = None, **scope: Any) -> Any:
+        """``where``/``agg`` as a query over the KBs in ``scope`` (ADR-0056), or
+        None when both are empty: a plain search loads no compiler."""
+        if not where and not agg:
+            return None
+        from . import protocol_queries
+
+        return protocol_queries.protocol_query(self.config, where, agg, **scope)
+
+    def protocol_notices(self, query: Any, **scope: Any) -> list[str]:
+        """What the answer to ``query`` leaves out, or why it can hold nothing."""
+        from . import protocol_queries
+
+        return protocol_queries.notices(self.config, self.db, query, **scope)
+
+    def aggregate(self, query: Any, *, text: str | None = None, **filters: Any) -> dict[str, Any]:
+        """``query.agg`` over the entries ``query`` and ``filters`` choose, and,
+        with ``text``, of those a keyword search for it lists."""
+        if text is not None:
+            from .search_service import SearchService
+
+            return SearchService(self.db).aggregate(query, text, **filters)
+        return self.db.backend.aggregate(query, **filters)
 
     def get_distinct_types(
         self,
@@ -5161,10 +5259,15 @@ class KBService:
         return self.db.get_most_linked(kb_name, limit)
 
     def get_orphans(
-        self, kb_name: str | None = None, *, readable_kbs: set[str] | None
+        self,
+        kb_name: str | None = None,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Get entries with no links a caller within ``readable_kbs`` can see."""
-        return self.db.get_orphans(kb_name, readable_kbs=readable_kbs)
+        more = {} if link_origin == "wikilink" else {"link_origin": link_origin}
+        return self.db.get_orphans(kb_name, readable_kbs=readable_kbs, **more)
 
     def get_tag_tree(
         self,
@@ -5329,6 +5432,11 @@ class KBService:
             return matches, f"Did you mean: {', '.join(matches)}? {HOW_TO_LIST_KBS}"
         return [], HOW_TO_LIST_KBS
 
+    ORIENT_NEXT = (
+        "Orient in one KB: kb_orient with kb_name (MCP) or `pyrite orient -k <name>` "
+        "(CLI). Add detail='brief' (`--detail brief`) for a read session."
+    )
+
     def orient_overview(
         self,
         *,
@@ -5385,10 +5493,7 @@ class KBService:
         result = {
             "knowledge_bases": kbs,
             "operational_contracts": self._operational_contracts(),
-            "next": (
-                "Orient in one KB: kb_orient with kb_name (MCP) or `pyrite orient -k <name>` "
-                "(CLI). Add detail='brief' (`--detail brief`) for a read session."
-            ),
+            "next": self.ORIENT_NEXT,
         }
         if limit is not None:
             result.update({"limit": limit, "offset": offset, "has_more": has_more})
@@ -5762,6 +5867,7 @@ class KBService:
         via: Sequence[str] = (),
         ops: Sequence[Any] = (),
         holder: str | None = None,
+        judge: Callable[[bytes], Any] | None = None,
     ) -> dict[str, Any]:
         """Claim an Assignable + Statusable entry: move it from ``from_status``
         to ``to_status`` under ``assignee``, for one caller at most.
@@ -5801,7 +5907,9 @@ class KBService:
         only that holder moves the claim on, so every check this claim
         passes (the index compare-and-set, the change set's read, the file
         write) also matches it, and a claim someone else took in between is
-        refused, naming them. A plain claim passes none.
+        refused, naming them. A plain claim passes none. ``judge`` is a
+        caller's own condition on the file's bytes, held as the status is: it
+        is asked first, and refuses by raising.
 
         Returns:
             Dict with claimed=True on success, or error details.
@@ -5809,7 +5917,7 @@ class KBService:
         refusal = self._refuse_claim_of_complete_task(entry_id, kb_name)
         if refusal:
             return refusal
-        check = self._claim_precondition(entry_id, kb_name, assignee, from_status, holder)
+        check = self._claim_precondition(entry_id, kb_name, assignee, from_status, holder, judge)
         change_set = getattr(self.db, "is_change_set", False)
         try:
             # A claim is a write: a file its declared type cannot load is
@@ -5930,10 +6038,11 @@ class KBService:
         assignee: str,
         from_status: str,
         holder: str | None = None,
+        judge: Callable[[bytes], Any] | None = None,
     ) -> _ClaimCheck:
         """What a claim requires of the file, as ``_update``'s precondition
         (``_ClaimCheck``)."""
-        return _ClaimCheck(self._index_mgr, entry_id, kb_name, assignee, from_status, holder)
+        return _ClaimCheck(self._index_mgr, entry_id, kb_name, assignee, from_status, holder, judge)
 
     def _claim_file(self, entry_id: str, kb_name: str) -> tuple[Path, bytes, Entry] | None:
         """The entry's file as a claim reads it: path, bytes and the entry
@@ -6815,8 +6924,10 @@ class _ClaimCheck:
         assignee: str,
         from_status: str,
         holder: str | None = None,
+        judge: Callable[[bytes], Any] | None = None,
     ):
         self._index_mgr = index_mgr
+        self._judge = judge
         self._entry_id = entry_id
         self._kb_name = kb_name
         self._assignee = assignee
@@ -6830,6 +6941,8 @@ class _ClaimCheck:
         self.current_holder = ""
 
     def __call__(self, entry: Entry, path: Path, raw: bytes) -> dict[str, Any]:
+        if self._judge is not None:
+            self._judge(raw)
         row = self._index_mgr.row_for(entry, self._kb_name, path, content_hash=content_hash(raw))
         file_holder = row.get("assignee") or ""
         try:

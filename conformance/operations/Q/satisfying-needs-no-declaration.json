@@ -1,0 +1,43 @@
+{
+  "why": "A type satisfies a protocol by its fields and slots alone; `protocols:` is not needed, nor `slots:` when the field has the protocol's own name (ADR-0056 section 4).",
+  "fixture": "times",
+  "files": {
+    "loose/kb.yaml": [
+      "name: loose\n",
+      "kb_type: generic\n",
+      "types:\n",
+      "  visit:\n",
+      "    fields:\n",
+      "      seen: {type: date}\n",
+      "    slots:\n",
+      "      temporal: {at: seen}\n",
+      "  meeting:\n",
+      "    fields:\n",
+      "      date: {type: date}\n"
+    ],
+    "loose/a-visit.md": [
+      "---\n",
+      "id: a-visit\n",
+      "type: visit\n",
+      "title: A visit\n",
+      "seen: 2024-03-15\n",
+      "---\n"
+    ],
+    "loose/a-meeting.md": [
+      "---\n",
+      "id: a-meeting\n",
+      "type: meeting\n",
+      "title: A meeting\n",
+      "date: 2024-03-16\n",
+      "---\n"
+    ]
+  },
+  "alone": true,
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"kb": "loose", "where": "temporal.overlaps(2024-03)"},
+      "expect": {"result": {"hits": {"$unordered": ["a-visit", "a-meeting"], "$by": "id"}, "total": 2}}
+    }
+  ]
+}

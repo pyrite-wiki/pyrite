@@ -1,0 +1,16 @@
+{
+  "why": "`sort` and `include` list what they take; a word off the list is refused, not passed over, as `order` is.",
+  "fixture": "writes",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"sort": "colour"},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["sort"]}
+    },
+    {
+      "op": "index.query",
+      "params": {"include": ["everything"]},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["include"]}
+    }
+  ]
+}

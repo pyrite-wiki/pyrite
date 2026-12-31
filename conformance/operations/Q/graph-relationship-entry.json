@@ -1,0 +1,90 @@
+{
+  "why": "An entry that says what feeds what is an edge between the two it names; its own reference fields are edges of another origin, and `origin` tells them apart (ADR-0056 section 3).",
+  "fixture": "graph",
+  "files": {
+    "stakes/kb.yaml": [
+      "name: stakes\n",
+      "kb_type: generic\n",
+      "types:\n",
+      "  org: {}\n",
+      "  stake:\n",
+      "    protocols: [connective]\n",
+      "    fields:\n",
+      "      source: {type: object-ref}\n",
+      "      sink: {type: object-ref}\n",
+      "    slots:\n",
+      "      connective: {from: source, to: sink, relation: {const: feeds}}\n"
+    ],
+    "stakes/stake-1.md": [
+      "---\n",
+      "id: stake-1\n",
+      "type: stake\n",
+      "title: stake-1\n",
+      "source: mill\n",
+      "sink: shop\n",
+      "---\n"
+    ],
+    "stakes/mill.md": [
+      "---\n",
+      "id: mill\n",
+      "type: org\n",
+      "title: mill\n",
+      "---\n",
+      "Writes about [[shop-2]].\n"
+    ],
+    "stakes/shop.md": [
+      "---\n",
+      "id: shop\n",
+      "type: org\n",
+      "title: shop\n",
+      "---\n",
+      "A shop.\n"
+    ],
+    "stakes/shop-2.md": [
+      "---\n",
+      "id: shop-2\n",
+      "type: org\n",
+      "title: shop-2\n",
+      "---\n",
+      "Another.\n"
+    ]
+  },
+  "alone": true,
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "connective.linked_from('stakes:mill', relation=feeds)"},
+      "expect": {"result": {"hits": {"$unordered": ["shop"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.links_to('stakes:shop', relation=feeds)"},
+      "expect": {"result": {"hits": {"$unordered": ["mill"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.links_to('stakes:shop', origin=relationship)"},
+      "expect": {"result": {"hits": {"$unordered": ["mill"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.links_to('stakes:shop', origin=reference)"},
+      "expect": {"result": {"hits": {"$unordered": ["stake-1"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.links_to('stakes:shop', origin=wikilink)"},
+      "expect": {"result": {"hits": {"$unordered": [], "$by": "id"}, "total": 0}}
+    },
+    {
+      "op": "index.links",
+      "params": {"kb": "stakes", "id": "mill", "direction": "out"},
+      "expect": {"result": {"out": {"$unordered": ["shop-2"], "$by": "id"}}}
+    },
+    {
+      "op": "index.links",
+      "params": {"kb": "stakes", "id": "mill", "direction": "out", "origin": "all"},
+      "expect": {"result": {"out": {"$unordered": ["shop-2", "shop"], "$by": "id"}}}
+    }
+  ]
+}

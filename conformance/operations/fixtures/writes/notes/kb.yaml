@@ -1,0 +1,15 @@
+name: notes
+kb_type: generic
+description: Entries that vectors edit. Each vector brings its own.
+types:
+  note:
+    fields:
+      summary: {type: text}
+      stage: {type: select, options: [draft, review, final]}
+      owner: {type: text}
+      when: {type: date}
+      count: {type: number}
+  task:
+    fields:
+      status: {type: select, options: [open, claimed, done]}
+      assignee: {type: text}

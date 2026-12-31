@@ -652,7 +652,26 @@ class ConnectionMixin:
             create_vec_table(self._raw_conn)
         self._run_migrations()
         self._repair_schema()
+        self._create_protocol_tables()
         self._create_plugin_tables()
+
+    def _create_protocol_tables(self) -> None:
+        """The protocol tables (ADR-0056): derived, so made or remade here and
+        never migrated. A new layout empties the stamps, and each KB's next
+        sync derives its rows again (``IndexManager._protocol_stale_paths``)."""
+        from ..protocols import tables
+
+        def execute(sql: str) -> list[Any]:
+            return list(self._raw_conn.execute(sql).fetchall())
+
+        try:
+            execute("CREATE VIRTUAL TABLE temp.proto_rtree_probe USING rtree(id, a, b)")
+            execute("DROP TABLE temp.proto_rtree_probe")
+            rtree = True
+        except sqlite3.Error:  # this build has no R-tree: a scan answers instead
+            rtree = False
+        tables.ensure(execute, "sqlite", rtree=rtree)
+        self._raw_conn.commit()
 
     def _run_migrations(self):
         """Run any pending database migrations using legacy MigrationManager.

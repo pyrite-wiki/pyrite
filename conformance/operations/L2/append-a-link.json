@@ -1,0 +1,72 @@
+{
+  "why": "A link written by hand in an older spelling stays as it was; the new one follows it, its two keys in either order (docs/how-pyrite-edits-your-files.md).",
+  "fixture": "writes",
+  "files": {
+    "notes/append-a-link.md": [
+      "---\n",
+      "id: append-a-link\n",
+      "type: note\n",
+      "title: Legacy links\n",
+      "links:\n",
+      "- to: bystander          # legacy spelling, hand written\n",
+      "  type: related\n",
+      "  since: 2020\n",
+      "---\n",
+      "\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "append-a-link",
+        "ops": [
+          {
+            "op": "append",
+            "field": "links",
+            "value": {"target": "bystander", "relation": "supports"}
+          }
+        ]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "append-a-link"}}},
+      "after": {
+        "notes/append-a-link.md": {
+          "$any_of": [
+            [
+              "---\n",
+              "id: append-a-link\n",
+              "type: note\n",
+              "title: Legacy links\n",
+              "links:\n",
+              "- to: bystander          # legacy spelling, hand written\n",
+              "  type: related\n",
+              "  since: 2020\n",
+              "- target: bystander\n",
+              "  relation: supports\n",
+              "---\n",
+              "\n",
+              "Text.\n"
+            ],
+            [
+              "---\n",
+              "id: append-a-link\n",
+              "type: note\n",
+              "title: Legacy links\n",
+              "links:\n",
+              "- to: bystander          # legacy spelling, hand written\n",
+              "  type: related\n",
+              "  since: 2020\n",
+              "- relation: supports\n",
+              "  target: bystander\n",
+              "---\n",
+              "\n",
+              "Text.\n"
+            ]
+          ]
+        }
+      }
+    }
+  ]
+}

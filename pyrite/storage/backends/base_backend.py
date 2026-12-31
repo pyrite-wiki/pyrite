@@ -20,7 +20,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import CursorResult, Table, func, null
 from sqlalchemy.exc import OperationalError
@@ -28,12 +28,17 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from ...exceptions import StorageError
+from ...protocols.tables import link_source
 from ...schema.meta_ledger import verified_column
 from ...utils.json_utils import SafeEncoder as _SafeEncoder
 from ...utils.metadata import parse_metadata as decode_metadata
 from ..errors import storage_error_from
 from ..models import Block, EdgeEndpoint, Entry, EntryRef, EntryTag, Link, Source, Tag
 from .protocol import DEFAULT_MIN_SIMILARITY, EmbeddedRowIds
+from .protocol_ops import ProtocolOps
+
+if TYPE_CHECKING:
+    from ...protocols.query import ProtocolQuery
 
 
 def kb_names_clause(
@@ -398,12 +403,29 @@ def shape_entry_rows(rows: Iterable[Any], session: Any) -> list[dict[str, Any]]:
     return [shape_entry_row(dict(row), declared) for row in rows]
 
 
-class BaseBackend(ABC):
+def _links_of(origin: str) -> tuple[str, Callable[[str | None], str], str]:
+    """For a link read: its table; the extra condition of a scoped caller, who
+    must read the KB whose file asserts an edge; and the column that tells one
+    origin from another. ``wikilink`` is today's read, unchanged."""
+    table = link_source(origin)
+    if origin == "wikilink":
+        return table, lambda scope: "", ""
+
+    def said(scope: str | None) -> str:
+        return " AND " + re.sub(r"^\S+ IN", "l.asserted_in IN", scope) if scope else ""
+
+    return table, said, ", l.origin"
+
+
+class BaseBackend(ProtocolOps, ABC):
     """Shared ORM and raw-SQL logic for search backends."""
 
     _session: Session
 
+    #: What a surface offers to sort by.
     _SORT_COLUMNS = {"title", "updated_at", "created_at", "entry_type"}
+    #: What the engine interface may ask for as well.
+    _ENGINE_SORTS = {"date", "importance", "id"}
 
     # =====================================================================
     # Raw SQL helpers — subclasses must provide these
@@ -445,7 +467,7 @@ class BaseBackend(ABC):
         entry_id: Any = entry_data.get("id")
         kb_name: Any = entry_data.get("kb_name")
         try:
-            self._upsert_entry_main(entry_id, kb_name, entry_data)
+            new = self._upsert_entry_main(entry_id, kb_name, entry_data)
             self._sync_tags(entry_id, kb_name, entry_data.get("tags", []))
             self._sync_sources(entry_id, kb_name, entry_data.get("sources", []))
             if entry_data.get("_kb_root"):
@@ -475,6 +497,9 @@ class BaseBackend(ABC):
                 self._sync_blocks(entry_id, kb_name, entry_data)
             if entry_data.get("_kb_root") or "_edge_endpoints" in entry_data:
                 self._sync_edge_endpoints(entry_id, kb_name, entry_data)
+            if entry_data.get("_kb_root") or "_protocol_rows" in entry_data:
+                rows = entry_data.get("_protocol_rows") or {}
+                self._sync_protocol_rows(entry_id, kb_name, rows, new=new)
             self._session.commit()
         except Exception as exc:
             self._session.rollback()
@@ -492,7 +517,8 @@ class BaseBackend(ABC):
                 ) from exc
             raise
 
-    def _upsert_entry_main(self, entry_id: str, kb_name: str, entry_data: dict[str, Any]) -> None:
+    def _upsert_entry_main(self, entry_id: str, kb_name: str, entry_data: dict[str, Any]) -> bool:
+        """Write the entry's own row. True when there was none."""
         metadata = entry_data.get("metadata", {})
         metadata_json = json.dumps(metadata, cls=_SafeEncoder) if metadata is not None else "{}"
         # `aliases` has its own column (#1001, decision 5): a read spells a
@@ -569,6 +595,7 @@ class BaseBackend(ABC):
             # The table-level UPDATE bypassed the session's cached Entry.
             self._session.expire(existing)
         self._session.flush()
+        return existing is None
 
     def _insert_or_reread(self, row: dict[str, Any], key: tuple[str, str]) -> Entry | None:
         """Insert ``row``; None if it was inserted, else the row to update.
@@ -1051,6 +1078,7 @@ class BaseBackend(ABC):
         include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         from sqlalchemy import func as sa_func
 
@@ -1078,9 +1106,11 @@ class BaseBackend(ABC):
             query = query.filter(effective_status.status_orm(keys) == status)
         if min_importance is not None:
             query = query.filter(Entry.importance >= min_importance)
+        query = self._with_protocols(query, where, kb_name, kb_names)
         query = query.distinct()
 
-        col = sort_by if sort_by in self._SORT_COLUMNS else "updated_at"
+        known = sort_by in self._SORT_COLUMNS or sort_by in self._ENGINE_SORTS
+        col = sort_by if known else "updated_at"
         sort_col = getattr(Entry, col)
         if sort_order.lower() == "asc":
             query = query.order_by(sort_col.asc())
@@ -1114,6 +1144,7 @@ class BaseBackend(ABC):
         include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
+        where: ProtocolQuery | None = None,
     ) -> int:
         from sqlalchemy import func
 
@@ -1146,7 +1177,22 @@ class BaseBackend(ABC):
             query = query.filter(effective_status.status_orm(keys) == status)
         if min_importance is not None:
             query = query.filter(Entry.importance >= min_importance)
-        return query.distinct().count()
+        query = self._with_protocols(query, where, kb_name, kb_names)
+        return int(query.distinct().count())
+
+    def _with_protocols(
+        self,
+        query: Any,
+        where: ProtocolQuery | None,
+        kb_name: str | None,
+        kb_names: set[str] | list[str] | None,
+    ) -> Any:
+        sql, params = self.protocol_condition(where, kb_name, kb_names, alias="entry")
+        if not sql:
+            return query
+        from sqlalchemy import text
+
+        return query.filter(text(sql.removeprefix(" AND ")).bindparams(**params))
 
     def get_distinct_types(
         self,
@@ -1299,6 +1345,7 @@ class BaseBackend(ABC):
         offset: int = 0,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Entries linking TO this one.
 
@@ -1320,11 +1367,12 @@ class BaseBackend(ABC):
         drops a source the caller cannot read -- the same answer as a source
         that does not exist, which never has a row here (P-R4, P-R5).
         """
-        sql = """
+        links, said, tells = _links_of(link_origin)
+        sql = f"""
             SELECT e.id, e.kb_name, e.title, e.entry_type,
                    l.inverse_relation as relation, l.relation as forward_relation,
-                   l.target_prefix as prefix, l.note
-            FROM link l
+                   l.target_prefix as prefix, l.note{tells}
+            FROM {links} l
             JOIN entry e ON l.source_id = e.id AND l.source_kb = e.kb_name
             WHERE l.target_id = :entry_id AND l.target_kb = :kb_name
               AND COALESCE(l.target_resolved, 1) = 1
@@ -1332,7 +1380,7 @@ class BaseBackend(ABC):
         params: dict[str, Any] = {"entry_id": entry_id, "kb_name": kb_name}
         scope = kb_names_clause("e.kb_name", readable_kbs, params)
         if scope:
-            sql += f" AND {scope}"
+            sql += f" AND {scope}" + said(scope)
         if limit > 0:
             sql += " LIMIT :limit OFFSET :offset"
             params["limit"] = limit
@@ -1343,7 +1391,12 @@ class BaseBackend(ABC):
         ]
 
     def get_outlinks(
-        self, entry_id: str, kb_name: str, *, readable_kbs: set[str] | None
+        self,
+        entry_id: str,
+        kb_name: str,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Entries this one links TO.
 
@@ -1360,15 +1413,16 @@ class BaseBackend(ABC):
         """
         params: dict[str, Any] = {"entry_id": entry_id, "kb_name": kb_name}
         scope = kb_names_clause("e.kb_name", readable_kbs, params)
+        links, said, tells = _links_of(link_origin)
         rows = self._exec(
             f"""
             SELECT l.target_id as id, l.target_kb as kb_name,
-                   e.title, e.entry_type, l.relation, l.target_prefix as prefix, l.note
-            FROM link l
+                   e.title, e.entry_type, l.relation, l.target_prefix as prefix, l.note{tells}
+            FROM {links} l
             LEFT JOIN entry e ON l.target_id = e.id AND l.target_kb = e.kb_name
                 AND COALESCE(l.target_resolved, 1) = 1
                 {f"AND {scope}" if scope else ""}
-            WHERE l.source_id = :entry_id AND l.source_kb = :kb_name
+            WHERE l.source_id = :entry_id AND l.source_kb = :kb_name{said(scope)}
             """,
             params,
         )
@@ -1411,6 +1465,7 @@ class BaseBackend(ABC):
         limit: int = 500,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> dict[str, Any]:
         """Nodes and edges around ``center``, or across the index without one.
 
@@ -1427,6 +1482,7 @@ class BaseBackend(ABC):
         center_clause = kb_names_clause("kb_name", readable_kbs, scope)
         entry_clause = kb_names_clause("e.kb_name", readable_kbs, scope)
         source_clause = kb_names_clause("l.source_kb", readable_kbs, scope)
+        links, said, _ = _links_of(link_origin)
         nodes: dict[tuple[str, str], dict[str, Any]] = {}
         edges: list[dict[str, Any]] = []
         edge_set: set[tuple[str, str, str, str]] = set()
@@ -1488,12 +1544,13 @@ class BaseBackend(ABC):
                     out_rows = self._exec(
                         f"""SELECT l.target_id, l.target_kb, l.relation,
                                   e.title, e.entry_type
-                           FROM link l
+                           FROM {links} l
                            LEFT JOIN entry e ON l.target_id = e.id AND l.target_kb = e.kb_name
                                AND COALESCE(l.target_resolved, 1) = 1
                                {f"AND {entry_clause}" if entry_clause else ""}
                            WHERE l.source_id = :eid AND l.source_kb = :ekb
-                               {f"AND {source_clause}" if source_clause else ""}""",
+                               {f"AND {source_clause}" if source_clause else ""}
+                               {said(source_clause)}""",
                         {"eid": eid, "ekb": ekb, **scope},
                     )
                     for r in out_rows:
@@ -1510,11 +1567,12 @@ class BaseBackend(ABC):
                     in_rows = self._exec(
                         f"""SELECT l.source_id, l.source_kb, l.relation,
                                   e.title, e.entry_type
-                           FROM link l
+                           FROM {links} l
                            JOIN entry e ON l.source_id = e.id AND l.source_kb = e.kb_name
                            WHERE l.target_id = :eid AND l.target_kb = :ekb
                                AND COALESCE(l.target_resolved, 1) = 1
-                               {f"AND {entry_clause}" if entry_clause else ""}""",
+                               {f"AND {entry_clause}" if entry_clause else ""}
+                               {said(entry_clause)}""",
                         {"eid": eid, "ekb": ekb, **scope},
                     )
                     for r in in_rows:
@@ -1542,12 +1600,12 @@ class BaseBackend(ABC):
             sql = f"""
                 SELECT e.id, e.kb_name, e.title, e.entry_type
                 FROM entry e
-                WHERE (EXISTS (SELECT 1 FROM link l
-                               WHERE l.source_id = e.id AND l.source_kb = e.kb_name)
-                   OR EXISTS (SELECT 1 FROM link l
+                WHERE (EXISTS (SELECT 1 FROM {links} l
+                               WHERE l.source_id = e.id AND l.source_kb = e.kb_name{said(inbound)})
+                   OR EXISTS (SELECT 1 FROM {links} l
                               WHERE l.target_id = e.id AND l.target_kb = e.kb_name
                                 AND COALESCE(l.target_resolved, 1) = 1
-                                {f"AND {inbound}" if inbound else ""}))
+                                {f"AND {inbound}" if inbound else ""}{said(inbound)}))
                   {f"AND {entry_scope}" if entry_scope else ""}
             """
             if kb_name:
@@ -1561,9 +1619,12 @@ class BaseBackend(ABC):
             for r in self._exec(sql, params):
                 nodes[(r["id"], r["kb_name"])] = r
             if nodes:
+                seen: dict[str, Any] = {}
+                asserted = said(kb_names_clause("l.source_kb", readable_kbs, seen))
                 link_rows = self._exec(
-                    "SELECT source_id, source_kb, target_id, target_kb, relation FROM link"
-                    " WHERE COALESCE(target_resolved, 1) = 1"
+                    "SELECT source_id, source_kb, target_id, target_kb, relation "
+                    f"FROM {links} l WHERE COALESCE(target_resolved, 1) = 1{asserted}",
+                    seen if asserted else {},
                 )
                 for r in link_rows:
                     src = (r["source_id"], r["source_kb"])
@@ -1594,7 +1655,11 @@ class BaseBackend(ABC):
         return self._exec(sql, params)
 
     def get_orphans(
-        self, kb_name: str | None = None, *, readable_kbs: set[str] | None
+        self,
+        kb_name: str | None = None,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Entries with no links in either direction.
 
@@ -1604,16 +1669,17 @@ class BaseBackend(ABC):
         """
         params: dict[str, Any] = {}
         inbound = kb_names_clause("source_kb", readable_kbs, params)
+        links, said, _ = _links_of(link_origin)
         sql = f"""
             SELECT e.id, e.kb_name, e.title, e.entry_type
             FROM entry e
             WHERE e.id NOT IN (
-                SELECT source_id FROM link WHERE source_kb = e.kb_name
+                SELECT source_id FROM {links} l WHERE source_kb = e.kb_name{said(inbound)}
             )
             AND e.id NOT IN (
-                SELECT target_id FROM link WHERE target_kb = e.kb_name
+                SELECT target_id FROM {links} l WHERE target_kb = e.kb_name
                 AND COALESCE(target_resolved, 1) = 1
-                {f"AND {inbound}" if inbound else ""}
+                {f"AND {inbound}" if inbound else ""}{said(inbound)}
             )
         """
         if kb_name:

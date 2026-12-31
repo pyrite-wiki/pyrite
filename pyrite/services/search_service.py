@@ -14,6 +14,7 @@ import shlex
 import sqlite3
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
@@ -32,6 +33,7 @@ from ..utils.kb_files import entries_for_caller
 from .importance_reading import attach_importance_warnings
 
 if TYPE_CHECKING:
+    from ..protocols.query import ProtocolQuery
     from ..storage.database import PyriteDB
 
 logger = logging.getLogger(__name__)
@@ -557,10 +559,42 @@ class SearchService:
         lock). Not logged here: each surface logs it once, with a traceback
         (REST's central handler, MCP's dispatcher), and the CLI prints it.
         """
+        return self._classified(caller_query, kwargs.get("query"), lambda: self.db.search(**kwargs))
+
+    def aggregate(self, clauses: ProtocolQuery, text: str, **filters: Any) -> dict[str, Any]:
+        """``clauses.agg`` over the entries a keyword search for ``text`` lists:
+        those with every word or, as a search does, those with any when none has."""
+
+        def over(words: str, asked: ProtocolQuery) -> dict[str, Any]:
+            answer: dict[str, Any] = self._classified(
+                text, words, lambda: self.db.backend.aggregate(asked, text=words, **filters)
+            )
+            return answer
+
+        words = self.sanitize_fts_query(text)
+        relaxed = self._relax_to_or(text)
+        if relaxed:
+            from ..protocols.where import aggregate
+
+            count = replace(clauses, agg=aggregate("count(*)"), notes=[])
+            if not any(group["count"] for group in over(words, count)["groups"]):
+                words = relaxed
+                clauses.notes.append("No entry has every word, so this is over those with any")
+        return over(words, clauses)
+
+    def _classified(self, caller_query: str | None, sent: Any, run: Callable[[], Any]) -> Any:
+        """``run()``, its database faults as this project's errors."""
+        from sqlalchemy.exc import DBAPIError  # not for `pyrite --help` to load
+
         try:
-            return self.db.search(**kwargs)
-        except sqlite3.DatabaseError as e:
-            query = str(kwargs.get("query") or "")
+            return run()
+        except (sqlite3.DatabaseError, DBAPIError) as raised:
+            e: Exception = raised
+            if isinstance(raised, DBAPIError):
+                if not isinstance(raised.orig, sqlite3.DatabaseError):
+                    raise
+                e = raised.orig
+            query = str(sent or "")
             if not _looks_like_query_syntax_error(str(e), query):
                 raise storage_error_from(e) from e
             # Named only from the caller's own query: a token of an expanded
@@ -585,7 +619,7 @@ class SearchService:
             ) from e
 
     @staticmethod
-    def _offending_token(query: str, error: sqlite3.OperationalError) -> str | None:
+    def _offending_token(query: str, error: Exception) -> str | None:
         """Name the query token SQLite read as a column reference, or ``None``.
 
         SQLite reports the *fragment* it kept after splitting a token on one of
@@ -685,6 +719,7 @@ class SearchService:
         semantic_query: str | None = None,
         non_empty: bool = False,
         caller_wrote_query: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         """
         Search across entries.
@@ -937,6 +972,7 @@ class SearchService:
                         status=status,
                         include_archived=include_archived,
                         non_empty=non_empty,
+                        where=where,
                     ),
                     warnings=warnings,
                     trace=skip,
@@ -971,6 +1007,7 @@ class SearchService:
                     kb_names=kb_names,
                     signal=signal,
                     non_empty=non_empty,
+                    where=where,
                     caller_query=query if caller_wrote_query else None,
                 )
                 results = self._restrict(results, kb_names, limit)
@@ -998,6 +1035,7 @@ class SearchService:
                         state=state,
                         status=status,
                         non_empty=non_empty,
+                        where=where,
                     )
 
                 def _hits(q: str, page: list[dict[str, Any]] | None = None) -> bool:
@@ -1148,6 +1186,9 @@ class SearchService:
             response["keyword_match"] = signal["keyword_match"]
         if not results and legs_run == ["keyword"] and not kwargs.get("tags"):
             self._add_tag_hint(response, query, kwargs, listing)
+        if (where := kwargs.get("where")) is not None:
+            # What a graph clause's walk left out, known once it has run.
+            warnings += [note for note in where.notes if note not in warnings]
         if warnings:
             response["warnings"] = warnings
         return response
@@ -1485,6 +1526,7 @@ class SearchService:
         status: str | None = None,
         include_archived: bool = False,
         non_empty: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> dict[str, Any]:
         """The one filter set every leg receives (#56).
 
@@ -1504,6 +1546,7 @@ class SearchService:
             "status": status,
             "include_archived": include_archived,
             "non_empty": non_empty,
+            "where": where,
         }
 
     def _index_has_entries(
@@ -1566,6 +1609,7 @@ class SearchService:
         kb_names: set[str] | list[str] | None = None,
         signal: dict[str, Any] | None = None,
         non_empty: bool = False,
+        where: ProtocolQuery | None = None,
         caller_query: str | None = None,
     ) -> list[dict[str, Any]]:
         """
@@ -1604,6 +1648,7 @@ class SearchService:
                 status=status,
                 include_archived=include_archived,
                 non_empty=non_empty,
+                where=where,
             )
 
         keyword_results = _keyword(kw_query, fetch_size)
@@ -1634,6 +1679,7 @@ class SearchService:
                 status=status,
                 include_archived=include_archived,
                 non_empty=non_empty,
+                where=where,
             ),
             warnings=warnings,
             keyword_leg_ran=True,

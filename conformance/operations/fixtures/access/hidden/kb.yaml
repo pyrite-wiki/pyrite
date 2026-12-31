@@ -1,0 +1,33 @@
+name: hidden
+kb_type: generic
+types:
+  payment:
+    protocols: [quantifiable]
+    fields:
+      amount: {type: number}
+      currency: {type: text}
+    slots:
+      quantifiable: {value: amount, unit: currency}
+  firm:
+    protocols: [identifiable]
+    fields:
+      ein: {type: text}
+    slots:
+      identifiable: {identifiers: {ein: ein}}
+  task:
+    fields:
+      status: {type: text}
+      assignee: {type: text}
+  site:
+    protocols: [locatable]
+    fields:
+      at: {type: text}
+    slots:
+      locatable: {point: at}
+  stake:
+    protocols: [connective]
+    fields:
+      owner: {type: object-ref}
+      owned: {type: object-ref}
+    slots:
+      connective: {from: owner, to: owned, relation: {const: feeds}}

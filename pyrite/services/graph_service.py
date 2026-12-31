@@ -9,6 +9,11 @@ from typing import Any
 from ..storage.database import PyriteDB
 
 
+def _origin(link_origin: str) -> dict[str, str]:
+    """Named only when it is not the default: written links are what a link read is."""
+    return {} if link_origin == "wikilink" else {"link_origin": link_origin}
+
+
 class GraphService:
     """Service for graph and link operations."""
 
@@ -25,6 +30,7 @@ class GraphService:
         limit: int = 500,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> dict[str, Any]:
         """Get graph data for visualization, bounded by the caller's readable set."""
         return self.db.get_graph_data(
@@ -35,6 +41,7 @@ class GraphService:
             depth=depth,
             limit=limit,
             readable_kbs=readable_kbs,
+            **_origin(link_origin),
         )
 
     def get_refs_to(self, entry_id: str, kb_name: str) -> list[dict[str, Any]]:
@@ -53,17 +60,30 @@ class GraphService:
         offset: int = 0,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Get entries that link TO this entry, from KBs the caller can read."""
         return self.db.get_backlinks(
-            entry_id, kb_name, limit=limit, offset=offset, readable_kbs=readable_kbs
+            entry_id,
+            kb_name,
+            limit=limit,
+            offset=offset,
+            readable_kbs=readable_kbs,
+            **_origin(link_origin),
         )
 
     def get_outlinks(
-        self, entry_id: str, kb_name: str, *, readable_kbs: set[str] | None
+        self,
+        entry_id: str,
+        kb_name: str,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Get entries that this entry links TO; an unreadable target reads as missing."""
-        return self.db.get_outlinks(entry_id, kb_name, readable_kbs=readable_kbs)
+        return self.db.get_outlinks(
+            entry_id, kb_name, readable_kbs=readable_kbs, **_origin(link_origin)
+        )
 
     def get_edge_endpoints(self, entry_id: str, kb_name: str) -> list[dict[str, Any]]:
         """Get endpoints of an edge-type entry."""

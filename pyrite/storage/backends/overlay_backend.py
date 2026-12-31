@@ -10,10 +10,15 @@ own pending edits overlaid on the shared main index.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from ...protocols.compile import Context, merge_groups
+from ...protocols.graph import Key
+from ...protocols.query import ProtocolQuery
+from ...protocols.relations import Relation, both_ways
 from .protocol import DEFAULT_MIN_SIMILARITY, EmbeddedRowIds, SearchBackend, SemanticRows
 
 #: Rows requested per call when the merge pages through a half's results.
@@ -178,6 +183,147 @@ class OverlaySearchBackend:
     def _diff_row_count(self) -> int:
         return self._diff.count_entries(include_archived=True)
 
+    # ── protocol queries: resolved over both halves, then asked of each ──
+
+    @property
+    def _diff_backend(self) -> Any:
+        """The diff's own backend: it is handed in as a ``PyriteDB`` or as one."""
+        return getattr(self._diff, "backend", self._diff)
+
+    def _overridden(self) -> set[Key]:
+        """The entries main does not answer for: changed or deleted here."""
+        rows = self._diff_backend._exec("SELECT id, kb_name FROM entry")
+        return self._tombstones() | {(r["id"], r["kb_name"]) for r in rows}
+
+    def _still_mains(
+        self, main: list[dict[str, Any]], diff: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """``main`` without the rows the change set answers for otherwise: an
+        entry it deleted, or edited so that it no longer matches. The edited
+        entries that still match stay, for the merge to replace in place."""
+        gone = self._overridden() - {(r["id"], r["kb_name"]) for r in diff}
+        return self._without_tombstoned(main, tombstones=gone)
+
+    def _protocol_halves(
+        self,
+        where: ProtocolQuery | None,
+        kb_name: str | None,
+        kb_names: set[str] | list[str] | None,
+    ) -> tuple[ProtocolQuery | None, ProtocolQuery | None]:
+        """``where`` for main and for the diff.
+
+        A clause about a second entry (a walk, a dependency, a shared
+        identifier) is answered over both halves first; the rest is about an
+        entry's own rows, which are all in the half that holds the entry.
+        """
+        if where is None:
+            return None, None
+        from .protocol_ops import scope
+
+        main: Any = self._main
+        resolved, notes = where.resolve(
+            self,
+            dialect=main.protocol_dialect,
+            kbs=scope(kb_name, kb_names),
+            done_keys=lambda: self._done_keys(scope(kb_name, kb_names)),
+            split=True,
+        )
+        where.notes.extend(n for n in notes if n not in where.notes)
+        return (
+            resolved.without(
+                self._overridden(), dialect=main.protocol_dialect, rtree=main.protocol_rtree
+            ),
+            resolved.without(set(), dialect="sqlite", rtree=self._diff_backend.protocol_rtree),
+        )
+
+    def _done_keys(self, kbs: list[str] | None) -> list[str]:
+        """Tasks their children finished, each half read as it stands, as
+        ``status=`` is today: a task whose children are split between the
+        halves keeps its file's status."""
+        from .. import effective_status
+
+        main: Any = self._main
+        return sorted(
+            {
+                key
+                for half in (main, self._diff_backend)
+                for key in effective_status.derived_done_keys(half._session, None, kbs)
+            }
+        )
+
+    def protocol_step(self, keys: Any, **kwargs: Any) -> set[Key]:
+        main: Any = self._main
+        mine: set[Key] = main.protocol_step(keys, **kwargs, exclude=self._overridden())
+        theirs: set[Key] = self._diff_backend.protocol_step(keys, **kwargs)
+        return mine | theirs
+
+    def protocol_keys(self, entry_id: str, kbs: list[str] | None) -> set[Key]:
+        main: Any = self._main
+        kept: set[Key] = main.protocol_keys(entry_id, kbs) - self._tombstones()
+        theirs: set[Key] = self._diff_backend.protocol_keys(entry_id, kbs)
+        return kept | theirs
+
+    def protocol_identifiers(self, keys: Any) -> set[tuple[str, str]]:
+        main: Any = self._main
+        kept = set(keys) - self._overridden()
+        mine: set[tuple[str, str]] = main.protocol_identifiers(kept)
+        theirs: set[tuple[str, str]] = self._diff_backend.protocol_identifiers(keys)
+        return mine | theirs
+
+    def protocol_reports(self, protocols: Any, kbs: list[str] | None) -> Counter[Any]:
+        main: Any = self._main
+        mine: Counter[Any] = main.protocol_reports(protocols, kbs, exclude=self._overridden())
+        theirs: Counter[Any] = self._diff_backend.protocol_reports(protocols, kbs)
+        return mine + theirs
+
+    def protocol_stamp(self, kb_name: str) -> dict[str, str]:
+        main: Any = self._main
+        return {**self._diff_backend.protocol_stamp(kb_name), **main.protocol_stamp(kb_name)}
+
+    def set_protocol_stamp(self, kb_name: str, bindings: dict[str, str]) -> None:
+        self._diff_backend.set_protocol_stamp(kb_name, bindings)
+
+    def stamp_first(self, kb_name: str, entry_type: str, binding: str) -> None:
+        main: Any = self._main
+        if entry_type not in main.protocol_stamp(kb_name) and not main.protocol_held(
+            kb_name, entry_type
+        ):
+            self._diff_backend.stamp_first(kb_name, entry_type, binding)
+
+    def protocol_kb_names(self) -> set[str]:
+        main: Any = self._main
+        mine: set[str] = main.protocol_kb_names()
+        theirs: set[str] = self._diff_backend.protocol_kb_names()
+        return mine | theirs
+
+    def protocol_waiting(self, relations: list[Relation], context: Context) -> set[Key]:
+        """Dependencies and statuses can be in different halves, so the join is
+        made here: the dag edges of both, against the unsettled of both."""
+        names, backs = both_ways(relations)
+        dead = self._overridden()
+        done = set(context.done_keys)
+        unsettled: set[Key] = set()
+        edges: set[tuple[Key, Key]] = set()
+        halves: list[tuple[Any, set[Key]]] = [(self._main, dead), (self._diff_backend, set())]
+        for half, gone in halves:
+            for row in half.protocol_unsettled(context.kbs):
+                if row not in gone and f"{row[1]}\x1f{row[0]}" not in done:
+                    unsettled.add(row)
+            for owner, source, target, relation in half.protocol_edges(
+                [*names, *backs], context.kbs
+            ):
+                if owner not in gone:
+                    edges.add((source, target) if relation in names else (target, source))
+        return {a for a, b in edges if b in unsettled}
+
+    def aggregate(self, query: ProtocolQuery, **filters: Any) -> dict[str, Any]:
+        halves = self._protocol_halves(query, filters.get("kb_name"), filters.get("kb_names"))
+        main, diff = (
+            half.aggregate_rows(one, limit=None, **filters)  # type: ignore[union-attr]
+            for half, one in zip((self._main, self._diff_backend), halves, strict=True)
+        )
+        return merge_groups([main[0], diff[0]], main[1])
+
     # ── entry CRUD reads → merge ────────────────────────────────────
 
     def get_entry(self, entry_id: str, kb_name: str) -> dict[str, Any] | None:
@@ -262,12 +408,14 @@ class OverlaySearchBackend:
         include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
+        wheres = self._protocol_halves(where, kb_name, kb_names)
         # The merge needs every row of both halves before it can order and
         # slice, so page through them (#2150).
         main_results, diff_results = (
             self._all_pages(
-                lambda page, at, half=half: half.list_entries(
+                lambda page, at, half=half, where=where: half.list_entries(
                     kb_name=kb_name,
                     kb_names=kb_names,
                     entry_type=entry_type,
@@ -279,11 +427,12 @@ class OverlaySearchBackend:
                     include_archived=include_archived,
                     status=status,
                     min_importance=min_importance,
+                    where=where,
                 )
             )
-            for half in (self._main, self._diff)
+            for half, where in zip((self._main, self._diff), wheres, strict=True)
         )
-        main_results = self._without_tombstoned(main_results)
+        main_results = self._still_mains(main_results, diff_results)
         merged = self._merge_entry_lists(main_results, diff_results, sort_by, sort_order)
         return merged[offset : offset + limit] if limit else merged
 
@@ -296,6 +445,7 @@ class OverlaySearchBackend:
         include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
+        where: ProtocolQuery | None = None,
     ) -> int:
         # One definition of the set: whatever list_entries would return, so
         # the count cannot drift from it under any filter (#2150).
@@ -309,6 +459,7 @@ class OverlaySearchBackend:
                 include_archived=include_archived,
                 status=status,
                 min_importance=min_importance,
+                where=where,
             )
         )
 
@@ -348,10 +499,12 @@ class OverlaySearchBackend:
         state: str | None = None,
         status: str | None = None,
         non_empty: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
+        wheres = self._protocol_halves(where, kb_name, kb_names)
         main_results, diff_results = (
             self._all_pages(
-                lambda page, at, half=half: half.search(
+                lambda page, at, half=half, where=where: half.search(
                     query,
                     kb_name=kb_name,
                     kb_names=kb_names,
@@ -369,11 +522,12 @@ class OverlaySearchBackend:
                     state=state,
                     status=status,
                     non_empty=non_empty,
+                    where=where,
                 )
             )
-            for half in (self._main, self._diff)
+            for half, where in zip((self._main, self._diff), wheres, strict=True)
         )
-        main_results = self._without_tombstoned(main_results)
+        main_results = self._still_mains(main_results, diff_results)
         merged = self._merge_entry_lists(main_results, diff_results)
         return merged[offset : offset + limit] if limit else merged
 
@@ -456,11 +610,17 @@ class OverlaySearchBackend:
         offset: int = 0,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         main, diff = (
             self._all_pages(
                 lambda page, at, half=half: half.get_backlinks(
-                    entry_id, kb_name, limit=page, offset=at, readable_kbs=readable_kbs
+                    entry_id,
+                    kb_name,
+                    limit=page,
+                    offset=at,
+                    readable_kbs=readable_kbs,
+                    link_origin=link_origin,
                 ),
                 key_fields=("id", "kb_name", "forward_relation", "prefix"),
             )
@@ -479,10 +639,19 @@ class OverlaySearchBackend:
         return merged
 
     def get_outlinks(
-        self, entry_id: str, kb_name: str, *, readable_kbs: set[str] | None
+        self,
+        entry_id: str,
+        kb_name: str,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
-        main = self._main.get_outlinks(entry_id, kb_name, readable_kbs=readable_kbs)
-        diff = self._diff.get_outlinks(entry_id, kb_name, readable_kbs=readable_kbs)
+        main = self._main.get_outlinks(
+            entry_id, kb_name, readable_kbs=readable_kbs, link_origin=link_origin
+        )
+        diff = self._diff.get_outlinks(
+            entry_id, kb_name, readable_kbs=readable_kbs, link_origin=link_origin
+        )
         merged = self._merge_entry_lists(
             main, diff, key_fields=("id", "kb_name", "relation", "prefix")
         )
@@ -560,6 +729,7 @@ class OverlaySearchBackend:
         limit: int = 500,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> dict[str, Any]:
         # For V1, graph comes from main only — diff entries are few
         # and merging graph BFS is complex. User's new entries won't
@@ -572,6 +742,7 @@ class OverlaySearchBackend:
             depth=depth,
             limit=limit,
             readable_kbs=readable_kbs,
+            link_origin=link_origin,
         )
 
     def get_most_linked(self, kb_name: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
@@ -580,9 +751,15 @@ class OverlaySearchBackend:
         return self._without_tombstoned(rows)[:limit]
 
     def get_orphans(
-        self, kb_name: str | None = None, *, readable_kbs: set[str] | None
+        self,
+        kb_name: str | None = None,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
-        return self._without_tombstoned(self._main.get_orphans(kb_name, readable_kbs=readable_kbs))
+        return self._without_tombstoned(
+            self._main.get_orphans(kb_name, readable_kbs=readable_kbs, link_origin=link_origin)
+        )
 
     # ── tags → merge ────────────────────────────────────────────────
 
@@ -673,6 +850,7 @@ class OverlaySearchBackend:
         include_archived: bool = False,
         kb_names: set[str] | list[str] | None = None,
         non_empty: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         # For V1, semantic search from main only. Filters pass straight through
         # so the overlay honours them exactly as main does (#56). Main is asked
@@ -694,6 +872,7 @@ class OverlaySearchBackend:
             status=status,
             include_archived=include_archived,
             non_empty=non_empty,
+            where=self._protocol_halves(where, kb_name, kb_names)[0],
         )
         kept = self._without_tombstoned(results)
         rows = SemanticRows(kept[:limit] if limit else kept)
@@ -851,7 +1030,15 @@ class OverlaySearchBackend:
         # Re-sort if requested
         if sort_by:
             reverse = sort_order == "desc"
-            merged.sort(key=lambda e: e.get(sort_by, ""), reverse=reverse)
+            # A missing value sorts first going up and last going down, as in SQLite.
+            merged.sort(
+                key=lambda e: (
+                    (e.get(sort_by) is not None, e.get(sort_by) or 0)
+                    if sort_by == "importance"
+                    else (e.get(sort_by) is not None, e.get(sort_by) or "")
+                ),
+                reverse=reverse,
+            )
 
         return merged
 
@@ -932,15 +1119,28 @@ class WorktreeDB:
         offset: int = 0,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         return self._overlay.get_backlinks(
-            entry_id, kb_name, limit=limit, offset=offset, readable_kbs=readable_kbs
+            entry_id,
+            kb_name,
+            limit=limit,
+            offset=offset,
+            readable_kbs=readable_kbs,
+            link_origin=link_origin,
         )
 
     def get_outlinks(
-        self, entry_id: str, kb_name: str, *, readable_kbs: set[str] | None
+        self,
+        entry_id: str,
+        kb_name: str,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
-        return self._overlay.get_outlinks(entry_id, kb_name, readable_kbs=readable_kbs)
+        return self._overlay.get_outlinks(
+            entry_id, kb_name, readable_kbs=readable_kbs, link_origin=link_origin
+        )
 
     # Derived-row reads (refs, edge endpoints) merge the change set like
     # the entry reads do (#1733); they are defined here, not forwarded to
@@ -1182,6 +1382,6 @@ _WRITES_REFUSED = frozenset(
      "insert_new_repo", "add_workspace_repo", "delete_repo", "delete_repo_by_id", "remove_workspace_repo", "link_kb_to_repo",
      "set_repo_upstream", "update_repo_synced", "update_workspace_role", "transaction",
      "_init_connection", "_run_migrations", "_create_plugin_tables",
-     "_create_table_from_def", "_record_private_policy", "_prepare_schema",
+     "_create_protocol_tables", "_create_table_from_def", "_record_private_policy", "_prepare_schema",
      "_repair_schema", "_dispose_after_failed_open"}
 )  # fmt: skip

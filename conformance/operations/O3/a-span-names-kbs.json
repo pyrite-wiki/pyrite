@@ -1,0 +1,16 @@
+{
+  "why": "`kb` of a spanning operation is a name or a list of names; a number is a wrong request, not a crash.",
+  "fixture": "writes",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"kb": ["notes", "other"], "types": ["task"], "tags": ["nothing-has-this"]},
+      "expect": {"result": {"total": 0}}
+    },
+    {
+      "op": "index.query",
+      "params": {"kb": 5},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["kb"]}
+    }
+  ]
+}

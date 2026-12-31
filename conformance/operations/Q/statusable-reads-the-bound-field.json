@@ -1,0 +1,16 @@
+{
+  "why": "`stage` fills the status slot of one type and `status` that of another; one clause asks both.",
+  "fixture": "work",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "statusable.status = todo"},
+      "expect": {"result": {"hits": {"$unordered": ["survey", "print"], "$by": "id"}, "total": 2}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "statusable.status in (open, doing)"},
+      "expect": {"result": {"hits": {"$unordered": ["sweep", "draft"], "$by": "id"}, "total": 2}}
+    }
+  ]
+}

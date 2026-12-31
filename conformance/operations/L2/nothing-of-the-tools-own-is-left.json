@@ -1,0 +1,45 @@
+{
+  "why": "A write leaves no lock, no temporary file and no note of the tool's own in the KB, in `.kb/` either (ADR-0055 decisions 3.1 and 3.8).",
+  "fixture": "writes",
+  "files": {
+    "notes/clean.md": [
+      "---\n",
+      "id: clean\n",
+      "type: note\n",
+      "title: Clean\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "alone": true,
+  "tool_files": true,
+  "requests": [
+    {
+      "op": "entry.create",
+      "params": {"kb": "notes", "type": "note", "id": "tidy", "fields": {"title": "Tidy"}},
+      "expect": {"result": {"changed": true}},
+      "creates": "notes"
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "notes", "id": "clean", "ops": [{"op": "set", "field": "title", "value": "Cleaner"}]},
+      "expect": {"result": {"changed": true}},
+      "after": {
+        "notes/clean.md": [
+          "---\n",
+          "id: clean\n",
+          "type: note\n",
+          "title: Cleaner\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    },
+    {
+      "op": "entry.delete",
+      "params": {"kb": "notes", "id": "clean"},
+      "expect": {"result": {"changed": true}},
+      "after": {"notes/clean.md": null}
+    }
+  ]
+}

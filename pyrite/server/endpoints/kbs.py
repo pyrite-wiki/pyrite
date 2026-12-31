@@ -131,7 +131,7 @@ def get_kb_schema(
     return schema.to_agent_schema(kb_type=kb_config.kb_type)
 
 
-@router.get("/kbs/{kb_name}/orient", dependencies=[Depends(authorize(Action.KB_READ, KB))])
+@router.get("/kbs/{kb_name}/orient")
 @limiter.limit("60/minute")
 def orient_kb(
     kb_name: str,
@@ -139,6 +139,7 @@ def orient_kb(
     recent: int = 5,
     detail: str | None = None,
     svc: KBService = Depends(get_kb_service),
+    scope: ReadScope = Depends(authorize(Action.KB_READ, KB)),
 ):
     """One-shot KB orientation summary — types, tags, recent changes, and schema.
 
@@ -146,6 +147,8 @@ def orient_kb(
     everything. Any other value is the service's `VALIDATION_FAILED` (422),
     the same refusal MCP and the CLI give.
     """
+    if hasattr(svc, "within"):  # the engine interface: its session is told who asks
+        svc = svc.within(scope.as_set())
     try:
         result = svc.orient(kb_name, recent_limit=recent, detail=detail)
     except KBNotFoundError:

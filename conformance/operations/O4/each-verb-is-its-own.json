@@ -1,0 +1,86 @@
+{
+  "why": "write, claim and meta-append are held one by one: none of them implies another, and none is worth anything without read.",
+  "fixture": "access",
+  "files": {
+    "open/verbs.md": [
+      "---\n",
+      "id: verbs\n",
+      "type: task\n",
+      "title: Verbs\n",
+      "status: open\n",
+      "---\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {"kb": "open", "id": "verbs", "ops": [{"op": "set", "field": "title", "value": "Changed"}]},
+      "caller": {
+        "acting": "user:one",
+        "reach": "network",
+        "grants": {"open": ["read", "claim", "meta-append"]}
+      },
+      "expect": {"refused": "FORBIDDEN", "exit": 1}
+    },
+    {
+      "op": "entry.claim",
+      "params": {"kb": "open", "id": "verbs", "holder": "ann", "from_status": "open", "to_status": "claimed"},
+      "caller": {
+        "acting": "user:one",
+        "reach": "network",
+        "grants": {"open": ["read", "write", "meta-append"]}
+      },
+      "expect": {"refused": "FORBIDDEN", "exit": 1}
+    },
+    {
+      "op": "meta.append",
+      "params": {
+        "kb": "open",
+        "id": "verbs",
+        "record": {"author": "ann", "kind": "work_log", "target": "entry", "note": "x"}
+      },
+      "caller": {"acting": "user:one", "reach": "network", "grants": {"open": ["read", "write", "claim"]}},
+      "expect": {"refused": "FORBIDDEN", "exit": 1}
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "open", "id": "verbs", "ops": [{"op": "set", "field": "title", "value": "Changed"}]},
+      "caller": {"acting": "user:one", "reach": "network", "grants": {"open": ["read", "admin"]}},
+      "expect": {"refused": "FORBIDDEN", "exit": 1}
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "open", "id": "verbs", "ops": [{"op": "set", "field": "title", "value": "Changed"}]},
+      "caller": {
+        "acting": "user:one",
+        "reach": "network",
+        "grants": {"open": ["write", "claim", "meta-append", "admin"]}
+      },
+      "expect": {"refused": "KB_NOT_FOUND", "exit": 1}
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "open", "id": "verbs"},
+      "caller": {"acting": "user:one", "reach": "network", "grants": {"open": ["write"]}},
+      "expect": {"refused": "KB_NOT_FOUND", "exit": 1}
+    },
+    {
+      "op": "entry.claim",
+      "params": {"kb": "open", "id": "verbs", "holder": "ann", "from_status": "open", "to_status": "claimed"},
+      "caller": {"acting": "user:one", "reach": "network", "grants": {"open": ["read", "claim"]}},
+      "expect": {"result": {}},
+      "after": {"open/verbs.md": {"$changed": true}}
+    },
+    {
+      "op": "meta.append",
+      "params": {
+        "kb": "open",
+        "id": "verbs",
+        "record": {"author": "ann", "kind": "work_log", "target": "entry", "note": "x"}
+      },
+      "caller": {"acting": "user:one", "reach": "network", "grants": {"open": ["read", "meta-append"]}},
+      "expect": {"result": {}},
+      "after": {"open/.kb/meta/verbs.jsonl": {"$changed": true}}
+    }
+  ]
+}

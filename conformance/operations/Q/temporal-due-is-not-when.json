@@ -1,0 +1,26 @@
+{
+  "why": "A due date answers `due` and nothing else: it is not when the thing happened.",
+  "fixture": "times",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.due.before(now)"},
+      "expect": {"result": {"hits": {"$unordered": ["overdue"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.due.after(now)"},
+      "expect": {"result": {"hits": {"$unordered": ["not-due-yet"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(2999-12-31)"},
+      "expect": {"result": {"hits": {"$unordered": ["still-running"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(2001-01-01)"},
+      "expect": {"result": {"hits": {"$unordered": [], "$by": "id"}, "total": 0}}
+    }
+  ]
+}

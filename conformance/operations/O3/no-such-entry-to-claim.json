@@ -1,0 +1,17 @@
+{
+  "why": "A claim on an id nothing has is ENTRY_NOT_FOUND like the rest; CONFLICT would tell a worker to try again.",
+  "fixture": "writes",
+  "requests": [
+    {
+      "op": "entry.claim",
+      "params": {
+        "kb": "notes",
+        "id": "nobody",
+        "holder": "ann",
+        "from_status": "open",
+        "to_status": "claimed"
+      },
+      "expect": {"refused": "ENTRY_NOT_FOUND", "exit": 1, "retryable": false}
+    }
+  ]
+}

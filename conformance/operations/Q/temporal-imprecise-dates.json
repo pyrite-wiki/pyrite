@@ -1,0 +1,34 @@
+{
+  "why": "A year, a month and a day are the intervals they name: `2023` holds its last day, `2024-03` holds the 15th.",
+  "fixture": "times",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(2023-12-31)"},
+      "expect": {"result": {"hits": {"$unordered": ["year-2023"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(2024-03)"},
+      "expect": {
+        "result": {
+          "hits": {"$unordered": ["first-of-march", "noon-in-oslo", "spring"], "$by": "id"},
+          "total": 3
+        }
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(2024)"},
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": ["january", "leap-day", "first-of-march", "noon-in-oslo", "spring", "still-running"],
+            "$by": "id"
+          },
+          "total": 6
+        }
+      }
+    }
+  ]
+}

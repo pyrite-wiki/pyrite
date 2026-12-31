@@ -53,11 +53,14 @@ the commit that wrote this page.
 | `pyrite/storage` | persistence | Markdown repository, SQLite/Postgres database, index, backends, Alembic chain (modules listed below) | Rule 2 |
 | `pyrite/models` | domain | Entry model, core types, factory | none |
 | `pyrite/schema` | domain | `kb.yaml` schema, field schemas, enum checks | none |
+| `pyrite/protocols` | domain | Protocol slots, projections, the clause parser and the SQL compiler (ADR-0056); reads no database itself | none |
+| `pyrite/engine` | engine line | The operations an engine offers as data, a session per caller, and the engines behind it (experimental spike, ADR-0058 to 0060) | only `native.py` reaches storage and services (`tests/engine/test_the_line.py`) |
 | `pyrite/plugins` | extension seam | Plugin protocol, registry, context (dependency injection) | none |
 | `pyrite/formats` | output | Content negotiation: JSON, Markdown, CSV, YAML | none |
 | `pyrite/renderers` | output | Entry renderers | none |
 | `pyrite/utils` | foundation | Shared helpers (modules listed below) | none |
 | `pyrite/config.py` | foundation | Config load, registry of KBs, settings | none |
+| `pyrite/plugin_api.py` | extension seam | The names an extension may import, re-exported and nothing else (ADR-0060 decision 10) | none |
 | `pyrite/exceptions.py` | foundation | The exception hierarchy and error codes | none |
 | `pyrite/logging.py` | foundation | Logging setup | none |
 | `pyrite/migrations.py` | foundation | Frontmatter migration registry (not the SQLite one, see below) | none |

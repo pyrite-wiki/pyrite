@@ -1,0 +1,102 @@
+{
+  "why": "An unknown operation, a parameter that is absent, of the wrong kind, below zero or off its list of choices: refused by name (exit 2), never guessed or coerced, and nothing is written.",
+  "fixture": "writes",
+  "files": {
+    "notes/wrong-requests.md": [
+      "---\n",
+      "id: wrong-requests\n",
+      "type: note\n",
+      "title: Target\n",
+      "summary: one\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.fly",
+      "params": {"kb": "notes"},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["entry.fly"]}
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes"},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["id"]}
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": 7},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["id"]}
+    },
+    {
+      "op": "entry.rename",
+      "params": {"kb": "notes", "id": "wrong-requests", "to": null},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["to"]}
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "notes", "id": "wrong-requests"},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["ops"]}
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "notes", "id": "wrong-requests", "ops": "title"},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["ops"]}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "wrong-requests",
+        "ops": [{"op": "set", "field": "title", "value": "x"}],
+        "dry_run": "no"
+      },
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["dry_run"]}
+    },
+    {
+      "op": "index.query",
+      "params": {"limit": "ten"},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["limit"]}
+    },
+    {
+      "op": "index.query",
+      "params": {"limit": true},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["limit"]}
+    },
+    {
+      "op": "index.query",
+      "params": {"offset": -1},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["offset"]}
+    },
+    {
+      "op": "index.query",
+      "params": {"order": "sideways"},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["order"]}
+    },
+    {
+      "op": "index.query",
+      "params": {"tags": [1]},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["tags"]}
+    },
+    {
+      "op": "index.aggregate",
+      "params": {"kb": "notes"},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["agg"]}
+    },
+    {
+      "op": "entry.get",
+      "params": {"id": "bystander"},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["kb"]}
+    },
+    {
+      "op": "entry.delete",
+      "params": {"kb": ["notes", "other"], "id": "bystander"},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["kb"]}
+    },
+    {
+      "op": "entry.delete",
+      "params": {"kb": 5, "id": "bystander"},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["kb"]}
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "why": "`12:00+02:00` is 10:00 UTC, and is compared as that instant.",
+  "fixture": "times",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(2024-03-15T10:00:00Z)"},
+      "expect": {"result": {"hits": {"$unordered": ["noon-in-oslo", "spring"], "$by": "id"}, "total": 2}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(2024-03-15T12:00:00Z)"},
+      "expect": {"result": {"hits": {"$unordered": ["spring"], "$by": "id"}, "total": 1}}
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "why": "hidden:names-it links to the renamed entry. A caller who may not write there leaves that file alone and is not told of it.",
+  "fixture": "access",
+  "files": {
+    "open/rename-me.md": [
+      "---\n",
+      "id: rename-me\n",
+      "type: firm\n",
+      "title: Firm\n",
+      "---\n"
+    ],
+    "hidden/names-it.md": [
+      "---\n",
+      "id: names-it\n",
+      "type: firm\n",
+      "title: Covert note\n",
+      "---\n",
+      "See [[open:rename-me]].\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.rename",
+      "params": {"kb": "open", "id": "rename-me", "to": "renamed"},
+      "as": "writer",
+      "expect": {"result": {"id": "renamed", "changed": true, "warnings": {"$exactly": []}}},
+      "never": ["Covert", "covert"],
+      "after": {
+        "open/rename-me.md": [
+          "---\n",
+          "id: renamed\n",
+          "type: firm\n",
+          "title: Firm\n",
+          "---\n"
+        ]
+      }
+    }
+  ]
+}

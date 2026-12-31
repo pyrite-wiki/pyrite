@@ -1,0 +1,59 @@
+{
+  "why": "A claim takes `if_hash` and `dry_run` as an edit does: another hash is a CONFLICT, and a dry run answers and writes nothing (ADR-0058).",
+  "fixture": "writes",
+  "files": {
+    "notes/a-guarded-claim.md": [
+      "---\n",
+      "id: a-guarded-claim\n",
+      "type: task\n",
+      "title: Work\n",
+      "status: open\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.claim",
+      "params": {
+        "kb": "notes",
+        "id": "a-guarded-claim",
+        "holder": "ann",
+        "from_status": "open",
+        "to_status": "claimed",
+        "if_hash": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "expect": {"refused": "CONFLICT", "exit": 1}
+    },
+    {
+      "op": "entry.claim",
+      "params": {
+        "kb": "notes",
+        "id": "a-guarded-claim",
+        "holder": "ann",
+        "from_status": "open",
+        "to_status": "claimed",
+        "dry_run": true
+      },
+      "expect": {"result": {"changed": true}}
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "a-guarded-claim"},
+      "expect": {"result": {"entry": {"fields": {"status": "open"}}}}
+    },
+    {
+      "op": "entry.claim",
+      "params": {
+        "kb": "notes",
+        "id": "a-guarded-claim",
+        "holder": "ann",
+        "from_status": "open",
+        "to_status": "claimed",
+        "if_hash": {"$answer": [2, "entry", "content_hash"]}
+      },
+      "expect": {"result": {"changed": true, "entry": {"fields": {"assignee": "ann"}}}},
+      "after": {"notes/a-guarded-claim.md": {"$changed": true}}
+    }
+  ]
+}

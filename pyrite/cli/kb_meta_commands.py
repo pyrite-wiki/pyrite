@@ -190,6 +190,7 @@ def _run(
 
     with cli_context(kbs=(kb_name,)) as (config, _db, svc):
         kb_config = config.require_kb(kb_name, db=_db)
+        sync = svc.sync_index  # a service without it refuses here, before a file changes
         planner = convert.plan_move if action == "move" else convert.plan_inline
         progress = _ProgressLines(action)
         plan = planner(kb_config, types=types or (), fields=fields or (), progress=progress)
@@ -208,7 +209,7 @@ def _run(
             )
             raise
         if result["files"] and not dry_run:
-            svc.sync_index(kb_name)
+            sync(kb_name)
 
     changed = len(result["entries"])
     failed = len(result["skipped"]) + len(result["stale"]) + len(result["orphaned"])

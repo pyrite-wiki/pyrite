@@ -75,7 +75,9 @@ from tests._surface_inventory import (
 )
 
 PACKAGE = REPO_ROOT / "pyrite"
-LAYERS_BELOW_THE_SURFACES = ("pyrite/services/", "pyrite/storage/")
+#: ``engine/native.py`` is the native engine itself: the one module of the
+#: engine package that may reach storage (tests/engine/test_the_line.py).
+LAYERS_BELOW_THE_SURFACES = ("pyrite/services/", "pyrite/storage/", "pyrite/engine/native.py")
 RULES = (
     "_raw_conn",
     ".db",

@@ -1,0 +1,56 @@
+{
+  "why": "An unknown protocol, attribute, operator or function, the reserved `or` and `not`, and a value of the wrong kind have one code and are never an empty answer (ADR-0056 section 5).",
+  "fixture": "writes",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "gravity.pull > 3"},
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["gravity"]}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "quantifiable.colour = red"},
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["colour"]}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.sideways(2024)"},
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["sideways"]}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "title ~~ x"},
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "median(quantifiable.value)"},
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "title = a or title = b"},
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["or"]}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "not title = a"},
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["not"]}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "quantifiable.value > plenty"},
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": {"path": "title"}},
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": [5]},
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false}
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "why": "A walk that starts from an unreadable entry and one that starts from nowhere give one answer.",
+  "fixture": "access",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable('hidden:bridge')"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$exactly": []}, "total": 0}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable('hidden:brudge')"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$exactly": []}, "total": 0}},
+      "never": ["Covert", "covert"],
+      "alike": {"request": 0, "but_for": ["bridge", "brudge"]}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable('hidden:bridge')"},
+      "expect": {"result": {"hits": {"$contains": ["far"], "$by": "id"}}}
+    }
+  ]
+}

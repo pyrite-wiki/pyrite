@@ -1,0 +1,57 @@
+{
+  "why": "Literal, folded and wrapped plain text is not re-wrapped by an edit of another key.",
+  "fixture": "writes",
+  "files": {
+    "notes/untouched-multi-line-text.md": [
+      "---\n",
+      "id: untouched-multi-line-text\n",
+      "type: note\n",
+      "title: Many lines\n",
+      "literal: |\n",
+      "  one\n",
+      "    two, indented\n",
+      "\n",
+      "  three\n",
+      "folded: >-\n",
+      "  a line that somebody\n",
+      "  folded where they liked\n",
+      "wrapped: plain text that goes\n",
+      "  on to a second line\n",
+      "stage: draft\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "untouched-multi-line-text",
+        "ops": [{"op": "set", "field": "stage", "value": "final"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "untouched-multi-line-text"}}},
+      "after": {
+        "notes/untouched-multi-line-text.md": [
+          "---\n",
+          "id: untouched-multi-line-text\n",
+          "type: note\n",
+          "title: Many lines\n",
+          "literal: |\n",
+          "  one\n",
+          "    two, indented\n",
+          "\n",
+          "  three\n",
+          "folded: >-\n",
+          "  a line that somebody\n",
+          "  folded where they liked\n",
+          "wrapped: plain text that goes\n",
+          "  on to a second line\n",
+          "stage: final\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

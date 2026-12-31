@@ -1,0 +1,25 @@
+{
+  "why": "start feeds hidden:bridge, which feeds far: who may not read the middle does not learn that the ends are joined (ADR-0056 section 5).",
+  "fixture": "access",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable('open:start', relation=feeds)"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$exactly": []}, "total": 0}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.links_to('open:far')"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$exactly": []}, "total": 0}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable('open:start', relation=feeds)"},
+      "expect": {"result": {"hits": {"$unordered": ["bridge", "far"], "$by": "id"}, "total": 2}}
+    }
+  ]
+}

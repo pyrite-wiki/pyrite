@@ -1,0 +1,31 @@
+{
+  "why": "`kb:id` names an entry of another KB; `kb`, a tag or any other filter limits the answer and not the way there.",
+  "fixture": "graph",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "connective.linked_from('right:branch', relation=feeds)"},
+      "expect": {"result": {"hits": {"$unordered": ["outlet"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.links_to('right:branch', relation=feeds)"},
+      "expect": {"result": {"hits": {"$unordered": ["base"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"kb": "left", "where": "connective.reachable(holding, relation=feeds)"},
+      "expect": {"result": {"hits": {"$unordered": ["middle", "base"], "$by": "id"}, "total": 2}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable(holding, relation=feeds) and kb = left"},
+      "expect": {"result": {"hits": {"$unordered": ["middle", "base"], "$by": "id"}, "total": 2}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable(holding, relation=feeds) and tags = end"},
+      "expect": {"result": {"hits": {"$unordered": ["outlet"], "$by": "id"}, "total": 1}}
+    }
+  ]
+}

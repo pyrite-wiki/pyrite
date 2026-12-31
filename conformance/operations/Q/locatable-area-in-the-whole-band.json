@@ -1,0 +1,11 @@
+{
+  "why": "An area that crosses the date line lies inside a band that goes round the world.",
+  "fixture": "places",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "locatable.within(-25, -180, -5, 180)"},
+      "expect": {"result": {"hits": {"$unordered": ["suva", "apia", "date-line"], "$by": "id"}, "total": 3}}
+    }
+  ]
+}

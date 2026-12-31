@@ -1,0 +1,50 @@
+{
+  "why": "The groups of a total name an entry out of reach as they name one that no KB has (ADR-0059).",
+  "fixture": "access",
+  "alone": true,
+  "files": {
+    "open/kb.yaml": [
+      "name: open\n",
+      "kb_type: generic\n",
+      "types:\n",
+      "  firm:\n",
+      "    fields:\n",
+      "      owner: {type: object-ref}\n"
+    ],
+    "open/names-a-kb.md": [
+      "---\n",
+      "id: names-a-kb\n",
+      "type: firm\n",
+      "title: Ours\n",
+      "owner: hidden:thing\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "open/names-no-kb.md": [
+      "---\n",
+      "id: names-no-kb\n",
+      "type: firm\n",
+      "title: Ours\n",
+      "owner: hiddem:thing\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "index.aggregate",
+      "params": {"kb": "open", "agg": "count() by connective.to", "where": "owner = 'hidden:thing'"},
+      "as": "reader",
+      "expect": {"result": {"groups": {"$unordered": [{"count": 1}]}}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.aggregate",
+      "params": {"kb": "open", "agg": "count() by connective.to", "where": "owner = 'hiddem:thing'"},
+      "as": "reader",
+      "expect": {"result": {"groups": {"$unordered": [{"count": 1}]}}},
+      "never": ["Covert", "covert"],
+      "alike": {"request": 0, "but_for": ["hidden", "hiddem", "names-a-kb", "names-no-kb"]}
+    }
+  ]
+}

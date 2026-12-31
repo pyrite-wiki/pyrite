@@ -1,0 +1,42 @@
+{
+  "why": "A replaced scalar keeps its quote style and its comment; a quote inside is written as that style writes it (ADR-0042 decision 6).",
+  "fixture": "writes",
+  "files": {
+    "notes/set-keeps-the-quotes.md": [
+      "---\n",
+      "id: set-keeps-the-quotes\n",
+      "type: note\n",
+      "title: 'It''s the #1 start' # keep me\n",
+      "summary: \"A \\\"quoted\\\" word\"\n",
+      "owner: \"untouched \\u00e9 escape\"\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "set-keeps-the-quotes",
+        "ops": [
+          {"op": "set", "field": "title", "value": "It's the #2 start"},
+          {"op": "set", "field": "summary", "value": "Now \"two\" words"}
+        ]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "set-keeps-the-quotes"}}},
+      "after": {
+        "notes/set-keeps-the-quotes.md": [
+          "---\n",
+          "id: set-keeps-the-quotes\n",
+          "type: note\n",
+          "title: 'It''s the #2 start' # keep me\n",
+          "summary: \"Now \\\"two\\\" words\"\n",
+          "owner: \"untouched \\u00e9 escape\"\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

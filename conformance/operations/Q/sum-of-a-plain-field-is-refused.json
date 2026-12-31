@@ -1,0 +1,18 @@
+{
+  "why": "A plain number has no unit, so nothing may add it up; it can be counted.",
+  "fixture": "money",
+  "requests": [
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "sum(amount)"},
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1}
+    },
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "count() by purpose", "where": "purpose = loan"},
+      "expect": {
+        "result": {"groups": {"$unordered": [{"key": {"purpose": "loan"}, "value": 2}]}, "truncated": false}
+      }
+    }
+  ]
+}

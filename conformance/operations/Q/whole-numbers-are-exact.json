@@ -1,0 +1,61 @@
+{
+  "why": "An id of nineteen digits is found by its digits: a comparison through a double finds its neighbours too, or nothing.",
+  "fixture": "money",
+  "alone": true,
+  "files": {
+    "money/post-8.md": [
+      "---\n",
+      "id: post-8\n",
+      "type: payment\n",
+      "title: post-8\n",
+      "post: 1234567890123456788\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "money/post-9.md": [
+      "---\n",
+      "id: post-9\n",
+      "type: payment\n",
+      "title: post-9\n",
+      "post: 1234567890123456789\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {
+        "where": "post = 1234567890123456789"
+      },
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              "post-9"
+            ],
+            "$by": "id"
+          },
+          "total": 1
+        }
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "where": "post > 1234567890123456788"
+      },
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              "post-9"
+            ],
+            "$by": "id"
+          },
+          "total": 1
+        }
+      }
+    }
+  ]
+}

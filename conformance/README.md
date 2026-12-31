@@ -9,7 +9,11 @@ python3 conformance/run.py --adapter conformance/adapters/pyrite --level L0
 python3 conformance/run.py --adapter conformance/adapters/stub --level L0
 python3 conformance/run.py --adapter conformance/adapters/pyrite --level L0+
 python3 -I -S conformance/run.py --adapter "python3 -I -S conformance/adapters/stub" --level L0+
+python3 conformance/run.py --adapter "conformance/adapters/engine --engine native" --level L2,Q,O3,O4
 ```
+
+The last line is the operation levels: requests to a running engine
+("Operation levels", below).
 
 The Pyrite adapter runs as `#!/usr/bin/env python3` and drives the `pyrite`
 beside that interpreter, else the first on `PATH`: often another checkout's.
@@ -18,7 +22,11 @@ In a worktree, name this tree's CLI, or you grade some other Pyrite:
 
 | Path | What it is |
 |---|---|
-| `run.py` | the runner (L0 reads, L0+ also pins ids, L1–L3 are #2580–#2582) |
+| `run.py` | the runner (L0 reads, L0+ also pins ids, L1 and L3 are #2580 and #2582; L2, Q, O3 and O4 are below) |
+| `side_by_side.py` | two results of `run.py --json` as one table, with every case on which they differ |
+| `operations/<level>/` | the operation vectors, one per file |
+| `operations/fixtures/<name>/` | a folder of small KBs those vectors ask about |
+| `operations/callers.json` | the callers a vector names |
 | `ADAPTER.md` | the adapter interface |
 | `meta-lists.json` | the never-meta keys and the closed split lists (ADR-0055 3a.2, 3a.3), and what `meta_fields: defaults` expands to, per type, in core (3a.1): the one machine-readable copy |
 | `fixtures/<name>/` | a small synthetic KB, as files on disk |
@@ -31,7 +39,7 @@ In a worktree, name this tree's CLI, or you grade some other Pyrite:
 | `meta/rebuild/` | an entry file, its type's `meta_fields` and its ledger, to the meta rebuilt from them (3a.4) |
 | `meta/convert/` | an entry file, its type's `meta_fields` and its ledger, to the file and the records `kb meta move` leaves (3a.7, #2571) |
 | `meta/inline/` | the same, to the file and the inlined record `kb meta inline` leaves (3a.7, #2571) |
-| `adapters/` | `pyrite` (Pyrite's CLI) and `stub` (answers from the manifests) |
+| `adapters/` | `pyrite` (Pyrite's CLI), `stub` (answers from the manifests) and `engine` (any engine behind Pyrite's contract, for the operation levels) |
 | `known-gaps/<adapter>.txt` | cases an adapter does not pass yet, each beside an open issue; shrink-only. `<name>/manifest`, `<name>/meta-deleted` and `hash/` cases cannot be listed: a line for one excuses nothing |
 
 The `hand-written` fixture has no `kb.yaml`. Five entries need pins, covering
@@ -107,3 +115,105 @@ through the adapter's `read` of a KB it builds from the vector, which needs no
 YAML reader (#2652); each tool's own tests may read the vectors too.
 The value hashes inside a `rebuild/` ledger were computed with a YAML 1.2
 reader and sorted-key JSON, independently of any tool under test.
+
+## Operation levels
+
+ADR-0061 adds levels that ask a running engine instead of reading its files.
+Every vector is a list of requests, each with its caller, the answer it must
+get and the bytes it must leave.
+
+| Level | What it holds | Case |
+|---|---|---|
+| L2 | writes: each edit, create, delete, rename, claim, and the whole file afterwards (ADR-0055 8.2, ADR-0042) | `L2/<vector>` |
+| Q | protocol queries, totals and walks (ADR-0056) | `Q/<vector>` |
+| O3 | refusals: the code, the exit code, the envelope, and that no byte changed | `O3/<vector>` |
+| O4 | authorization: every operation by caller and KB (`matrix`), and what a read that spans KBs may show (ADR-0059) | `O4/<vector>`, `O4/matrix/<operation>` |
+
+```
+A='conformance/adapters/engine --engine'
+python3 conformance/run.py --adapter "$A native" --level L2,Q,O3,O4 --json native.json
+python3 conformance/run.py --adapter "$A fes" --level L2,Q,O3,O4 --json fes.json
+python3 conformance/side_by_side.py native.json fes.json
+python3 conformance/run.py --adapter "$A native" --level Q --vector Q/graph-hop-limit -v
+```
+
+A run ends with one line per level: passed, known gaps, failed, unsupported. A
+case the tool answers "not supported" is `UNSUP`: a gap, counted apart and never
+a pass. It does not fail the run; a wrong answer does. The requests after an
+unsupported read are still asked, so one that is answered wrongly is a failure.
+
+**The expected side is written by hand** from the rule its `why` names, never
+copied from an engine. When an engine disagrees, first decide who is wrong: the
+vector, the engine, or the contract. Only the first is a reason to change a
+vector; the others are a line in `known-gaps/<engine>.txt` that says which.
+
+### A vector
+
+```json
+{
+  "why": "One sentence: the rule, and where it is written.",
+  "fixture": "writes",
+  "files": {"notes/one.md": ["---\n", "id: one\n", "type: note\n", "title: One\n", "---\n", "Text.\n"]},
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {"kb": "notes", "id": "one", "ops": [{"op": "set", "field": "title", "value": "Two"}]},
+      "expect": {"result": {"changed": true, "entry": {"title": "Two"}}},
+      "after": {"notes/one.md": ["---\n", "id: one\n", "type: note\n", "title: Two\n", "---\n", "Text.\n"]}
+    }
+  ]
+}
+```
+
+- **`files`** are laid over a fresh copy of the fixture. A file's text is a
+  string, or strings that follow each other; each has its own line end, so a
+  CRLF or a missing last newline is written out. The vectors of one fixture run
+  in one process on one copy, so a vector's files are named after it and it
+  must not count on what others leave. `"alone": true` gives it a copy to itself.
+- **A request** has `op`, `params`, and `as`, a name in `callers.json` (the
+  operator when absent), or `caller`, the caller itself (`null` sends none).
+  `{"$answer": [0, "entry", "content_hash"]}` in `params` is that value from the
+  result of request 0. `{"by_hand": {"<path>": <text>}}` in place of a request
+  is somebody editing the file.
+- **`expect`** is `{"result": <pattern>}`, or `{"refused": "<code>", "exit": <n>}`
+  with, when the vector is about them, `retryable` and `mentions`: words the
+  message must hold. Other wording is never compared.
+- **`after`** maps each path the request may change to its whole text, to `null`
+  (gone), to `{"$any_of": [<text>, ...]}` where the rule leaves a choice, or to
+  `{"$changed": true}`. `creates` names the KB that gets one new entry file, whose
+  spelling is the tool's own. **Every path not named must stay byte for byte as
+  it was**, after every request, reads and refusals included. The one exception
+  is a tool's own files under `.kb/`, outside `.kb/meta/`: a tool should leave
+  none, and the vector with `"tool_files": true` grades that, so that no other
+  fails for it.
+- **`never`** lists text the raw answer must not hold. **`alike`** says the raw
+  answer must equal an earlier one's but for the names in `but_for`.
+
+### Patterns
+
+An object lists the keys that must match and is silent about the rest, so
+timings and a tool's own additions are never compared. A scalar must be equal
+and of the same JSON kind (`1` is not `1.0`). A bare list is refused: it does
+not say whether its order counts.
+
+| Pattern | Holds when |
+|---|---|
+| `{"$exactly": v}` | the value is `v`, with no other key |
+| `{"$ordered": [p, ...]}` | a list of these, in this order |
+| `{"$unordered": [p, ...]}` | a list of these and no others, in any order |
+| `{"$contains": [p, ...]}` | a list with at least these |
+| `"$by": "id"` beside one of the three | the items are compared by that key alone (or list of keys) |
+| `{"$decimal": "-3.20"}` | text that is this number; a JSON number fails |
+| `{"$mentions": "quantifiable"}` | a text, or one text of a list, with this whole word |
+| `{"$sha256_of": "<path>"}` | the hash of that file as it is after the request |
+| `{"$one_of": [p, ...]}`, `{"$nonempty": true}`, `{"$absent": true}` | one of these holds; not empty; no such key |
+
+### The matrix
+
+`O4/matrix.json` has `rows`, one per operation, in place of `requests`: its
+`params`, the `keys` a success has, and which callers of a readable KB are `ok`,
+`forbidden` or `not_found`. `unreadable` and `missing` say the same for every
+operation on the other two KBs. `{op}` and `{caller}` in a row's params and in
+`files` give each write an entry of its own. For a caller who may not read a
+KB, the runner also compares the raw answers for the unreadable and the missing
+KB: they must be equal but for the name.

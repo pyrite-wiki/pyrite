@@ -1,0 +1,31 @@
+{
+  "why": "Who may not write is told so whether or not the entry is there, and with wrong edits too: the check comes before the entry.",
+  "fixture": "access",
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {"kb": "open", "id": "thing", "ops": [{"op": "set", "field": "title", "value": "x"}]},
+      "as": "reader",
+      "expect": {"refused": "FORBIDDEN", "exit": 1}
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "open", "id": "nobody", "ops": [{"op": "set", "field": "title", "value": "x"}]},
+      "as": "reader",
+      "expect": {"refused": "FORBIDDEN", "exit": 1},
+      "alike": {"request": 0}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "open",
+        "id": "thing",
+        "ops": [{"op": "set", "field": "title", "value": "x"}],
+        "if_hash": "0"
+      },
+      "as": "reader",
+      "expect": {"refused": "FORBIDDEN", "exit": 1},
+      "alike": {"request": 0}
+    }
+  ]
+}

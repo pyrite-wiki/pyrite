@@ -461,6 +461,11 @@ def test_cli_task_create_sources_hint_names_the_way_to_add_sources(env):
 #: (file, method) -> (count, classification). "grid:" = a path in PATHS;
 #: "safe:" = why, by reading. A new call site fails the scan below.
 CALL_SITES: dict[tuple[str, str], tuple[int, str]] = {
+    ("pyrite/engine/native.py", "_prepare_and_save"): (
+        1,
+        "exception: experimental spike, reached by no surface but `PYRITE_ENGINE`; the contract "
+        "refuses a managed name before it (conformance/operations/L2)",
+    ),
     ("pyrite/server/mcp_server.py", "create"): (1, "grid: mcp.kb_create"),
     ("pyrite/server/mcp_server.py", "bulk_create_entries"): (1, "grid: mcp.kb_bulk_create"),
     ("pyrite/cli/entry_commands.py", "create"): (1, "grid: cli.create -f"),

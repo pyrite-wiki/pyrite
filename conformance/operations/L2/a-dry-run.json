@@ -1,0 +1,86 @@
+{
+  "why": "A dry run answers what the write would leave, its hash included, and writes nothing; the write then leaves exactly that.",
+  "fixture": "writes",
+  "files": {
+    "notes/a-dry-run.md": [
+      "---\n",
+      "id: a-dry-run\n",
+      "type: note\n",
+      "title: Before\n",
+      "tags: [a]\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "a-dry-run",
+        "ops": [{"op": "set", "field": "title", "value": "After"}],
+        "dry_run": true
+      },
+      "expect": {
+        "result": {"changed": true, "entry": {"title": "After", "fields": {"tags": {"$ordered": ["a"]}}}}
+      }
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "a-dry-run"},
+      "expect": {"result": {"entry": {"title": "Before"}}}
+    },
+    {
+      "op": "index.query",
+      "params": {"kb": "notes", "where": "title = After"},
+      "expect": {"result": {"total": 0}}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "a-dry-run",
+        "ops": [{"op": "set", "field": "title", "value": "After"}],
+        "if_hash": {"$answer": [1, "entry", "content_hash"]}
+      },
+      "expect": {"result": {"changed": true}},
+      "after": {
+        "notes/a-dry-run.md": [
+          "---\n",
+          "id: a-dry-run\n",
+          "type: note\n",
+          "title: After\n",
+          "tags: [a]\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "a-dry-run",
+        "ops": [{"op": "set", "field": "title", "value": "After"}],
+        "if_hash": {"$answer": [0, "entry", "content_hash"]}
+      },
+      "expect": {"result": {"changed": false}}
+    },
+    {
+      "op": "entry.create",
+      "params": {
+        "kb": "notes",
+        "type": "note",
+        "id": "never-made",
+        "fields": {"title": "Not yet"},
+        "dry_run": true
+      },
+      "expect": {"result": {"entry": {"id": "never-made", "title": "Not yet"}}}
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "never-made"},
+      "expect": {"refused": "ENTRY_NOT_FOUND", "exit": 1}
+    }
+  ]
+}

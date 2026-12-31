@@ -1415,7 +1415,8 @@ NOT_THE_CLASSIFIERS_JOB = {
     "pyrite.storage.migrations:MigrationManager._rollback_migration:Exception": (
         "MigrationError for MigrationManager.rollback, which no open path and no command calls"
     ),
-    "pyrite.services.search_service:SearchService._db_search:sqlite3.DatabaseError": (
+    "pyrite.services.search_service:SearchService._classified"
+    ":(sqlite3.DatabaseError, DBAPIError)": (
         "QuerySyntaxError only where _looks_like_query_syntax_error matches the "
         "caller's query; every other fault raises storage_error_from"
     ),
@@ -1431,6 +1432,14 @@ NOT_THE_CLASSIFIERS_JOB = {
         "the Postgres backend's row materialisation; storage_error_from classifies "
         "SQLite's result codes only"
     ),
+    "pyrite.storage.plugin_state:StateHandle.execute:sqlite3.IntegrityError": (
+        "a plugin's own SQL on its own table file: a key that is there, or a row of a KB "
+        "the caller may not write, refused by a trigger"
+    ),
+    "pyrite.storage.plugin_state:StateHandle.execute:sqlite3.DatabaseError": (
+        "a plugin's own SQL refused by the authorizer or by SQLite's parser: the "
+        "plugin's request, not the index's fault"
+    ),
     # Faults that are not the database's: each builds its StorageError from a
     # file lock or the filesystem, which the SQLite classifier cannot judge.
     "pyrite.storage.schema_repair:schema_lock:BlockingIOError": (
@@ -1440,6 +1449,7 @@ NOT_THE_CLASSIFIERS_JOB = {
     "pyrite.services.kb_service:KBService._update:LockTimeout": (
         "the entry file's write lock (utils.file_lock): StorageBusyError, retryable"
     ),
+    "pyrite.engine.fes:Library.ask:OSError": "the socket to the other engine's process",
     "pyrite.services.kb_service:KBService._update:OSError": (
         "the markdown file's write (a hard link, the lock directory, the disk)"
     ),

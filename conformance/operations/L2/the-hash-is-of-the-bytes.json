@@ -1,0 +1,42 @@
+{
+  "why": "`content_hash` is the SHA-256 of the file's bytes, in a read and in the answer to a write, so any tool can check it (ADR-0042 decision 9, ADR-0061 decision 3).",
+  "fixture": "writes",
+  "files": {
+    "notes/the-hash-is-of-the-bytes.md": [
+      "---\r\n",
+      "id: the-hash-is-of-the-bytes\r\n",
+      "type: note\r\n",
+      "title: Hashed\r\n",
+      "summary: café\r\n",
+      "---\r\n",
+      "Text.\r\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "the-hash-is-of-the-bytes"},
+      "expect": {"result": {"entry": {"content_hash": {"$sha256_of": "notes/the-hash-is-of-the-bytes.md"}}}}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "the-hash-is-of-the-bytes",
+        "ops": [{"op": "set", "field": "summary", "value": "naïve"}]
+      },
+      "expect": {"result": {"entry": {"content_hash": {"$sha256_of": "notes/the-hash-is-of-the-bytes.md"}}}},
+      "after": {
+        "notes/the-hash-is-of-the-bytes.md": [
+          "---\r\n",
+          "id: the-hash-is-of-the-bytes\r\n",
+          "type: note\r\n",
+          "title: Hashed\r\n",
+          "summary: naïve\r\n",
+          "---\r\n",
+          "Text.\r\n"
+        ]
+      }
+    }
+  ]
+}

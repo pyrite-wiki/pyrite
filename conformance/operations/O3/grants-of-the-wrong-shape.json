@@ -1,0 +1,18 @@
+{
+  "why": "Grants are verbs by KB: a list of KBs, or a number for verbs, is a wrong request and gives nobody anything.",
+  "fixture": "writes",
+  "requests": [
+    {
+      "op": "kb.list",
+      "params": {},
+      "caller": {"acting": null, "reach": "local", "grants": ["notes"]},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false}
+    },
+    {
+      "op": "kb.list",
+      "params": {},
+      "caller": {"acting": null, "reach": "local", "grants": {"notes": 5}},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false}
+    }
+  ]
+}

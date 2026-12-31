@@ -1,0 +1,76 @@
+{
+  "why": "An aggregate with text counts the entries the same text lists, however an engine reads several words (ADR-0056 section 5: one filter, two verbs).",
+  "fixture": "money",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {
+        "text": "harbour"
+      },
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              "fee-a",
+              "refund",
+              "loan-yen"
+            ],
+            "$by": "id"
+          }
+        }
+      }
+    },
+    {
+      "op": "index.aggregate",
+      "params": {
+        "text": "harbour",
+        "agg": "count(*)"
+      },
+      "expect": {
+        "result": {
+          "groups": {
+            "$ordered": [
+              {
+                "value": 3
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "text": "harbour refund"
+      },
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              "refund"
+            ],
+            "$by": "id"
+          }
+        }
+      }
+    },
+    {
+      "op": "index.aggregate",
+      "params": {
+        "text": "harbour refund",
+        "agg": "count(*)"
+      },
+      "expect": {
+        "result": {
+          "groups": {
+            "$ordered": [
+              {
+                "value": 1
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

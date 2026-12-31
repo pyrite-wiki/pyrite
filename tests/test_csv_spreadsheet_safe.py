@@ -86,6 +86,7 @@ CLI_CSV_EMITTERS = {
 
 #: Every REST endpoint capable of emitting CSV (negotiate_response + export).
 REST_CSV_EMITTERS = {
+    ("pyrite/server/clauses.py", "aggregate_response"): "GET /api/entries?agg",
     ("pyrite/server/endpoints/blocks.py", "get_entry_blocks"): "GET /api/entries/{id}/blocks",
     ("pyrite/server/endpoints/collections.py", "get_collection"): "GET /api/collections/{id}",
     (
@@ -790,6 +791,12 @@ ALL_REST_CASES = {
     ),
     "GET /api/entries/{id}": ("get", "/api/entries/entry-1", {"params": {"kb": "kb"}}, True),
     "GET /api/entries": ("get", "/api/entries", {"params": {"kb": "kb"}}, True),
+    "GET /api/entries?agg": (
+        "get",
+        "/api/entries",
+        {"params": {"kb": "kb", "agg": "count(*) by title"}},
+        True,
+    ),
     "GET /api/kbs": ("get", "/api/kbs", {}, False),
     "GET /api/kbs/{kb}/orient": ("get", "/api/kbs/kb/orient", {}, False),
     "GET /api/search": ("get", "/api/search", {"params": {"q": "needle"}}, True),

@@ -1,0 +1,55 @@
+# The zettelkasten type pack: copy this folder, change `name`, and register it
+# (`pyrite kb discover --add <folder>`). No Python is read from it.
+name: zettelkasten
+description: Personal knowledge garden
+
+types:
+  zettel:
+    description: Atomic knowledge note
+    subdirectory: zettels/
+    fields:
+      zettel_type:
+        type: select
+        options: [fleeting, literature, permanent, hub]
+        default: fleeting
+        description: What kind of note this is
+      maturity:
+        type: select
+        options: [seed, sapling, evergreen]
+        default: seed
+        description: How finished the note is
+      processing_stage:
+        type: select
+        options: [capture, elaborate, question, review, connect]
+        description: Where a fleeting note is on its way to being connected
+      source_ref:
+        type: text
+        description: Reference to the source material
+
+  literature_note:
+    description: Note capturing ideas from a source work
+    subdirectory: literature/
+    fields:
+      source_work: {type: text, required: true, description: Title or reference of the source}
+      author: {type: text}
+      page_refs: {type: list, description: Pages the note refers to}
+
+  collection: {description: "A saved view (see collections/)", subdirectory: collections/}
+
+relationship_types:
+  elaborates: {inverse: elaborated_by, description: Elaborates on another note}
+  elaborated_by: {inverse: elaborates, description: Elaborated by another note}
+  branches_from: {inverse: has_branch, description: Branches from a parent note}
+  has_branch: {inverse: branches_from, description: Has a branch note}
+  synthesizes: {inverse: synthesized_from, description: Synthesizes multiple notes into a permanent note}
+  synthesized_from: {inverse: synthesizes, description: Was synthesized from into a permanent note}
+
+policies: {private: true, single_author: true}
+
+validation:
+  enforce: true
+  enforce_enums: true
+  rules:
+    - {field: processing_stage, when: {type: zettel, zettel_type: fleeting}, required: true}
+    - {field: links, when: {type: zettel, zettel_type: hub}, min_items: 3}
+    - {field: links, when: {type: zettel, zettel_type: permanent}, min_items: 1, severity: warning}

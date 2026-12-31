@@ -15,7 +15,9 @@ from rich.text import Text
 from ..arguments import SEARCH_LIMIT, SEARCH_OFFSET
 from ..config import load_config
 from ..exceptions import (
+    EngineUnsupportedError,
     PyriteError,
+    QueryClauseError,
     QuerySyntaxError,
     QueryTooLongError,
     StorageError,
@@ -31,6 +33,7 @@ from ..services.read_shaping import (
 )
 from ..utils.errors import exit_unless_whole
 from .arguments import typer_bounds
+from .clauses import AGG_OPTION, WHERE_OPTION, print_aggregate
 from .context import get_config_with_registered_kbs, require_kb
 from .output import (
     _iso_date,
@@ -152,6 +155,8 @@ def register_search_command(app: typer.Typer):
                 "the score. Overrides PYRITE_SEARCH_FIELDS."
             ),
         ),
+        where: list[str] | None = WHERE_OPTION,
+        agg: str | None = AGG_OPTION,
         batch: str | None = typer.Option(
             None,
             "--batch",
@@ -303,14 +308,18 @@ def register_search_command(app: typer.Typer):
             return
 
         from ..services.kb_service import KBService
-        from .context import open_index_db
+        from .context import engine_service, on_engine, open_index_db
 
         db = None
+        served = None
         try:
             db = open_index_db(config)
 
-            kb_svc = KBService(config, db)
-            if kb_svc.index_is_empty():
+            kb_svc = served = engine_service(config, db) if on_engine() else None
+            kb_svc = kb_svc or KBService(config, db)
+            if served:
+                pass  # how fresh the index is, is the engine's to know
+            elif kb_svc.index_is_empty():
                 # Status to stderr — stdout must stay clean for -f json callers.
                 err_console.print("[yellow]Index is empty. Building index...[/yellow]")
                 kb_svc.build_index()
@@ -325,12 +334,34 @@ def register_search_command(app: typer.Typer):
 
             from ..services.search_service import SearchService
 
-            search_svc = SearchService(db, settings=config.settings)
+            search_svc = served or SearchService(db, settings=config.settings)
             search_mode = mode or config.settings.search_mode or "keyword"
+            clause_query = kb_svc.protocol_query(where, agg, kb_name=kb_name)
+            if clause_query is not None and clause_query.agg:
+                answer = kb_svc.aggregate_search(
+                    clause_query,
+                    query,
+                    kb_name=kb_name,
+                    mode=search_mode if mode else "keyword",
+                    entry_types=entry_types or None,
+                    exclude_types=exclude_types or None,
+                    tag=tag,
+                    status=status,
+                    include_archived=include_archived,
+                    date_from=date_from,
+                    date_to=date_to,
+                    fips=fips,
+                    state=state_filter,
+                )
+                notes = kb_svc.protocol_notices(clause_query, kb_name=kb_name)
+                print_aggregate(answer, notes, output_format)
+                return
             search_trace: dict = {} if debug else None
             # Anything the search could not do as asked — today, a filter a
             # backend's vector leg cannot honour (#56).
             search_warnings: list[str] = []
+            if clause_query is not None:
+                search_warnings += kb_svc.protocol_notices(clause_query, kb_name=kb_name)
             # The one assembler (#668): the rows, the verdict (`match`,
             # `match_basis`, `keyword_match`) and any `warnings`. Every key but
             # `results` goes into the JSON payload as it is.
@@ -353,6 +384,7 @@ def register_search_command(app: typer.Typer):
                 status=status,
                 trace=search_trace,
                 warnings=search_warnings,
+                where=clause_query,
             )
             results = response.pop("results")
 
@@ -484,7 +516,7 @@ def register_search_command(app: typer.Typer):
                 suggestion=e.suggestion or e.quoting_suggestion,
                 retryable=False,
             )
-        except StorageError as e:
+        except (StorageError, QueryClauseError, EngineUnsupportedError) as e:
             from ..utils.errors import cli_error_from
 
             cli_error_from(e, output_format)
@@ -541,6 +573,8 @@ def register_search_command(app: typer.Typer):
             _warn_fields_not_applied(fields)
             _search_files(config, query, kb_name, entry_types, exclude_types, limit)
         finally:
+            if served:
+                served.close()
             if db is not None:
                 db.close()
 

@@ -1067,6 +1067,15 @@ NOT_ENTRY = "not an entry file"  # writes kb.yaml, a README or an export, never 
 SKIPPER = "writer that skips and reports"  # names SKIP_METHODS rows, not WRITE_METHODS
 
 CALL_SITES: dict[str, tuple[str, object]] = {
+    # the engine interface (experimental)
+    "pyrite/engine/native.py::NativeEngine._entry_delete": (
+        SAFE,
+        "loads for a dry run only, which writes nothing; the delete is KBService.delete_entry's",
+    ),
+    "pyrite/engine/native.py::NativeEngine._entry_scan": (
+        READER,
+        "every file of a KB, page by page; one that does not load is listed under `unreadable`",
+    ),
     # writers: the strict load refuses before anything runs
     "pyrite/services/kb_service.py::KBService._update": (
         WRITER,

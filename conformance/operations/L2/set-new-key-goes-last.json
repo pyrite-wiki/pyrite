@@ -1,0 +1,40 @@
+{
+  "why": "A key the file lacks goes on the last line of the frontmatter, in block style (ADR-0042 decision 6).",
+  "fixture": "writes",
+  "files": {
+    "notes/set-new-key-goes-last.md": [
+      "---\n",
+      "id: set-new-key-goes-last\n",
+      "type: note\n",
+      "title: New key\n",
+      "custom:\n",
+      "  deep: 1   # kept\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "set-new-key-goes-last",
+        "ops": [{"op": "set", "field": "owner", "value": "ann"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "set-new-key-goes-last"}}},
+      "after": {
+        "notes/set-new-key-goes-last.md": [
+          "---\n",
+          "id: set-new-key-goes-last\n",
+          "type: note\n",
+          "title: New key\n",
+          "custom:\n",
+          "  deep: 1   # kept\n",
+          "owner: ann\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "why": "An edit of a file with no `id:` does not add one (ADR-0042 decision 7).",
+  "fixture": "writes",
+  "files": {
+    "notes/no-id-is-added.md": [
+      "---\n",
+      "type: note\n",
+      "title: No id is added\n",
+      "summary: old\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "no-id-is-added",
+        "ops": [{"op": "set", "field": "summary", "value": "new"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "no-id-is-added"}}},
+      "after": {
+        "notes/no-id-is-added.md": [
+          "---\n",
+          "type: note\n",
+          "title: No id is added\n",
+          "summary: new\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

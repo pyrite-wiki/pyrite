@@ -1,0 +1,64 @@
+{
+  "why": "A scan gives each entry file once, in pages: `next` is where the page after this one starts, and is null at the end (ADR-0058).",
+  "fixture": "writes",
+  "alone": true,
+  "files": {
+    "other/a-scan-in-pages-a.md": [
+      "---\n",
+      "id: a-scan-in-pages-a\n",
+      "type: note\n",
+      "title: A\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "other/a-scan-in-pages-b.md": [
+      "---\n",
+      "id: a-scan-in-pages-b\n",
+      "type: note\n",
+      "title: B\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "other/a-scan-in-pages-c.md": [
+      "---\n",
+      "id: a-scan-in-pages-c\n",
+      "type: note\n",
+      "title: C\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.scan",
+      "params": {"kb": "other", "limit": 2},
+      "expect": {
+        "result": {
+          "entries": {"$ordered": ["a-scan-in-pages-a", "a-scan-in-pages-b"], "$by": "id"},
+          "next": {"$nonempty": true}
+        }
+      }
+    },
+    {
+      "op": "entry.scan",
+      "params": {"kb": "other", "limit": 2, "after": {"$answer": [0, "next"]}},
+      "expect": {
+        "result": {
+          "entries": {"$ordered": [{"id": "a-scan-in-pages-c", "title": "C", "body": "Text."}]},
+          "unreadable": {"$exactly": []},
+          "next": null
+        }
+      }
+    },
+    {
+      "op": "entry.scan",
+      "params": {"kb": "other", "limit": 3},
+      "expect": {
+        "result": {
+          "entries": {"$ordered": ["a-scan-in-pages-a", "a-scan-in-pages-b", "a-scan-in-pages-c"], "$by": "id"},
+          "next": null
+        }
+      }
+    }
+  ]
+}

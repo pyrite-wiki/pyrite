@@ -12,9 +12,12 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from ..protocols.tables import STAMP
 from .models import KB
 
 if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
     from ..config import PyriteConfig
 
 logger = logging.getLogger(__name__)
@@ -38,6 +41,11 @@ def is_ephemeral_kb_path(root: Path, path: str) -> bool:
 
 class KBOpsMixin:
     """KB registration, stats, and indexing metadata."""
+
+    if TYPE_CHECKING:
+        # ConnectionMixin supplies the session on PyriteDB.
+        @property
+        def session(self) -> Session: ...
 
     def register_kb(
         self,
@@ -265,6 +273,10 @@ class KBOpsMixin:
             self.session.delete(kb)
         self.session.execute(
             text("DELETE FROM kb_permission WHERE kb_name = :kb_name"), {"kb_name": name}
+        )
+        # What its protocol rows were derived under. The rows go with their entries.
+        self.session.execute(
+            text(f"DELETE FROM {STAMP} WHERE kb_name = :kb_name"), {"kb_name": name}
         )
         self.session.commit()
 

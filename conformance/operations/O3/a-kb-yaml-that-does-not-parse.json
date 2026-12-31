@@ -1,0 +1,61 @@
+{
+  "why": "A KB whose kb.yaml is no YAML is refused when it is named, still listed, and named by `index.health`; the others answer as they did.",
+  "fixture": "writes",
+  "alone": true,
+  "files": {
+    "other/kb.yaml": "name: other\ntypes: [\n",
+    "other/there.md": [
+      "---\n",
+      "id: there\n",
+      "type: note\n",
+      "title: There\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "notes/a-kb-yaml-that-does-not-parse.md": [
+      "---\n",
+      "id: a-kb-yaml-that-does-not-parse\n",
+      "type: note\n",
+      "title: Here\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.get",
+      "params": {"kb": "other", "id": "there"},
+      "expect": {"refused": "KB_CONFIG_INVALID", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "entry.create",
+      "params": {"kb": "other", "type": "note", "fields": {"title": "New"}},
+      "expect": {"refused": "KB_CONFIG_INVALID", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "kb.list",
+      "params": {},
+      "expect": {"result": {"kbs": {"$contains": ["notes", "other"], "$by": "name"}}}
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "a-kb-yaml-that-does-not-parse"},
+      "expect": {"result": {"entry": {"title": "Here"}}}
+    },
+    {
+      "op": "index.query",
+      "params": {"text": "Here"},
+      "expect": {
+        "result": {
+          "hits": {"$contains": ["a-kb-yaml-that-does-not-parse"], "$by": "id"},
+          "notes": {"$mentions": "other"}
+        }
+      }
+    },
+    {
+      "op": "index.health",
+      "params": {},
+      "expect": {"result": {"ok": false, "unreadable": {"$contains": [{"kb": "other", "path": "kb.yaml"}]}}}
+    }
+  ]
+}

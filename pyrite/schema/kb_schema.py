@@ -4,6 +4,9 @@ import collections.abc
 import datetime
 import logging
 import math
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -131,6 +134,9 @@ class KBSchema:
     #: ``version:``. ``None`` when absent, which means 1. Read only on a KB
     #: that opted in; an unknown one skips meta and never refuses content.
     meta_format_version: Any = None
+    #: ``{relation: {inverse, topology, points, description}}`` as written
+    #: (ADR-0056 section 6: a type pack declares relations without Python).
+    relationship_types: dict[str, Any] = field(default_factory=dict)
     #: ``meta_fields.meta_spec_for``'s answers, keyed by type and the
     #: registered plugins (#2568): runtime state, not kb.yaml.
     _meta_spec_cache: dict[Any, Any] = field(
@@ -219,6 +225,7 @@ class KBSchema:
                     state_machine=type_data.get("state_machine"),
                     field_aliases=type_data.get("field_aliases") or {},
                     meta_fields=type_data.get("meta_fields"),
+                    slots=type_data.get("slots") or {},
                 )
             else:
                 types[type_name] = TypeSchema(name=type_name)
@@ -241,6 +248,7 @@ class KBSchema:
             ignored_declarations=ignored_declarations,
             meta_fields=data.get("meta_fields"),
             meta_format_version=data.get("meta_format_version"),
+            relationship_types=data.get("relationship_types") or {},
         )
 
     def get_type_schema(self, entry_type: str) -> TypeSchema | None:
@@ -515,6 +523,14 @@ class KBSchema:
                     type_dict.pop("fields", None)
                 types_dict[type_name] = type_dict
 
+        # Which fields each protocol a type satisfies reads (ADR-0056): what a
+        # `where` clause can ask of the type.
+        from ..protocols.bindings import bindings_for_type
+
+        for type_name, info in types_dict.items():
+            if bindings := bindings_for_type(type_name, self).shown():
+                info["bindings"] = bindings
+
         # A preset can omit fields supplied by core or a plugin (#1962).
         for name in self.types:
             info = types_dict[name]
@@ -689,6 +705,10 @@ class KBSchema:
         # not `enforce`'s (#555).
         for item in enum_findings(self, entry_type, fields):
             (errors if item["severity"] == "error" else warnings).append(item)
+        from .conditional_rules import conditional_findings
+
+        for item in conditional_findings(self, entry_type, fields):
+            (errors if item["severity"] == "error" else warnings).append(item)
 
         # Check validation rules
         for rule in self.validation.get("rules", []):
@@ -756,6 +776,8 @@ class KBSchema:
         # validator returned by the registry already binds
         # (entry_type, fields, ctx), checked at registration, so there is no
         # signature fallback here.
+        if not _PLUGIN_VALIDATORS.get():
+            return {"valid": len(errors) == 0, "errors": errors, "warnings": warnings}
         try:
             from ..plugins import get_registry
 
@@ -770,6 +792,20 @@ class KBSchema:
             logger.warning("Schema validation failed for %s", entry_type, exc_info=True)
 
         return {"valid": len(errors) == 0, "errors": errors, "warnings": warnings}
+
+
+#: Off while an engine that never calls up is writing (``pyrite.engine.native``):
+#: its host runs the plugins' validators above the line.
+_PLUGIN_VALIDATORS: ContextVar[bool] = ContextVar("plugin_validators", default=True)
+
+
+@contextmanager
+def plugin_validators(run: bool) -> Iterator[None]:
+    token = _PLUGIN_VALIDATORS.set(run)
+    try:
+        yield
+    finally:
+        _PLUGIN_VALIDATORS.reset(token)
 
 
 #: Why a kb.yaml value is not returned in `kb_authored`: Pyrite's own text.

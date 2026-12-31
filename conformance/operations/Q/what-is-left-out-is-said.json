@@ -1,0 +1,22 @@
+{
+  "why": "A total that leaves an amount out says so: a sum that is short and silent is a wrong number (ADR-0056 section 2, a value that makes no row is reported).",
+  "fixture": "money",
+  "requests": [
+    {
+      "op": "index.aggregate",
+      "params": {
+        "agg": "sum(quantifiable.value)"
+      },
+      "expect": {
+        "result": {
+          "groups": {
+            "$nonempty": true
+          },
+          "notes": {
+            "$mentions": "unit"
+          }
+        }
+      }
+    }
+  ]
+}

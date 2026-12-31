@@ -1,0 +1,63 @@
+{
+  "why": "A set to the value the file has, an unset of a key it lacks and the same body write nothing and say so (ADR-0042 decision 3).",
+  "fixture": "writes",
+  "files": {
+    "notes/a-change-to-nothing.md": [
+      "---\n",
+      "id: a-change-to-nothing\n",
+      "type: note\n",
+      "title: 'Same'\n",
+      "when: 2024-03-01\n",
+      "count: 3\n",
+      "tags: [a, b]\n",
+      "updated_at: 2024-03-01T00:00:00Z\n",
+      "---\n",
+      "\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "a-change-to-nothing",
+        "ops": [{"op": "set", "field": "title", "value": "Same"}]
+      },
+      "expect": {"result": {"changed": false, "entry": {"id": "a-change-to-nothing"}}}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "a-change-to-nothing",
+        "ops": [
+          {"op": "set", "field": "when", "value": "2024-03-01"},
+          {"op": "set", "field": "count", "value": 3},
+          {"op": "set", "field": "tags", "value": ["a", "b"]}
+        ]
+      },
+      "expect": {"result": {"changed": false, "entry": {"id": "a-change-to-nothing"}}}
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "notes", "id": "a-change-to-nothing", "ops": [{"op": "unset", "field": "owner"}]},
+      "expect": {"result": {"changed": false, "entry": {"id": "a-change-to-nothing"}}}
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "notes", "id": "a-change-to-nothing", "ops": [{"op": "body", "value": "Text."}]},
+      "expect": {"result": {"changed": false, "entry": {"id": "a-change-to-nothing"}}}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "a-change-to-nothing",
+        "ops": [{"op": "set", "field": "title", "value": "Other"}, {"op": "set", "field": "count", "value": 3}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"title": "Other"}}},
+      "after": {"notes/a-change-to-nothing.md": {"$changed": true}}
+    }
+  ]
+}

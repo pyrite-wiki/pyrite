@@ -1,0 +1,38 @@
+{
+  "why": "A sum, a count and the tags are of the readable KBs alone: a number is an answer too.",
+  "fixture": "access",
+  "requests": [
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "sum(quantifiable.value)"},
+      "as": "reader",
+      "expect": {
+        "result": {"groups": {"$unordered": [{"unit": "USD", "count": 1, "value": {"$decimal": "10"}}]}}
+      },
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "count() by kb", "where": "type = payment"},
+      "as": "reader",
+      "expect": {"result": {"groups": {"$unordered": [{"key": {"kb": "open"}, "value": 3}]}}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.tags",
+      "params": {},
+      "as": "reader",
+      "expect": {
+        "result": {"tags": {"$unordered": [{"name": "shared", "count": 1}, {"name": "link", "count": 3}]}}
+      },
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "sum(quantifiable.value)"},
+      "expect": {
+        "result": {"groups": {"$unordered": [{"unit": "USD", "count": 2, "value": {"$decimal": "1010"}}]}}
+      }
+    }
+  ]
+}

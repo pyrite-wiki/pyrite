@@ -10,6 +10,8 @@ python3 conformance/run.py --adapter <executable> --level L0 [--fixture NAME]
 python3 conformance/run.py --adapter <executable> --level L0+ [--fixture NAME]
 ```
 
+The operation levels need one more call and none of these: `request`, below.
+
 `--adapter` is split like a shell command line, so `--adapter "python3 my_adapter.py"`
 works. The runner needs Python 3.11+ and its standard library only.
 
@@ -211,6 +213,54 @@ The `<fixture>/pin/<path>:line` case checks the tool's own pre-pin id.
 Pyrite currently reads `notes/untitled-idea.md` as `an-untitled-idea`. It
 must pin that id even while the format expects `'notes/untitled-idea'`.
 L0 skips pin cases and their gap lines.
+
+## `request` (L2, Q, O3, O4)
+
+```
+<adapter> request <kbs-dir>
+```
+
+`<kbs-dir>` holds one folder per KB, each with a `kb.yaml`; a KB is named by its
+folder. The adapter reads one JSON request per line on stdin and writes one JSON
+answer per line on stdout, in order, flushed after each, until stdin ends. All
+requests of a run go to one engine, so each sees the writes before it.
+
+```json
+{"op": "entry.get", "params": {"kb": "notes", "id": "one"}, "caller": {"acting": null, "reach": "local", "grants": null}}
+{"ok": true, "exit": 0, "result": {"entry": {"id": "one"}}}
+{"ok": false, "exit": 1, "error": "KB not found: nowhere", "error_code": "KB_NOT_FOUND", "retryable": false}
+```
+
+- **`caller`** is who asks, already resolved (ADR-0059): `acting` (a name or
+  null), `reach` (`local` or `network`) and `grants`, the verbs held on each KB
+  out of `read`, `write`, `claim`, `meta-append` and `admin`. `null` grants are
+  the operator: every verb on every KB. A request with no caller is refused.
+- **`exit`** is what a command line would end with (ADR-0046): 0 answered, 2 the
+  request itself is wrong (`INVALID_PARAMETER`), 1 every other refusal and a
+  fault of the tool's own. A refusal has `error`, `error_code` and `retryable`
+  and may have more; it has no `result`.
+- **The envelope is closed.** `op`, `params` and `caller` are all a request has;
+  any other key is a wrong request, as an unknown parameter is, and so is a line
+  that is no JSON object in UTF-8. `NaN` and `Infinity` are not JSON, on the way
+  in or out. Either way there is one answer for the line, and the next is read.
+- **Not supported.** An engine that lacks an operation, a protocol or an option
+  answers `error_code` `ENGINE_UNSUPPORTED`; an adapter may answer
+  `{"unsupported": "<reason>"}` for it. An adapter with no `request` at all
+  exits 64. The case is then `UNSUP`, a gap. Checks of the request and the
+  caller come first: an engine may not answer "not supported" about a KB the
+  caller cannot read. A request answered so must have changed nothing.
+- **The files.** The runner reads every file under `<kbs-dir>` before and after
+  each request, `.git` apart. A tool keeps its own state under
+  `CONFORMANCE_SCRATCH`, and locks and temporary files out of the KB's tree
+  (ADR-0055 decision 3.8).
+- **A process that ends, or gives no answer in 60 seconds,** fails the case that
+  asked. The rest go on with a new process on a fresh copy.
+
+The operations, their params and their results are Pyrite's engine contract,
+version 0 and experimental (`pyrite/engine/contract.py`). `adapters/engine` is
+the adapter for any engine behind it: `--engine native` or `--engine fes`, or
+`PYRITE_ENGINE`. A known-gaps file is named by the last word of `--adapter`, so
+name the engine there to have its own list read.
 
 ## What the runner checks on its own
 

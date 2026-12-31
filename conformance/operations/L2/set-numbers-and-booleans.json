@@ -1,0 +1,45 @@
+{
+  "why": "A number and a boolean are written as such, not as text.",
+  "fixture": "writes",
+  "files": {
+    "notes/set-numbers-and-booleans.md": [
+      "---\n",
+      "id: set-numbers-and-booleans\n",
+      "type: note\n",
+      "title: Kinds\n",
+      "count: 1 # so far\n",
+      "ratio: 0.25\n",
+      "flag: false\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "set-numbers-and-booleans",
+        "ops": [
+          {"op": "set", "field": "count", "value": 2},
+          {"op": "set", "field": "ratio", "value": 0.5},
+          {"op": "set", "field": "flag", "value": true}
+        ]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "set-numbers-and-booleans"}}},
+      "after": {
+        "notes/set-numbers-and-booleans.md": [
+          "---\n",
+          "id: set-numbers-and-booleans\n",
+          "type: note\n",
+          "title: Kinds\n",
+          "count: 2 # so far\n",
+          "ratio: 0.5\n",
+          "flag: true\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

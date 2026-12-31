@@ -73,6 +73,9 @@ DELEGATES_TO_THE_WRITE_FUNCTION: dict[tuple[str, str], str] = {
 ENTRY_FILE_WRITERS_NOT_YET_CONVERTED: dict[tuple[str, str], str] = {}
 
 NOT_AN_ENTRY_FILE: dict[tuple[str, str], str] = {
+    ("pyrite/engine/fes.py", "Library.__init__"): (
+        "the configuration of the other engine's own library, in Pyrite's scratch folder"
+    ),
     (
         "pyrite/services/worktree_service.py",
         "WorktreeService.ensure_worktree",

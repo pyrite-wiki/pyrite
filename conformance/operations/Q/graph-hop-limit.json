@@ -1,0 +1,38 @@
+{
+  "why": "Each hop adds one step of the walk, across KBs; no limit asked means as far as it goes.",
+  "fixture": "graph",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable(holding, relation=feeds, hops=1)"},
+      "expect": {"result": {"hits": {"$unordered": ["middle"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable(holding, relation=feeds, hops=2)"},
+      "expect": {"result": {"hits": {"$unordered": ["middle", "base"], "$by": "id"}, "total": 2}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable(holding, relation=feeds, hops=3)"},
+      "expect": {"result": {"hits": {"$unordered": ["middle", "base", "branch"], "$by": "id"}, "total": 3}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable(holding, relation=feeds)"},
+      "expect": {
+        "result": {"hits": {"$unordered": ["middle", "base", "branch", "outlet"], "$by": "id"}, "total": 4}
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable(holding, hops=0)"},
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable(holding, hops=many)"},
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1}
+    }
+  ]
+}

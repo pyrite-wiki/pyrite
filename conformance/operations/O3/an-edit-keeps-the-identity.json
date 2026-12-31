@@ -1,0 +1,31 @@
+{
+  "why": "`id` and `type` are not edited like other fields: a rename changes the one, nothing the other.",
+  "fixture": "writes",
+  "files": {
+    "notes/an-edit-keeps-the-identity.md": [
+      "---\n",
+      "id: an-edit-keeps-the-identity\n",
+      "type: note\n",
+      "title: Target\n",
+      "summary: one\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "an-edit-keeps-the-identity",
+        "ops": [{"op": "set", "field": "id", "value": "other"}]
+      },
+      "expect": {"refused": "VALIDATION_FAILED", "exit": 1}
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "notes", "id": "an-edit-keeps-the-identity", "ops": [{"op": "unset", "field": "type"}]},
+      "expect": {"refused": "VALIDATION_FAILED", "exit": 1}
+    }
+  ]
+}

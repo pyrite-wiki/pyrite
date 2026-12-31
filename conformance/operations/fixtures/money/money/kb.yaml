@@ -1,0 +1,13 @@
+name: money
+kb_type: generic
+types:
+  payment:
+    protocols: [temporal, quantifiable]
+    fields:
+      amount: {type: number}
+      currency: {type: text}
+      purpose: {type: text}
+      paid: {type: date}
+    slots:
+      temporal: {at: paid}
+      quantifiable: {value: amount, unit: currency, kind: purpose}

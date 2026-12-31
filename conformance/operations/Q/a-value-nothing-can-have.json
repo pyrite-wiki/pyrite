@@ -1,0 +1,46 @@
+{
+  "why": "A value outside the few there are is a mistake in the question, not a question with no answer (ADR-0056 section 5).",
+  "fixture": "times",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {
+        "where": "temporal.precision = days"
+      },
+      "expect": {
+        "refused": "QUERY_CLAUSE",
+        "exit": 1
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "where": "temporal.year > soon"
+      },
+      "expect": {
+        "refused": "QUERY_CLAUSE",
+        "exit": 1
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "where": "temporal.month = 3"
+      },
+      "expect": {
+        "refused": "QUERY_CLAUSE",
+        "exit": 1
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "where": "connective.origin = guess"
+      },
+      "expect": {
+        "refused": "QUERY_CLAUSE",
+        "exit": 1
+      }
+    }
+  ]
+}

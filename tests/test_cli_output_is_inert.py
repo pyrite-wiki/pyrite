@@ -1281,6 +1281,7 @@ CELLS_BUILT_ELSEWHERE: dict[tuple[str, str, str], str] = {
     (_SW, "sw_backlog", "row_data"): "a list of literal() cells, and a rank number",
     (_SW, "sw_board_cmd", "status_str"): "empty, or Text.from_markup of our own words",
     ("pyrite/cli/kb_commands.py", "kb_discover", "status"): "Text.from_markup of our own words",
+    ("pyrite/cli/clauses.py", "print_aggregate", "cells"): "a list of literal() cells",
     # `search` is nested in `register_search_command`: one site, both names.
     (_SEARCH, "register_search_command", "cells"): "a list of literal() cells",
     (_SEARCH, "search", "cells"): "a list of literal() cells",

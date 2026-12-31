@@ -9,7 +9,11 @@ protocol.  App-state tables (kb, user, repo, etc.) stay in PyriteDB/ORM.
 from __future__ import annotations
 
 import math
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from ...protocols.query import ProtocolQuery
+
 
 #: The vector leg returns no row less similar to the query than this (cosine).
 #: 0.155 is where the cutoff has always sat on SQLite: it was written as an L2
@@ -106,6 +110,7 @@ class SearchBackend(Protocol):
         include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         """List entries with pagination and optional filters."""
         ...
@@ -119,6 +124,7 @@ class SearchBackend(Protocol):
         include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
+        where: ProtocolQuery | None = None,
     ) -> int:
         """Count entries matching filters.
 
@@ -166,6 +172,7 @@ class SearchBackend(Protocol):
         state: str | None = None,
         status: str | None = None,
         non_empty: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         """Full-text search across entries."""
         ...
@@ -221,6 +228,7 @@ class SearchBackend(Protocol):
         include_archived: bool = False,
         kb_names: set[str] | list[str] | None = None,
         non_empty: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         """KNN search over stored embeddings, honouring the same filters as
         :meth:`search`.
@@ -302,12 +310,18 @@ class SearchBackend(Protocol):
         offset: int = 0,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Get entries that link TO this entry; sources outside ``readable_kbs`` dropped."""
         ...
 
     def get_outlinks(
-        self, entry_id: str, kb_name: str, *, readable_kbs: set[str] | None
+        self,
+        entry_id: str,
+        kb_name: str,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Get entries this entry links TO; a target outside ``readable_kbs`` reads as missing."""
         ...
@@ -328,6 +342,7 @@ class SearchBackend(Protocol):
         limit: int = 500,
         *,
         readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> dict[str, Any]:
         """Multi-hop BFS graph traversal returning {nodes, edges}, within ``readable_kbs``."""
         ...
@@ -337,7 +352,11 @@ class SearchBackend(Protocol):
         ...
 
     def get_orphans(
-        self, kb_name: str | None = None, *, readable_kbs: set[str] | None
+        self,
+        kb_name: str | None = None,
+        *,
+        readable_kbs: set[str] | None,
+        link_origin: str = "wikilink",
     ) -> list[dict[str, Any]]:
         """Get entries with no links (neither direction); inbound from ``readable_kbs`` only."""
         ...
@@ -420,4 +439,22 @@ class SearchBackend(Protocol):
 
     def get_global_counts(self, kb_names: set[str] | list[str] | None = None) -> dict[str, int]:
         """Get tag and link counts, restricted to ``kb_names`` when given."""
+        ...
+
+    # ── protocol tables (ADR-0056) ───────────────────────────────────
+
+    def aggregate(self, query: ProtocolQuery, **filters: Any) -> dict[str, Any]:
+        """``query.agg`` over the entries ``list_entries(**filters)`` would give."""
+        ...
+
+    def protocol_stamp(self, kb_name: str) -> dict[str, str]:
+        """``{type: fingerprint}`` of the slots the KB's derived rows were made under."""
+        ...
+
+    def set_protocol_stamp(self, kb_name: str, bindings: dict[str, str]) -> None:
+        """Record them, when a sync has made the rows again."""
+        ...
+
+    def stamp_first(self, kb_name: str, entry_type: str, binding: str) -> None:
+        """Record them for a type with the KB's first entry of it."""
         ...

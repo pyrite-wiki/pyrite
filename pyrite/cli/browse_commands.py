@@ -6,10 +6,13 @@ Commands: list-entries, batch-read, orient, recent, timeline, tags, backlinks
 
 from __future__ import annotations
 
+from typing import Any
+
 import typer
 from rich.table import Table
 from rich.text import Text
 
+from ..arguments import LINK_ORIGIN
 from ..exceptions import PyriteError, ValidationError
 from ..schema import parse_since
 from ..services.access_policy import UNSCOPED
@@ -19,7 +22,15 @@ from ..services.read_shaping import (
     project_fields,
     unmatched_fields,
 )
-from .context import ROW_COUNT_MAX, cli_context, require_kb
+from .arguments import typer_bounds
+from .clauses import (
+    AGG_OPTION,
+    WHERE_OPTION,
+    note_warnings,
+    print_aggregate,
+    refuses_bad_clause,
+)
+from .context import ROW_COUNT_MAX, cli_context, on_engine, require_kb
 from .output import (
     _iso_date,
     cli_console,
@@ -97,6 +108,8 @@ def register_browse_commands(app: typer.Typer) -> None:
         offset: int = typer.Option(
             0, "--offset", min=0, max=ROW_COUNT_MAX, help="Pagination offset"
         ),
+        where: list[str] | None = WHERE_OPTION,
+        agg: str | None = AGG_OPTION,
         fields: str = typer.Option(None, "--fields", help="Comma-separated fields to return"),
         output_format: str = typer.Option(
             "json",
@@ -107,7 +120,16 @@ def register_browse_commands(app: typer.Typer) -> None:
     ):
         """Browse entries with filters and pagination."""
         limit = min(limit, 200)
-        with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
+        with (
+            refuses_bad_clause(output_format),
+            cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc),
+        ):
+            query = svc.protocol_query(where, agg, kb_name=kb_name)
+            if query is not None and query.agg:
+                answer = svc.aggregate(query, kb_name=kb_name, entry_type=entry_type, tag=tag)
+                notes = svc.protocol_notices(query, kb_name=kb_name)
+                print_aggregate(answer, notes, output_format)
+                return
             entries = svc.list_entries(
                 kb_name=kb_name,
                 entry_type=entry_type,
@@ -117,8 +139,10 @@ def register_browse_commands(app: typer.Typer) -> None:
                 limit=limit,
                 offset=offset,
                 include_warnings=True,
+                where=query,
             )
-            total = svc.count_entries(kb_name=kb_name, entry_type=entry_type, tag=tag)
+            total = svc.count_entries(kb_name=kb_name, entry_type=entry_type, tag=tag, where=query)
+            notes = svc.protocol_notices(query, kb_name=kb_name) if query else []
 
             # Apply field projection. One rule for every read surface (#193).
             fields_list = parse_cli_fields(fields)
@@ -135,6 +159,9 @@ def register_browse_commands(app: typer.Typer) -> None:
                 "offset": offset,
                 "has_more": offset + limit < total,
             }
+            if notes:
+                resp_data["warnings"] = notes
+                note_warnings(notes)
 
             formatted = _format_output(resp_data, output_format, fields=fields_list)
             if formatted is not None:
@@ -690,6 +717,15 @@ def register_browse_commands(app: typer.Typer) -> None:
     def backlinks_cmd(
         entry_id: str = typer.Argument(..., help="Entry ID to find backlinks for"),
         kb_name: str = typer.Option(..., "--kb", "-k", help="Knowledge base name"),
+        origin: str | None = typer.Option(
+            None,
+            "--origin",
+            **typer_bounds(LINK_ORIGIN),
+            help=(
+                "Which edges count: 'wikilink' (written links, the default) or 'all', which "
+                "adds reference fields, parents and relationship entries and says each one's origin"
+            ),
+        ),
         output_format: str = typer.Option(
             "json",
             "--format",
@@ -705,7 +741,7 @@ def register_browse_commands(app: typer.Typer) -> None:
         Add a link with `pyrite link` or `pyrite create --link`.
         """
         with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
-            from ..exceptions import PyriteError
+            from ..exceptions import EngineUnsupportedError, PyriteError
             from ..services.graph_service import GraphService
             from ..utils.errors import cli_error_from
 
@@ -715,8 +751,27 @@ def register_browse_commands(app: typer.Typer) -> None:
             except PyriteError as e:
                 cli_error_from(e, output_format)
 
-            graph_svc = GraphService(db)
-            links = graph_svc.get_backlinks(entry_id, kb_name, readable_kbs=UNSCOPED)
+            graph_svc: Any = svc if on_engine() else GraphService(db)
+            try:
+                links = graph_svc.get_backlinks(
+                    entry_id, kb_name, readable_kbs=UNSCOPED, link_origin=origin or "wikilink"
+                )
+                if origin is None:  # ADR-0056 D19: say so where the default will change it
+                    try:
+                        every = graph_svc.get_backlinks(
+                            entry_id, kb_name, readable_kbs=UNSCOPED, link_origin="all"
+                        )
+                    except EngineUnsupportedError:  # no such edges there, so no change to tell of
+                        every = links
+                    if more := len(every) - len(links):
+                        typer.echo(
+                            f"Warning: {more} more refer to this entry by a field, a parent or a "
+                            "relationship entry. --origin all shows them, and is the default from "
+                            "0.30; --origin wikilink keeps this answer.",
+                            err=True,
+                        )
+            except PyriteError as e:
+                cli_error_from(e, output_format)
 
             if not links and output_format == "rich":
                 console.print(

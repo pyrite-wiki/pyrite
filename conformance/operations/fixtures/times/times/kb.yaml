@@ -1,0 +1,15 @@
+name: times
+kb_type: generic
+types:
+  happening:
+    protocols: [temporal]
+    fields:
+      date: {type: date}
+  span:
+    protocols: [temporal]
+    fields:
+      began: {type: date}
+      ended: {type: date}
+      deadline: {type: date}
+    slots:
+      temporal: {start: began, end: ended, due: deadline}

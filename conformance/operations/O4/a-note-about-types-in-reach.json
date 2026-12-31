@@ -1,0 +1,18 @@
+{
+  "why": "Only a type of the unreadable KB is locatable: the note is about the types the caller can see, and says nothing satisfies it.",
+  "fixture": "access",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "locatable.near(59.91, 10.75, 5)"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$exactly": []}, "total": 0, "notes": {"$mentions": "locatable"}}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "locatable.near(59.91, 10.75, 5)"},
+      "expect": {"result": {"hits": {"$unordered": ["safe-house"], "$by": "id"}}}
+    }
+  ]
+}

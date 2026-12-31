@@ -1,0 +1,24 @@
+{
+  "why": "What a caller may do is its grants: reaching the engine from the same machine, or as nobody in particular, adds none (ADR-0059 decision 1).",
+  "fixture": "access",
+  "requests": [
+    {
+      "op": "entry.delete",
+      "params": {"kb": "open", "id": "thing"},
+      "caller": {"acting": null, "reach": "local", "grants": {"open": ["read"]}},
+      "expect": {"refused": "FORBIDDEN", "exit": 1}
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "open", "id": "thing"},
+      "caller": {"acting": "user:admin", "reach": "local", "grants": {}},
+      "expect": {"refused": "KB_NOT_FOUND", "exit": 1}
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "open", "id": "thing"},
+      "caller": {"acting": null, "reach": "network", "grants": {"*": ["read"]}},
+      "expect": {"refused": "KB_NOT_FOUND", "exit": 1}
+    }
+  ]
+}

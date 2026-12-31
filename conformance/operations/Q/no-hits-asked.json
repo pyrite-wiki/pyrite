@@ -1,0 +1,16 @@
+{
+  "why": "`limit: 0` asks for what goes with the hits and none of them, of a listing and of a search alike.",
+  "fixture": "times",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"limit": 0},
+      "expect": {"result": {"hits": {"$exactly": []}, "more": true}}
+    },
+    {
+      "op": "index.query",
+      "params": {"limit": 0, "text": "overdue"},
+      "expect": {"result": {"hits": {"$exactly": []}, "more": true}}
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "why": "A request that names no caller, or a caller with no grants, is refused: silence is never the operator (ADR-0059 decision 1).",
+  "fixture": "writes",
+  "requests": [
+    {
+      "op": "kb.list",
+      "params": {},
+      "caller": null,
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false}
+    },
+    {
+      "op": "kb.list",
+      "params": {},
+      "caller": {"acting": null, "reach": "local"},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false}
+    },
+    {
+      "op": "entry.delete",
+      "params": {"kb": "notes", "id": "bystander"},
+      "caller": null,
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false}
+    }
+  ]
+}

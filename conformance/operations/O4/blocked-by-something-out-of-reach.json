@@ -1,0 +1,25 @@
+{
+  "why": "A task that waits for an unreadable one is not shown as blocked: the word would give away the status of something the caller may not read.",
+  "fixture": "access",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "connective.blocked"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$exactly": []}, "total": 0}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.ready and title = Waits"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$unordered": ["waits"], "$by": "id"}, "total": 1}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.blocked"},
+      "expect": {"result": {"hits": {"$unordered": ["waits"], "$by": "id"}}}
+    }
+  ]
+}

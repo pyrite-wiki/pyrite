@@ -1,0 +1,41 @@
+{
+  "why": "With no `kb`, a read covers the caller's KBs and does not say that there are others: not in a hit, a count, a note or a list.",
+  "fixture": "access",
+  "requests": [
+    {
+      "op": "kb.list",
+      "params": {},
+      "as": "reader",
+      "expect": {"result": {"kbs": {"$unordered": ["open"], "$by": "name"}}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"text": "falcon"},
+      "as": "reader",
+      "expect": {
+        "result": {"hits": {"$unordered": ["thing"], "$by": "id"}, "more": false, "notes": {"$exactly": []}}
+      },
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "quantifiable.value > 0"},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$unordered": ["thing"], "$by": "id"}, "total": 1}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"tags": ["shared"]},
+      "as": "reader",
+      "expect": {"result": {"hits": {"$unordered": ["thing"], "$by": "id"}, "total": 1}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "quantifiable.value > 0"},
+      "expect": {"result": {"total": 2}}
+    }
+  ]
+}

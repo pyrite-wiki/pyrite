@@ -63,6 +63,8 @@ def alembic_config(connection=None) -> Config:
 # Objects only one dialect has, by design: SQLite's FTS5 and sqlite-vec
 # tables and its migration bookkeeping; alembic's own bookkeeping.
 _SQLITE_ONLY_TABLE_PREFIXES = ("entry_fts", "vec_entry", "sqlite_")
+# Derived tables, made or remade by the open itself and never migrated (ADR-0056).
+_DERIVED_TABLE_PREFIX = "proto_"
 _BOOKKEEPING_TABLES = {"schema_version", "alembic_version"}
 
 # Every column a SQLite migration from v7 on adds to a table that existed at
@@ -109,7 +111,7 @@ def _plugin_tables() -> set[str]:
 def _comparable(name: str) -> bool:
     return (
         name not in _BOOKKEEPING_TABLES
-        and not name.startswith(_SQLITE_ONLY_TABLE_PREFIXES)
+        and not name.startswith((*_SQLITE_ONLY_TABLE_PREFIXES, _DERIVED_TABLE_PREFIX))
         and name not in _plugin_tables()
     )
 

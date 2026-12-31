@@ -1,0 +1,58 @@
+{
+  "why": "A file whose frontmatter does not parse is an entry that cannot be read, not a missing one: every operation says so and leaves its bytes.",
+  "fixture": "writes",
+  "files": {
+    "notes/broken.md": [
+      "---\n",
+      "id: broken\n",
+      "type: note\n",
+      "title: \"Never closed\n",
+      "summary: [a, b\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "alone": true,
+  "requests": [
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "broken"},
+      "expect": {"refused": "ENTRY_UNREADABLE", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "notes", "id": "broken", "ops": [{"op": "set", "field": "title", "value": "x"}]},
+      "expect": {"refused": "ENTRY_UNREADABLE", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "entry.edit",
+      "params": {"kb": "notes", "id": "broken", "ops": [{"op": "body", "value": "x"}]},
+      "expect": {"refused": "ENTRY_UNREADABLE", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "entry.rename",
+      "params": {"kb": "notes", "id": "broken", "to": "mended"},
+      "expect": {"refused": "ENTRY_UNREADABLE", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "entry.delete",
+      "params": {"kb": "notes", "id": "broken"},
+      "expect": {"refused": "ENTRY_UNREADABLE", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "index.links",
+      "params": {"kb": "notes", "id": "broken"},
+      "expect": {"refused": "ENTRY_UNREADABLE", "exit": 1, "retryable": false}
+    },
+    {
+      "op": "entry.create",
+      "params": {"kb": "notes", "type": "note", "id": "broken", "fields": {"title": "Over it"}},
+      "expect": {"refused": "ENTRY_EXISTS", "exit": 1}
+    },
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "bystander"},
+      "expect": {"result": {"entry": {"id": "bystander"}}}
+    }
+  ]
+}

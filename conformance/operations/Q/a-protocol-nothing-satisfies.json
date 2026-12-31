@@ -1,0 +1,26 @@
+{
+  "why": "A query on a protocol no type in view satisfies is empty and says why; one that merely finds nothing does not (ADR-0056 section 5).",
+  "fixture": "times",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "quantifiable.value > 0"},
+      "expect": {"result": {"hits": {"$exactly": []}, "total": 0, "notes": {"$mentions": "quantifiable"}}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "identifiable.resolves(acme)"},
+      "expect": {"result": {"hits": {"$exactly": []}, "total": 0, "notes": {"$mentions": "identifiable"}}}
+    },
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "sum(quantifiable.value)"},
+      "expect": {"result": {"groups": {"$exactly": []}, "notes": {"$mentions": "quantifiable"}}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "temporal.overlaps(1500, 1501) and type = happening"},
+      "expect": {"result": {"hits": {"$exactly": []}, "notes": {"$exactly": []}}}
+    }
+  ]
+}

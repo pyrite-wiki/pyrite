@@ -105,6 +105,14 @@ def _entry(row: Mapping[str, Any], tags: list[str], links: list[dict[str, Any]])
     return entry
 
 
+def checker_entry_of(
+    row: Mapping[str, Any], tags: list[str], links: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """The same, for a caller with no database: ``row`` with its tags and
+    outgoing links, as the engine interface gave them."""
+    return _entry(row, tags, links)
+
+
 def checker_entry(db: Any, row: Mapping[str, Any]) -> dict[str, Any]:
     """The entry a checker sees for one index ``row`` (a whole ``entry`` row,
     ``SELECT *``; a mapping or a ``sqlite3.Row``). Reads the item's tags and

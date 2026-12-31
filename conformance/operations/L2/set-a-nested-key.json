@@ -1,0 +1,52 @@
+{
+  "why": "A nested key is set by its path; its siblings' bytes stay (ADR-0042 decision 1).",
+  "fixture": "writes",
+  "files": {
+    "notes/set-a-nested-key.md": [
+      "---\n",
+      "id: set-a-nested-key\n",
+      "type: note\n",
+      "title: Nested\n",
+      "visits:\n",
+      "- place: \"north\"          # by boat\n",
+      "  since: 2020\n",
+      "- since:   2021\n",
+      "  place: south      # change me\n",
+      "  note: 'kept'\n",
+      "custom: {deep: {er: 1}, b:  2}\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "set-a-nested-key",
+        "ops": [
+          {"op": "set", "field": "visits[1].place", "value": "coast"},
+          {"op": "set", "field": "custom.deep.er", "value": 3}
+        ]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "set-a-nested-key"}}},
+      "after": {
+        "notes/set-a-nested-key.md": [
+          "---\n",
+          "id: set-a-nested-key\n",
+          "type: note\n",
+          "title: Nested\n",
+          "visits:\n",
+          "- place: \"north\"          # by boat\n",
+          "  since: 2020\n",
+          "- since:   2021\n",
+          "  place: coast      # change me\n",
+          "  note: 'kept'\n",
+          "custom: {deep: {er: 3}, b:  2}\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

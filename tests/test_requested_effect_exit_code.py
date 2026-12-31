@@ -1145,6 +1145,7 @@ SAFE = {
 READ_ONLY = [
     "pyrite auth status",
     "pyrite auth whoami",
+    "pyrite collections entries",
     "pyrite collections list",
     "pyrite collections query",
     "pyrite config",
@@ -1174,6 +1175,7 @@ READ_ONLY = [
     "pyrite list-entries",
     "pyrite orient",
     "pyrite protocol list",
+    "pyrite protocol show",
     "pyrite qa assess",
     "pyrite qa duplicates",
     "pyrite qa check-urls",
@@ -1677,6 +1679,10 @@ EXIT_CALLS = {
 # PRINTS: a printed failure (red text, "failed", "Error") with no exit after it in its block,
 #         which is how a failure inside a result dict hides from the first scan.
 HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
+    ("pyrite/cli/browse_commands.py", "backlinks_cmd"): (
+        "safe",
+        "the read answered; only the word about the coming default needs the edges an engine lacks",
+    ),
     ("pyrite/admin_cli.py", "kb_discover"): (
         "safe",
         "a refused name is reported per row and the run registers the rest (#2244)",

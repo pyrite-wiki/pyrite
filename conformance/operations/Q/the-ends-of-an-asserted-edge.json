@@ -1,0 +1,95 @@
+{
+  "why": "`connective.from` and `connective.to` are the two ends of the edges an entry asserts: a payment is found by who paid, a stake by who holds it. The entry found is the one that says so, not either end. A group is read from the same edge the clauses chose.",
+  "fixture": "graph",
+  "files": {
+    "stakes/kb.yaml": [
+      "name: stakes\n",
+      "kb_type: generic\n",
+      "types:\n",
+      "  org: {}\n",
+      "  stake:\n",
+      "    protocols: [connective]\n",
+      "    fields:\n",
+      "      source: {type: object-ref}\n",
+      "      sink: {type: object-ref}\n",
+      "    slots:\n",
+      "      connective: {from: source, to: sink, relation: {const: feeds}}\n"
+    ],
+    "stakes/stake-1.md": [
+      "---\n",
+      "id: stake-1\n",
+      "type: stake\n",
+      "title: stake-1\n",
+      "source: mill\n",
+      "sink: shop\n",
+      "---\n"
+    ],
+    "stakes/mill.md": [
+      "---\n",
+      "id: mill\n",
+      "type: org\n",
+      "title: mill\n",
+      "---\n",
+      "Writes about [[shop-2]].\n"
+    ],
+    "stakes/shop.md": [
+      "---\n",
+      "id: shop\n",
+      "type: org\n",
+      "title: shop\n",
+      "---\n",
+      "A shop.\n"
+    ],
+    "stakes/shop-2.md": [
+      "---\n",
+      "id: shop-2\n",
+      "type: org\n",
+      "title: shop-2\n",
+      "---\n",
+      "Another.\n"
+    ]
+  },
+  "alone": true,
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "connective.from = mill and connective.relation = feeds"},
+      "expect": {"result": {"hits": {"$unordered": ["stake-1"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.from = 'stakes:mill' and connective.to = 'stakes:shop'"},
+      "expect": {"result": {"hits": {"$unordered": ["stake-1"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.from in (shop, nowhere)"},
+      "expect": {"result": {"hits": {"$unordered": [], "$by": "id"}, "total": 0}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.to = shop-2"},
+      "expect": {"result": {"hits": {"$unordered": ["mill"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.to in (shop, shop-2) and connective.origin = relationship"},
+      "expect": {"result": {"hits": {"$unordered": ["stake-1"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.from > mill"},
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["connective.from"]}
+    },
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "count(*) by connective.to", "where": "type = stake"},
+      "expect": {"result": {"groups": {"$unordered": [{"key": {"connective.to": "stakes:mill"}, "value": 1}, {"key": {"connective.to": "stakes:shop"}, "value": 1}]}}}
+    },
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "count(*) by connective.from, connective.to", "where": "connective.relation = feeds", "kb": "stakes"},
+      "expect": {"result": {"groups": {"$exactly": [{"key": {"connective.from": "stakes:mill", "connective.to": "stakes:shop"}, "count": 1, "value": 1}]}}}
+    }
+  ]
+}

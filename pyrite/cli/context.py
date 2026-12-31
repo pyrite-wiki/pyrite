@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import os
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -39,6 +40,12 @@ def __getattr__(name: str) -> Any:
         globals()[name] = val
         return val
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def on_engine() -> str | None:
+    """The engine ``PYRITE_ENGINE`` names, when the command should run on the
+    engine interface instead of the services (``pyrite.engine.surface``)."""
+    return os.environ.get("PYRITE_ENGINE") or None
 
 
 def _ensure_lazy(*names: str) -> None:
@@ -190,9 +197,41 @@ def cli_context(
     """
     config, db, svc = _init_base(kbs, output_format, require_folder)
     try:
-        yield config, db, svc
+        if on_engine():
+            with _on_engine(config, db, output_format) as (no_db, engine_service):
+                yield config, no_db, engine_service
+        else:
+            yield config, db, svc
     finally:
         db.close()
+
+
+def engine_service(config: PyriteConfig, db: PyriteDB) -> Any:
+    from ..services.on_engine import ServiceOnEngine
+
+    return ServiceOnEngine.opened(config, db)
+
+
+@contextmanager
+def _on_engine(
+    config: PyriteConfig, db: PyriteDB, output_format: str | None
+) -> Generator[tuple[Any, Any], None, None]:
+    """The command's ``db`` and ``svc`` when ``PYRITE_ENGINE`` is set: no
+    database, and a service that speaks the engine interface (experimental).
+    What the engine cannot answer is printed as any refusal is."""
+    from ..engine.surface import NoDatabase
+    from ..exceptions import EngineUnsupportedError
+    from ..utils.errors import cli_error_from
+
+    service = engine_service(config, db)
+    try:
+        yield NoDatabase(), service
+    except EngineUnsupportedError as exc:
+        if output_format is None:
+            raise
+        cli_error_from(exc, output_format)
+    finally:
+        service.close()
 
 
 @contextmanager

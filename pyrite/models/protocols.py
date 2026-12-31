@@ -241,14 +241,46 @@ class ProtocolCheckResult:
     message: str = ""
 
 
+def _checked_by_schema(cls: type, name: str, bound: Any) -> ProtocolCheckResult | None:
+    """The answer of the type's slots, or None to ask the class."""
+    from ..protocols.registry import PROTOCOLS
+
+    if name in bound.by_class:
+        needs = [s for s in PROTOCOLS[name].slots if s.name in PROTOCOLS[name].needs]
+        return ProtocolCheckResult(
+            name,
+            cls.__name__,
+            satisfied=True,
+            method="nominal",
+            message=(
+                f"only its Python class says so; declare one of its fields in kb.yaml: "
+                f"{', '.join(str(s.default) for s in needs if s.default)}"
+            ),
+        )
+    if name in bound.satisfied:
+        declared = any(b.protocol == name and b.origin == "declared" for b in bound.bindings)
+        return ProtocolCheckResult(
+            name, cls.__name__, satisfied=True, method="slots" if declared else "schema"
+        )
+    said = [f["message"] for f in bound.findings if f["protocol"] == name]
+    if name in PROTOCOLS and name not in PROTOCOL_REGISTRY:
+        return ProtocolCheckResult(
+            name, cls.__name__, satisfied=False, method="slots", message="; ".join(said)
+        )
+    return None
+
+
 def check_protocol_satisfaction(
     entry_class: type,
     protocol_names: list[str],
     type_schema: Any | None = None,
+    bound: Any | None = None,
 ) -> list[ProtocolCheckResult]:
     """Check whether an entry class satisfies declared protocols.
 
-    Uses three-tier checking:
+    With ``bound`` (``pyrite.protocols.bindings.TypeBindings``) the schema
+    answers first (ADR-0056 section 4): the type satisfies a protocol whose
+    slot is bound to a field it declares. Then three tiers:
     1. Nominal: class inherits the protocol mixin
     2. Structural: class has the protocol's fields as dataclass fields
     3. Schema: TypeSchema declares fields matching the protocol (for GenericEntry)
@@ -257,12 +289,16 @@ def check_protocol_satisfaction(
         entry_class: The entry class to check.
         protocol_names: List of protocol names the type declares.
         type_schema: Optional TypeSchema for schema-level checking.
+        bound: The type's slot bindings in its KB.
 
     Returns:
         List of ProtocolCheckResult, one per protocol.
     """
     results = []
     for proto_name in protocol_names:
+        if bound is not None and (result := _checked_by_schema(entry_class, proto_name, bound)):
+            results.append(result)
+            continue
         proto_cls = PROTOCOL_REGISTRY.get(proto_name)
         if proto_cls is None:
             # Check plugin-provided protocols

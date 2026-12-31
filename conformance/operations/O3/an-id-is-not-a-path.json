@@ -1,0 +1,26 @@
+{
+  "why": "An id with a slash or a leading dot never names a file, inside the KB or out of it.",
+  "fixture": "writes",
+  "requests": [
+    {
+      "op": "entry.create",
+      "params": {"kb": "notes", "type": "note", "id": "../out", "fields": {"title": "Out"}},
+      "expect": {"refused": "VALIDATION_FAILED", "exit": 1}
+    },
+    {
+      "op": "entry.create",
+      "params": {"kb": "notes", "type": "note", "id": "a/b", "fields": {"title": "Out"}},
+      "expect": {"refused": "VALIDATION_FAILED", "exit": 1}
+    },
+    {
+      "op": "entry.create",
+      "params": {"kb": "notes", "type": "note", "id": ".kb", "fields": {"title": "Out"}},
+      "expect": {"refused": "VALIDATION_FAILED", "exit": 1}
+    },
+    {
+      "op": "entry.rename",
+      "params": {"kb": "notes", "id": "bystander", "to": "../out"},
+      "expect": {"refused": "VALIDATION_FAILED", "exit": 1}
+    }
+  ]
+}

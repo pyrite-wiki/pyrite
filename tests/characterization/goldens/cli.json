@@ -393,6 +393,13 @@
         "required": true
       },
       {
+        "kind": "parse",
+        "name": "origin",
+        "opts": [
+          "--origin"
+        ]
+      },
+      {
         "kind": "text",
         "name": "output_format",
         "opts": [
@@ -556,6 +563,99 @@
       }
     ],
     "shared_format": false,
+    "short_format": false,
+    "unknown_option": {
+      "no_rich": {
+        "exit_code": 2,
+        "stderr": {
+          "ansi": false,
+          "box": false,
+          "text": true
+        },
+        "stdout": {
+          "error_code": "USAGE_ERROR",
+          "error_names_the_option": true,
+          "keys": [
+            "error",
+            "error_code",
+            "outcome",
+            "retryable",
+            "suggestion"
+          ],
+          "outcome": "error",
+          "retryable": false,
+          "suggestion_names_help": true
+        }
+      },
+      "rich": {
+        "exit_code": 2,
+        "stderr": {
+          "ansi": false,
+          "box": false,
+          "text": true
+        },
+        "stdout": {
+          "error_code": "USAGE_ERROR",
+          "error_names_the_option": true,
+          "keys": [
+            "error",
+            "error_code",
+            "outcome",
+            "retryable",
+            "suggestion"
+          ],
+          "outcome": "error",
+          "retryable": false,
+          "suggestion_names_help": true
+        }
+      }
+    }
+  },
+  "pyrite collections entries": {
+    "params": [
+      {
+        "argument": true,
+        "kind": "text",
+        "name": "collection_id",
+        "required": true
+      },
+      {
+        "kind": "text",
+        "name": "kb",
+        "opts": [
+          "--kb",
+          "-k"
+        ],
+        "required": true
+      },
+      {
+        "kind": "integer",
+        "max": 9223372036854775807,
+        "min": 1,
+        "name": "limit",
+        "opts": [
+          "--limit",
+          "-n"
+        ]
+      },
+      {
+        "kind": "integer",
+        "max": 9223372036854775807,
+        "min": 0,
+        "name": "offset",
+        "opts": [
+          "--offset"
+        ]
+      },
+      {
+        "kind": "text",
+        "name": "output_format",
+        "opts": [
+          "--format"
+        ]
+      }
+    ],
+    "shared_format": true,
     "short_format": false,
     "unknown_option": {
       "no_rich": {
@@ -6712,6 +6812,21 @@
       },
       {
         "kind": "text",
+        "multiple": true,
+        "name": "where",
+        "opts": [
+          "--where"
+        ]
+      },
+      {
+        "kind": "text",
+        "name": "agg",
+        "opts": [
+          "--agg"
+        ]
+      },
+      {
+        "kind": "text",
         "name": "fields",
         "opts": [
           "--fields"
@@ -7110,6 +7225,71 @@
   "pyrite protocol list": {
     "params": [],
     "shared_format": false,
+    "short_format": false,
+    "unknown_option": {
+      "no_rich": {
+        "exit_code": 2,
+        "stderr": {
+          "ansi": false,
+          "box": false,
+          "text": true
+        },
+        "stdout": {
+          "error_code": "USAGE_ERROR",
+          "error_names_the_option": true,
+          "keys": [
+            "error",
+            "error_code",
+            "outcome",
+            "retryable",
+            "suggestion"
+          ],
+          "outcome": "error",
+          "retryable": false,
+          "suggestion_names_help": true
+        }
+      },
+      "rich": {
+        "exit_code": 2,
+        "stderr": {
+          "ansi": false,
+          "box": false,
+          "text": true
+        },
+        "stdout": {
+          "error_code": "USAGE_ERROR",
+          "error_names_the_option": true,
+          "keys": [
+            "error",
+            "error_code",
+            "outcome",
+            "retryable",
+            "suggestion"
+          ],
+          "outcome": "error",
+          "retryable": false,
+          "suggestion_names_help": true
+        }
+      }
+    }
+  },
+  "pyrite protocol show": {
+    "params": [
+      {
+        "argument": true,
+        "kind": "text",
+        "name": "name",
+        "required": true
+      },
+      {
+        "kind": "text",
+        "name": "output_format",
+        "opts": [
+          "--format"
+        ]
+      }
+    ],
+    "shared_format": true,
     "short_format": false,
     "unknown_option": {
       "no_rich": {
@@ -9216,6 +9396,21 @@
         "name": "fields",
         "opts": [
           "--fields"
+        ]
+      },
+      {
+        "kind": "text",
+        "multiple": true,
+        "name": "where",
+        "opts": [
+          "--where"
+        ]
+      },
+      {
+        "kind": "text",
+        "name": "agg",
+        "opts": [
+          "--agg"
         ]
       },
       {
@@ -16166,6 +16361,21 @@
         "name": "fields",
         "opts": [
           "--fields"
+        ]
+      },
+      {
+        "kind": "text",
+        "multiple": true,
+        "name": "where",
+        "opts": [
+          "--where"
+        ]
+      },
+      {
+        "kind": "text",
+        "name": "agg",
+        "opts": [
+          "--agg"
         ]
       },
       {

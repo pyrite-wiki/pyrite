@@ -5,9 +5,11 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from ...arguments import LINK_ORIGIN
 from ...services.access_policy import KB, Action, ReadScope
 from ...services.graph_service import GraphService
 from ..api import get_graph_service, limiter
+from ..arguments import choice_type
 from ..authz import authorize
 from ..schemas import GraphEdge, GraphNode, GraphResponse
 
@@ -95,6 +97,10 @@ def get_graph(
     depth: int = Query(2, ge=1, le=3, description="Max hops from center"),
     limit: int = Query(500, ge=1, le=2000, description="Max nodes"),
     include_centrality: bool = Query(False, description="Compute betweenness centrality"),
+    origin: choice_type(LINK_ORIGIN) = Query(  # type: ignore[valid-type]
+        "wikilink",
+        description="Which edges count: wikilink (written links), or all",
+    ),
     graph_svc: GraphService = Depends(get_graph_service),
     scope: ReadScope = Depends(authorize(Action.KB_READ, KB)),
 ):
@@ -114,6 +120,7 @@ def get_graph(
         depth=depth,
         limit=limit,
         readable_kbs=scope.as_set(),
+        link_origin=origin,
     )
 
     if include_centrality:

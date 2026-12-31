@@ -1,0 +1,11 @@
+{
+  "why": "An unknown name in a later clause is a fault at that name's place in the text sent, not at the start of its clause.",
+  "fixture": "writes",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "title = bystander and statusable.colour = red"},
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["22"]}
+    }
+  ]
+}

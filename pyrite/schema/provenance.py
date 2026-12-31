@@ -1,6 +1,7 @@
 """Provenance tracking and relationship types."""
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -308,7 +309,9 @@ def known_inverse_relation(relation: str) -> str | None:
     return declared["inverse"] if declared else None
 
 
-def relation_warning(relation: str) -> dict[str, Any] | None:
+def relation_warning(
+    relation: str, declared_here: Mapping[str, Any] | None = None
+) -> dict[str, Any] | None:
     """The warning for a link written with an undeclared relation (#1274).
 
     Returns ``{"code": "UNDECLARED_RELATION", "relation", "declared",
@@ -322,7 +325,8 @@ def relation_warning(relation: str) -> dict[str, Any] | None:
     caller can name what is available.
     """
     canonical = RELATIONSHIP_ALIASES.get(relation, relation)
-    vocabulary = get_all_relationship_types()
+    # ``declared_here``: the ``relationship_types`` of the source KB's kb.yaml.
+    vocabulary = {**get_all_relationship_types(), **(declared_here or {})}
     if canonical in vocabulary:
         return None
     declared = sorted(vocabulary)

@@ -1,0 +1,33 @@
+{
+  "why": "`protocols:` may name any protocol of ADR-0056's table; a KB that does is opened and queried like another.",
+  "fixture": "work",
+  "files": {
+    "named/kb.yaml": [
+      "name: named\n",
+      "kb_type: generic\n",
+      "types:\n",
+      "  chore:\n",
+      "    protocols: [statusable, assignable, prioritizable]\n",
+      "    fields:\n",
+      "      status: {type: text}\n",
+      "      assignee: {type: text}\n",
+      "      priority: {type: number}\n"
+    ],
+    "named/sweep-2.md": [
+      "---\n",
+      "id: sweep-2\n",
+      "type: chore\n",
+      "title: Sweep\n",
+      "status: open\n",
+      "---\n"
+    ]
+  },
+  "alone": true,
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"kb": "named", "where": "statusable.status = open"},
+      "expect": {"result": {"hits": {"$unordered": ["sweep-2"], "$by": "id"}, "total": 1}}
+    }
+  ]
+}

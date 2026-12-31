@@ -1,0 +1,45 @@
+{
+  "why": "A delete keeps the entry's ledger and appends a record that says so; an entry later created with the id reads none of what is before it (ADR-0055 4.3, 3a.4).",
+  "fixture": "writes",
+  "files": {
+    "notes/a-deletion-is-a-boundary.md": [
+      "---\n",
+      "id: a-deletion-is-a-boundary\n",
+      "type: note\n",
+      "title: First\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "notes/.kb/meta/a-deletion-is-a-boundary.jsonl": [
+      "{\"id\": \"r-000000000000000000000001\", \"ts\": \"2026-01-01T00:00:00Z\", \"author\": \"ann\", \"kind\": \"comment\", \"target\": \"entry\", \"note\": \"looked at it\"}\n",
+      "{\"id\": \"r-000000000000000000000002\", \"ts\": \"2026-01-02T00:00:00Z\", \"author\": \"bob\", \"kind\": \"comment\", \"target\": \"entry\", \"note\": \"looked again\"}\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.delete",
+      "params": {"kb": "notes", "id": "a-deletion-is-a-boundary"},
+      "expect": {"result": {"id": "a-deletion-is-a-boundary", "changed": true}},
+      "after": {
+        "notes/a-deletion-is-a-boundary.md": null,
+        "notes/.kb/meta/a-deletion-is-a-boundary.jsonl": {"$changed": true}
+      }
+    },
+    {
+      "op": "entry.create",
+      "params": {
+        "kb": "notes",
+        "type": "note",
+        "id": "a-deletion-is-a-boundary",
+        "fields": {"title": "Second"}
+      },
+      "expect": {"result": {"entry": {"id": "a-deletion-is-a-boundary"}}},
+      "creates": "notes"
+    },
+    {
+      "op": "meta.read",
+      "params": {"kb": "notes", "id": "a-deletion-is-a-boundary"},
+      "expect": {"result": {"records": {"$exactly": []}}}
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""The engine contract's adapter (ADAPTER.md, `request`): any engine Pyrite can open.
+
+    engine [--engine native|fes] request <kbs-dir>
+
+It hands stdin and stdout to ``python -m pyrite.engine``, which speaks the
+suite's lines already, so nothing is translated here. The engine is
+``--engine``, else ``PYRITE_ENGINE``, else ``native``. It runs the Pyrite of the
+repository this file is in, when there is one, with that checkout's
+``.venv/bin/python``; ``PYRITE_CONFORMANCE_PYTHON`` names another interpreter.
+"""
+
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def main(argv):
+    engine = os.environ.get("PYRITE_ENGINE", "native")
+    if argv[:1] == ["--engine"]:
+        engine, argv = argv[1], argv[2:]
+    if len(argv) != 2 or argv[0] != "request":
+        print("usage: engine [--engine NAME] request <kbs-dir>", file=sys.stderr)
+        return 64
+    env = dict(os.environ)
+    if (ROOT / "pyrite" / "engine").is_dir():
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT), env.get("PYTHONPATH")]))
+    beside = ROOT / ".venv" / "bin" / "python"
+    python = env.get("PYRITE_CONFORMANCE_PYTHON") or (
+        str(beside) if beside.exists() else sys.executable
+    )
+    os.execve(python, [python, "-m", "pyrite.engine", "--engine", engine, argv[1]], env)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

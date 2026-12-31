@@ -1,0 +1,21 @@
+{
+  "why": "Two firms with one tax number are found through each other; an alias that looks like the number is a name, not an identifier.",
+  "fixture": "places",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "identifiable.shares_identifier_with(acme)"},
+      "expect": {"result": {"hits": {"$unordered": ["acme-renamed"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "identifiable.shares_identifier_with(namesake)"},
+      "expect": {"result": {"hits": {"$unordered": [], "$by": "id"}, "total": 0}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "identifiable.resolves(12-3456789, scheme=ein)"},
+      "expect": {"result": {"hits": {"$unordered": ["acme", "acme-renamed"], "$by": "id"}, "total": 2}}
+    }
+  ]
+}

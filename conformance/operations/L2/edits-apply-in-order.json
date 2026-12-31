@@ -1,0 +1,48 @@
+{
+  "why": "Edits are applied in the order given: an item appended and then removed is gone, and the later set wins.",
+  "fixture": "writes",
+  "files": {
+    "notes/edits-apply-in-order.md": [
+      "---\n",
+      "id: edits-apply-in-order\n",
+      "type: note\n",
+      "title: Order\n",
+      "tags:\n",
+      "- one\n",
+      "summary: zero\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "edits-apply-in-order",
+        "ops": [
+          {"op": "append", "field": "tags", "value": "two"},
+          {"op": "append", "field": "tags", "value": "three"},
+          {"op": "remove", "field": "tags", "value": "two"},
+          {"op": "set", "field": "summary", "value": "first"},
+          {"op": "set", "field": "summary", "value": "second"}
+        ]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "edits-apply-in-order"}}},
+      "after": {
+        "notes/edits-apply-in-order.md": [
+          "---\n",
+          "id: edits-apply-in-order\n",
+          "type: note\n",
+          "title: Order\n",
+          "tags:\n",
+          "- one\n",
+          "- three\n",
+          "summary: second\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

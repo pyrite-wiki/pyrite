@@ -338,6 +338,10 @@ MCP_NOT_YET_MIGRATED_SIZE = 110  # lower it with every entry removed; never rais
 
 #: Where a tool handler may be read out of the registry: (file, function).
 HANDLER_READ_SITES = {
+    ("pyrite/engine/host.py", "Host.tool"): (
+        "experimental spike, reached by no surface: what is asked of the policy here is asked "
+        "of the caller's grants by Session.call, below the plugin (ADR-0059 decision 3)"
+    ),
     ("pyrite/server/mcp_server.py", "PyriteMCPServer._dispatch_tool_admitted"): (
         "the chokepoint's checks, reached only from _dispatch_tool_checked through the "
         "dispatch seam (_run_in_seam), under _dispatch_tool's one error contract: "

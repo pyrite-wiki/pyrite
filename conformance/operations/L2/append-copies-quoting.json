@@ -1,0 +1,42 @@
+{
+  "why": "An appended item is quoted as its neighbours are (ADR-0042 decision 6).",
+  "fixture": "writes",
+  "files": {
+    "notes/append-copies-quoting.md": [
+      "---\n",
+      "id: append-copies-quoting\n",
+      "type: note\n",
+      "title: Quoted items\n",
+      "tags:\n",
+      "- \"alpha\"\n",
+      "- \"beta\"\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "append-copies-quoting",
+        "ops": [{"op": "append", "field": "tags", "value": "gamma"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "append-copies-quoting"}}},
+      "after": {
+        "notes/append-copies-quoting.md": [
+          "---\n",
+          "id: append-copies-quoting\n",
+          "type: note\n",
+          "title: Quoted items\n",
+          "tags:\n",
+          "- \"alpha\"\n",
+          "- \"beta\"\n",
+          "- \"gamma\"\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "why": "Who creates an entry whose id has the ledger of one removed by hand first appends the deletion record (ADR-0055 3a.4), so the new entry inherits nothing.",
+  "fixture": "writes",
+  "files": {
+    "notes/.kb/meta/a-ledger-nobody-closed.jsonl": [
+      "{\"id\": \"r-000000000000000000000001\", \"ts\": \"2026-01-01T00:00:00Z\", \"author\": \"ann\", \"kind\": \"comment\", \"target\": \"entry\", \"note\": \"looked at it\"}\n",
+      "{\"id\": \"r-000000000000000000000002\", \"ts\": \"2026-01-02T00:00:00Z\", \"author\": \"bob\", \"kind\": \"comment\", \"target\": \"entry\", \"note\": \"looked again\"}\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.create",
+      "params": {
+        "kb": "notes",
+        "type": "note",
+        "id": "a-ledger-nobody-closed",
+        "fields": {"title": "New here"}
+      },
+      "expect": {"result": {"entry": {"id": "a-ledger-nobody-closed"}}},
+      "after": {"notes/.kb/meta/a-ledger-nobody-closed.jsonl": {"$changed": true}},
+      "creates": "notes"
+    },
+    {
+      "op": "meta.read",
+      "params": {"kb": "notes", "id": "a-ledger-nobody-closed"},
+      "expect": {"result": {"records": {"$exactly": []}}}
+    }
+  ]
+}

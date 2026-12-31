@@ -1,5 +1,7 @@
 """Search endpoint."""
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
@@ -17,6 +19,7 @@ from ..api import (
 )
 from ..arguments import query_bounds
 from ..authz import authorize
+from ..clauses import AGG_HELP, WHERE_HELP, aggregate_response
 from ..errors import error_response
 from ..schemas import SearchResponse, SearchResult
 
@@ -63,6 +66,8 @@ def search(
             "projection of the stored entry, not EntryResponse."
         ),
     ),
+    where: list[str] | None = Query(None, description=WHERE_HELP),
+    agg: str | None = Query(None, description=AGG_HELP),
     group_by_kb: bool = Query(
         False, description="Return top results per KB instead of global ranking"
     ),
@@ -84,7 +89,9 @@ def search(
         _, content = error_response(exc)
         return JSONResponse(status_code=400, content=content)
 
-    if svc.count_entries(include_archived=True) == 0:  # archived-only is not empty
+    # Of every KB, whoever asks: the index is empty or it is not. An archived-only
+    # one is not.
+    if svc.count_entries(kb_names=None, include_archived=True) == 0:
         raise HTTPException(
             status_code=503,
             detail={
@@ -107,6 +114,23 @@ def search(
     # vector leg cannot honour). Omitted from the response when empty -- see the
     # route decorator above and SearchService.search's docstring (#56).
     warnings: list[str] = []
+
+    in_view: dict[str, Any] = {"kb_name": kb, "kb_names": None if kb else scope.as_set()}
+    clauses = svc.protocol_query(where, agg, **in_view) if where or agg else None
+    if clauses is not None and clauses.agg:
+        answer = svc.aggregate_search(
+            clauses,
+            q,
+            mode=mode,
+            **in_view,
+            entry_types=[type] if type else None,
+            tags=tag_list,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        return aggregate_response(request, answer, svc.protocol_notices(clauses, **in_view))
+    if clauses is not None:
+        warnings += svc.protocol_notices(clauses, **in_view)
 
     try:
         # When grouping by KB, fetch more results to ensure coverage across KBs
@@ -133,6 +157,7 @@ def search(
             mode=mode,
             expand=expand,
             warnings=warnings,
+            where=clauses,
         )
         results = response.pop("results")
 

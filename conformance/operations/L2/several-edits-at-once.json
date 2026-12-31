@@ -1,0 +1,55 @@
+{
+  "why": "Every edit of one request lands in one write, each on its own lines.",
+  "fixture": "writes",
+  "files": {
+    "notes/several-edits-at-once.md": [
+      "---\n",
+      "# header\n",
+      "id: several-edits-at-once\n",
+      "type: note\n",
+      "title: Several\n",
+      "stage: draft # was idea\n",
+      "tags:\n",
+      "- one\n",
+      "- two\n",
+      "owner: ann\n",
+      "---\n",
+      "\n",
+      "Old text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "several-edits-at-once",
+        "ops": [
+          {"op": "set", "field": "title", "value": "All of them"},
+          {"op": "append", "field": "tags", "value": "three"},
+          {"op": "remove", "field": "tags", "value": "one"},
+          {"op": "unset", "field": "owner"},
+          {"op": "set", "field": "stage", "value": "final"},
+          {"op": "body", "value": "New text."}
+        ]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "several-edits-at-once"}}},
+      "after": {
+        "notes/several-edits-at-once.md": [
+          "---\n",
+          "# header\n",
+          "id: several-edits-at-once\n",
+          "type: note\n",
+          "title: All of them\n",
+          "stage: final # was idea\n",
+          "tags:\n",
+          "- two\n",
+          "- three\n",
+          "---\n",
+          "\n",
+          "New text.\n"
+        ]
+      }
+    }
+  ]
+}

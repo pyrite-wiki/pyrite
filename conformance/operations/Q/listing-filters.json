@@ -1,0 +1,54 @@
+{
+  "why": "`types` keeps any of the types named, `exclude_types` leaves them out, `tags` wants every tag, `archived` counts archived entries too: the same in a listing, in a search and in a count.",
+  "fixture": "times",
+  "files": {
+    "shelf/kb.yaml": ["name: shelf\n", "kb_type: generic\n", "types: {book: {}, map: {}, coin: {}}\n"],
+    "shelf/a.md": ["---\n", "id: a\n", "type: book\n", "title: a\n", "tags: [red, old]\n", "---\n", "gardens\n"],
+    "shelf/b.md": ["---\n", "id: b\n", "type: map\n", "title: b\n", "tags: [red]\n", "---\n", "gardens\n"],
+    "shelf/c.md": ["---\n", "id: c\n", "type: coin\n", "title: c\n", "tags: [old]\n", "---\n", "gardens\n"],
+    "shelf/d.md": ["---\n", "id: d\n", "type: book\n", "title: d\n", "lifecycle: archived\n", "---\n", "gardens\n"]
+  },
+  "alone": true,
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"kb": "shelf"},
+      "expect": {"result": {"hits": {"$unordered": ["a", "b", "c"], "$by": "id"}, "total": 3}}
+    },
+    {
+      "op": "index.query",
+      "params": {"kb": "shelf", "types": ["book", "map"]},
+      "expect": {"result": {"hits": {"$unordered": ["a", "b"], "$by": "id"}, "total": 2}}
+    },
+    {
+      "op": "index.query",
+      "params": {"kb": "shelf", "exclude_types": ["book"]},
+      "expect": {"result": {"hits": {"$unordered": ["b", "c"], "$by": "id"}, "total": 2}}
+    },
+    {
+      "op": "index.query",
+      "params": {"kb": "shelf", "tags": ["red", "old"]},
+      "expect": {"result": {"hits": {"$unordered": ["a"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"kb": "shelf", "archived": true},
+      "expect": {"result": {"hits": {"$unordered": ["a", "b", "c", "d"], "$by": "id"}, "total": 4}}
+    },
+    {
+      "op": "index.query",
+      "params": {"kb": "shelf", "text": "gardens", "types": ["book", "map"], "archived": true},
+      "expect": {"result": {"hits": {"$unordered": ["a", "b", "d"], "$by": "id"}}}
+    },
+    {
+      "op": "index.query",
+      "params": {"kb": "shelf", "text": "gardens", "exclude_types": ["book"], "tags": ["old"]},
+      "expect": {"result": {"hits": {"$unordered": ["c"], "$by": "id"}}}
+    },
+    {
+      "op": "index.aggregate",
+      "params": {"kb": "shelf", "agg": "count(*)", "types": ["book", "map"], "archived": true},
+      "expect": {"result": {"groups": {"$unordered": [{"value": 3}]}}}
+    }
+  ]
+}

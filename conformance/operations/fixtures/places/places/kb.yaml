@@ -1,0 +1,18 @@
+name: places
+kb_type: generic
+types:
+  site:
+    protocols: [locatable]
+    fields:
+      at: {type: text}
+      covers: {type: text}
+      region: {type: text}
+    slots:
+      locatable: {point: at, area: covers, jurisdiction: region}
+  firm:
+    protocols: [identifiable]
+    fields:
+      aka: {type: list}
+      ein: {type: text}
+    slots:
+      identifiable: {aliases: aka, identifiers: {ein: ein}}

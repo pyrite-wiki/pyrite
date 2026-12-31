@@ -1,0 +1,78 @@
+{
+  "why": "A second that ends at midnight is in the day before and not in the next: one instant is one instant, however its text is written (ADR-0056 section 3).",
+  "fixture": "times",
+  "alone": true,
+  "files": {
+    "times/last-second.md": [
+      "---\n",
+      "id: last-second\n",
+      "type: happening\n",
+      "title: last-second\n",
+      "date: 2019-03-05T23:59:59\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "times/next-day.md": [
+      "---\n",
+      "id: next-day\n",
+      "type: happening\n",
+      "title: next-day\n",
+      "date: 2019-03-06T00:00:00\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {
+        "where": "temporal.during(2019-03-05)"
+      },
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              "last-second"
+            ],
+            "$by": "id"
+          },
+          "total": 1
+        }
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "where": "temporal.before(2019-03-06)"
+      },
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              "last-second"
+            ],
+            "$by": "id"
+          },
+          "total": 1
+        }
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {
+        "where": "temporal.overlaps(2019-03-06)"
+      },
+      "expect": {
+        "result": {
+          "hits": {
+            "$unordered": [
+              "next-day"
+            ],
+            "$by": "id"
+          },
+          "total": 1
+        }
+      }
+    }
+  ]
+}

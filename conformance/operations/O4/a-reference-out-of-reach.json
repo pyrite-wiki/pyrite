@@ -1,0 +1,59 @@
+{
+  "why": "A reference to an entry the caller may not read is answered as one whose prefix no KB has (ADR-0059).",
+  "fixture": "access",
+  "alone": true,
+  "files": {
+    "open/kb.yaml": [
+      "name: open\n",
+      "kb_type: generic\n",
+      "types:\n",
+      "  firm:\n",
+      "    fields:\n",
+      "      owner: {type: object-ref}\n"
+    ],
+    "open/names-a-kb.md": [
+      "---\n",
+      "id: names-a-kb\n",
+      "type: firm\n",
+      "title: Ours\n",
+      "owner: hidden:thing\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "open/names-no-kb.md": [
+      "---\n",
+      "id: names-no-kb\n",
+      "type: firm\n",
+      "title: Ours\n",
+      "owner: hiddem:thing\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "index.links",
+      "params": {"kb": "open", "id": "names-a-kb", "direction": "out", "origin": "all"},
+      "as": "reader",
+      "expect": {"result": {"out": {"$unordered": [{"relation": "owner", "resolved": false, "title": null}]}}},
+      "never": ["Covert", "covert"]
+    },
+    {
+      "op": "index.links",
+      "params": {"kb": "open", "id": "names-no-kb", "direction": "out", "origin": "all"},
+      "as": "reader",
+      "expect": {"result": {"out": {"$unordered": [{"relation": "owner", "resolved": false, "title": null}]}}},
+      "never": ["Covert", "covert"],
+      "alike": {"request": 0, "but_for": ["hidden", "hiddem", "names-a-kb", "names-no-kb"]}
+    },
+    {
+      "op": "index.links",
+      "params": {"kb": "open", "id": "names-a-kb", "direction": "out", "origin": "all"},
+      "expect": {
+        "result": {
+          "out": {"$unordered": [{"kb": "hidden", "id": "thing", "relation": "owner", "resolved": true}]}
+        }
+      }
+    }
+  ]
+}

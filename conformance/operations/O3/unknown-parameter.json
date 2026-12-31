@@ -1,0 +1,37 @@
+{
+  "why": "A misspelled guard must never become a write without its guard: the name is refused and nothing is written.",
+  "fixture": "writes",
+  "files": {
+    "notes/unknown-parameter.md": [
+      "---\n",
+      "id: unknown-parameter\n",
+      "type: note\n",
+      "title: Target\n",
+      "summary: one\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "unknown-parameter",
+        "ops": [{"op": "set", "field": "title", "value": "x"}],
+        "ifhash": "0"
+      },
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["ifhash"]}
+    },
+    {
+      "op": "entry.delete",
+      "params": {"kb": "notes", "id": "unknown-parameter", "if-hash": "0"},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["if-hash"]}
+    },
+    {
+      "op": "index.query",
+      "params": {"wehre": "title = x"},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["wehre"]}
+    }
+  ]
+}

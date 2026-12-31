@@ -31,6 +31,7 @@ from .queries import (
     query_sources,
     query_timeline,
 )
+from .slots import get_type_metadata
 from .utils import parse_meta
 from .validators import validate_investigation_entry
 
@@ -193,11 +194,12 @@ class JournalismInvestigationPlugin:
         return {"event": "investigation_event", "document": "document_source"}
 
     def get_type_metadata(self) -> dict[str, dict]:
-        """Aliases for keys older files spell another way (ADR-0045 decision 8)."""
-        return {
-            t: {"field_aliases": {"participants": "actors"}}
-            for t in ("investigation_event", "transaction", "legal_action")
-        }
+        """The slots each type binds (ADR-0056 section 4), and aliases for keys
+        older files spell another way (ADR-0045 decision 8)."""
+        metadata = get_type_metadata()
+        for t in ("investigation_event", "transaction", "legal_action"):
+            metadata[t]["field_aliases"] = {"participants": "actors"}
+        return metadata
 
     def get_cli_commands(self) -> list[tuple[str, Any]]:
         from .cli import investigation_app

@@ -38,6 +38,7 @@ from ..api import (
     requires_kb_tier,
 )
 from ..authz import authorize, read_scope
+from ..clauses import AGG_HELP, WHERE_HELP, aggregate_response
 from ..schemas import (
     CreateEntryRequest,
     CreateResponse,
@@ -77,6 +78,8 @@ def list_entries(
     tag: str | None = Query(None, description="Filter by tag"),
     status: str | None = Query(None, description="Filter by status"),
     min_importance: int | None = Query(None, ge=1, le=10, description="Minimum importance (1-10)"),
+    where: list[str] | None = Query(None, description=WHERE_HELP),
+    agg: str | None = Query(None, description=AGG_HELP),
     sort_by: str = Query("updated_at", description="Sort column"),
     sort_order: str = Query("desc", description="Sort direction: asc or desc"),
     limit: int = Query(50, ge=1, le=200),
@@ -95,6 +98,19 @@ def list_entries(
         except ValueError:
             pass  # KB not in a git repo — fall back to main
 
+    in_view: dict[str, Any] = {"kb_name": kb, "kb_names": kb_names}
+    clauses = svc.protocol_query(where, agg, **in_view)
+    if clauses is not None and clauses.agg:
+        answer = svc.aggregate(
+            clauses,
+            **in_view,
+            entry_type=entry_type,
+            tag=tag,
+            status=status,
+            min_importance=min_importance,
+        )
+        return aggregate_response(request, answer, svc.protocol_notices(clauses, **in_view))
+
     results = svc.list_entries(
         kb_name=kb,
         kb_names=kb_names,
@@ -107,6 +123,7 @@ def list_entries(
         status=status,
         min_importance=min_importance,
         include_warnings=True,
+        where=clauses,
     )
     total = svc.count_entries(
         kb_name=kb,
@@ -115,7 +132,9 @@ def list_entries(
         tag=tag,
         status=status,
         min_importance=min_importance,
+        where=clauses,
     )
+    notes = svc.protocol_notices(clauses, **in_view) if clauses else []
 
     entries = []
     for r in results:
@@ -130,11 +149,15 @@ def list_entries(
         "total": total,
         "limit": limit,
         "offset": offset,
+        **({"warnings": notes} if notes else {}),
     }
     neg = negotiate_response(request, resp_data)
     if neg is not None:
         return neg
-    return EntryListResponse(entries=entries, total=total, limit=limit, offset=offset)
+    listed = EntryListResponse(entries=entries, total=total, limit=limit, offset=offset)
+    if notes:
+        listed.warnings = notes
+    return listed
 
 
 @router.get("/entries/types", response_model=EntryTypesResponse)

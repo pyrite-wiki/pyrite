@@ -1,0 +1,26 @@
+{
+  "why": "A `parent` field is a tree: descendants below, ancestors above, a level a hop.",
+  "fixture": "graph",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "connective.descendants_of(group)"},
+      "expect": {"result": {"hits": {"$unordered": ["division", "team"], "$by": "id"}, "total": 2}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.descendants_of(group, hops=1)"},
+      "expect": {"result": {"hits": {"$unordered": ["division"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.ancestors_of(team)"},
+      "expect": {"result": {"hits": {"$unordered": ["division", "group"], "$by": "id"}, "total": 2}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.ancestors_of(group)"},
+      "expect": {"result": {"hits": {"$unordered": [], "$by": "id"}, "total": 0}}
+    }
+  ]
+}

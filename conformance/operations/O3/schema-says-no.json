@@ -1,0 +1,47 @@
+{
+  "why": "A value off a select's list and an undeclared type are refused, on create and on edit, and nothing is written.",
+  "fixture": "writes",
+  "files": {
+    "notes/schema-says-no.md": [
+      "---\n",
+      "id: schema-says-no\n",
+      "type: note\n",
+      "title: Target\n",
+      "summary: one\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.create",
+      "params": {"kb": "notes", "type": "planet", "id": "mars", "fields": {"title": "Mars"}},
+      "expect": {"refused": "UNDECLARED_TYPE", "exit": 1}
+    },
+    {
+      "op": "entry.create",
+      "params": {"kb": "notes", "type": "note", "id": "lost", "fields": {"title": "Lost", "stage": "lost"}},
+      "expect": {"refused": "SCHEMA_VIOLATION", "exit": 1}
+    },
+    {
+      "op": "entry.create",
+      "params": {
+        "kb": "notes",
+        "type": "note",
+        "id": "lost",
+        "fields": {"title": "Lost", "stage": "lost"},
+        "dry_run": true
+      },
+      "expect": {"refused": "SCHEMA_VIOLATION", "exit": 1}
+    },
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "schema-says-no",
+        "ops": [{"op": "set", "field": "stage", "value": "lost"}]
+      },
+      "expect": {"refused": "SCHEMA_VIOLATION", "exit": 1}
+    }
+  ]
+}

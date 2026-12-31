@@ -643,6 +643,24 @@ class EntryListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+    #: Why a ``where`` may have matched nothing; absent when there is nothing to say.
+    warnings: list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
+class AggregateResponse(BaseModel):
+    """The answer to ``agg`` on the search and list routes (ADR-0056)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fn: str
+    path: str
+    by: list[str]
+    #: ``{"key": {by-path: value}, "count", "value"}``, and for an amount the
+    #: ``unit`` and ``kind`` it is in; ``refused`` says why ``value`` is null.
+    groups: list[dict[str, Any]]
+    #: More groups exist than are listed.
+    truncated: bool
+    warnings: list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class EntryTypesResponse(BaseModel):

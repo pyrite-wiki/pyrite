@@ -1,0 +1,16 @@
+{
+  "why": "Blocked waits for something unsettled; ready is open and not blocked.",
+  "fixture": "work",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "connective.blocked"},
+      "expect": {"result": {"hits": {"$unordered": ["draft"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.ready"},
+      "expect": {"result": {"hits": {"$unordered": ["survey", "print", "sweep"], "$by": "id"}, "total": 3}}
+    }
+  ]
+}

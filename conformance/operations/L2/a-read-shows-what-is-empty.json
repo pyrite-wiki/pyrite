@@ -1,0 +1,32 @@
+{
+  "why": "An empty list, an empty text and a null that the file writes are its fields too; a key it does not write is not.",
+  "fixture": "writes",
+  "files": {
+    "notes/a-read-shows-what-is-empty.md": [
+      "---\n",
+      "id: a-read-shows-what-is-empty\n",
+      "type: note\n",
+      "title: Empty\n",
+      "tags: []\n",
+      "summary: \"\"\n",
+      "status: null\n",
+      "blank: \"\"\n",
+      "none: []\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.get",
+      "params": {"kb": "notes", "id": "a-read-shows-what-is-empty"},
+      "expect": {
+        "result": {
+          "entry": {
+            "fields": {"$exactly": {"tags": [], "summary": "", "status": null, "blank": "", "none": []}}
+          }
+        }
+      }
+    }
+  ]
+}

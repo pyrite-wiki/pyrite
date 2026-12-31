@@ -1,0 +1,20 @@
+{
+  "why": "A walk round a cycle ends, and an entry is not among what it reaches itself.",
+  "fixture": "graph",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable(base, relation=feeds)"},
+      "expect": {
+        "result": {"hits": {"$unordered": ["holding", "middle", "branch", "outlet"], "$by": "id"}, "total": 4}
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "connective.reachable(middle, relation=feeds, hops=3)"},
+      "expect": {
+        "result": {"hits": {"$unordered": ["base", "holding", "branch", "outlet"], "$by": "id"}, "total": 4}
+      }
+    }
+  ]
+}

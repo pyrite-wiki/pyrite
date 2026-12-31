@@ -1,0 +1,21 @@
+{
+  "why": "An alias is found in any case and spacing; a title is a name too; half a name is not.",
+  "fixture": "places",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "identifiable.resolves(\"acme ltd\")"},
+      "expect": {"result": {"hits": {"$unordered": ["acme"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "identifiable.resolves(\"ANVIL WORKS\")"},
+      "expect": {"result": {"hits": {"$unordered": ["acme-renamed"], "$by": "id"}, "total": 1}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "identifiable.resolves(anvil)"},
+      "expect": {"result": {"hits": {"$unordered": [], "$by": "id"}, "total": 0}}
+    }
+  ]
+}

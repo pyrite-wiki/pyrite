@@ -3,9 +3,12 @@
 import typer
 from rich.table import Table
 
+from ..arguments import SEARCH_LIMIT, SEARCH_OFFSET
 from ..services.access_policy import UNSCOPED
+from .arguments import typer_bounds
 from .context import cli_context
-from .output import cli_console, emit, literal, validate_output_format
+from .outcome import Outcome
+from .output import OUTPUT_FORMAT, cli_console, emit, literal, markup_line, validate_output_format
 
 collections_app = typer.Typer(help="Collection management")
 console = cli_console()
@@ -62,6 +65,35 @@ def list_collections(
             )
 
         console.print(table)
+
+
+@collections_app.command("entries")
+def collection_entries(
+    collection_id: str = typer.Argument(..., help="The collection's id"),
+    kb: str = typer.Option(..., "--kb", "-k", help="The KB it is in"),
+    limit: int = typer.Option(
+        50, "--limit", "-n", **typer_bounds(SEARCH_LIMIT), help="Max results"
+    ),
+    offset: int = typer.Option(0, "--offset", **typer_bounds(SEARCH_OFFSET), help="Skip this many"),
+    output_format: str = OUTPUT_FORMAT,
+) -> Outcome:
+    """List what a collection holds: a folder's entries, or a saved view's answer."""
+    with cli_context(kbs=(kb,)) as (config, db, svc):
+        rows, total = svc.get_collection_entries(
+            collection_id, kb, limit=limit, offset=offset, readable_kbs=UNSCOPED
+        )
+
+    def rich(out, _data) -> None:
+        table = Table(title=markup_line("{} in {}", total, collection_id))
+        for name in ("ID", "Title", "Type"):
+            table.add_column(name)
+        for row in rows:
+            table.add_row(
+                literal(row["id"]), literal(row.get("title") or ""), literal(row["entry_type"])
+            )
+        out.print(table)
+
+    return Outcome.done({"collection": collection_id, "entries": rows, "total": total}, rich)
 
 
 @collections_app.command("query")

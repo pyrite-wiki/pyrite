@@ -1,0 +1,47 @@
+{
+  "why": "A link names its entry from any KB: a caller who may write both has it follow the rename there too.",
+  "fixture": "writes",
+  "files": {
+    "notes/known-abroad.md": [
+      "---\n",
+      "id: known-abroad\n",
+      "type: note\n",
+      "title: Known abroad\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "other/names-it.md": [
+      "---\n",
+      "id: names-it\n",
+      "type: note\n",
+      "title: Abroad\n",
+      "---\n",
+      "See [[notes:known-abroad]], not [[known-abroad]].\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.rename",
+      "params": {"kb": "notes", "id": "known-abroad", "to": "renamed-abroad"},
+      "expect": {"result": {"id": "renamed-abroad", "changed": true}},
+      "after": {
+        "notes/known-abroad.md": [
+          "---\n",
+          "id: renamed-abroad\n",
+          "type: note\n",
+          "title: Known abroad\n",
+          "---\n",
+          "Text.\n"
+        ],
+        "other/names-it.md": [
+          "---\n",
+          "id: names-it\n",
+          "type: note\n",
+          "title: Abroad\n",
+          "---\n",
+          "See [[notes:renamed-abroad]], not [[known-abroad]].\n"
+        ]
+      }
+    }
+  ]
+}

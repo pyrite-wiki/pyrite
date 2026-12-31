@@ -97,7 +97,8 @@ Components [[plugin-system]], [[pyrite-plugin-protocol]], [[protocols-module]],
 ## Tests that pin it
 
 `tests/test_plugin_contract.py`, `tests/test_plugin_integration.py`,
-`tests/test_mcp_tool_registry_is_scoped.py`. Proposed and absent:
+`tests/test_mcp_tool_registry_is_scoped.py`,
+`tests/test_plugin_contract_is_closed.py` (the methods a plugin may have). Proposed and absent:
 `tests/test_plugin_api_snapshot.py` and `pyrite.plugins.testing`
 ([[adr-0040]]).
 

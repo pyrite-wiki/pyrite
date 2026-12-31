@@ -1,0 +1,35 @@
+{
+  "why": "A byte order mark at the start of a file is one of its bytes.",
+  "fixture": "writes",
+  "files": {
+    "notes/untouched-byte-order-mark.md": [
+      "\ufeff---\n",
+      "id: untouched-byte-order-mark\n",
+      "type: note\n",
+      "title: Marked\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.edit",
+      "params": {
+        "kb": "notes",
+        "id": "untouched-byte-order-mark",
+        "ops": [{"op": "set", "field": "title", "value": "Still marked"}]
+      },
+      "expect": {"result": {"changed": true, "entry": {"id": "untouched-byte-order-mark"}}},
+      "after": {
+        "notes/untouched-byte-order-mark.md": [
+          "\ufeff---\n",
+          "id: untouched-byte-order-mark\n",
+          "type: note\n",
+          "title: Still marked\n",
+          "---\n",
+          "Text.\n"
+        ]
+      }
+    }
+  ]
+}

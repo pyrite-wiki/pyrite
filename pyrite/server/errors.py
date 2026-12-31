@@ -68,6 +68,8 @@ _STATUS_BY_CODE: dict[str, int] = {
     "ENTRY_UNREADABLE": 422,
     "QUERY_TOO_LONG": 422,
     "QUERY_SYNTAX": 400,
+    # A ``where``/``agg`` clause that cannot be answered (ADR-0056 section 5).
+    "QUERY_CLAUSE": 422,
     # The one route that raises LastAdminError (PUT /auth/users/{id}/role)
     # catches it itself and re-raises as HTTPException, so this row is never
     # reached from there -- kept for any future caller that lets it propagate.

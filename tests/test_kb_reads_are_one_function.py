@@ -87,6 +87,27 @@ WHOLE_MODULES = frozenset(
 )
 
 DECIDED_INSIDE: dict[Site, Entry] = {
+    ("pyrite/engine/__main__.py", "kbs_in"): (
+        {"path.exists": 2, "path.iterdir": 1},
+        "the operator's own command line names the folder; which of its folders are KBs",
+    ),
+    ("pyrite/engine/fes.py", "Library._await"): (
+        {"path.read_text": 1, "os.path.exists": 1},
+        "the other engine's own log and socket, in Pyrite's scratch folder; no KB file",
+    ),
+    ("pyrite/engine/fes.py", "_own_folder"): (
+        {"path.mkdir": 1, "open": 1},
+        "the scratch folder and lock of one library of the other engine; no KB file",
+    ),
+    ("pyrite/engine/native.py", "NativeEngine._bytes"): (
+        {"KBFiles.read_bytes": 1},
+        "one entry whole: the path the repository found, so record and hash are of the same "
+        "bytes, and again when they changed since; read through KBFiles.read_bytes",
+    ),
+    ("pyrite/engine/native.py", "NativeEngine._entry_scan"): (
+        {"KBFiles.read_bytes": 1},
+        "the engine's scan: names the repository listed, read through KBFiles.read_bytes",
+    ),
     ("pyrite/schema/meta_ledger.py", "open_ledger"): (
         {"KBFiles.read_bytes": 1},
         "a ledger's records reach a caller under kb_meta (#2569): KBFiles.read_bytes within .kb/meta, a link out or a second hard link refused; looked up by its one name, never by a listing",
@@ -816,7 +837,7 @@ LOCAL_ONLY: dict[Site, Entry] = {
 }
 
 SIZES = {
-    "DECIDED_INSIDE": 68,
+    "DECIDED_INSIDE": 73,
     "SAME_ANSWER": 26,
     "NOT_A_KB_FILE": 72,
     "LOCAL_ONLY": 7,

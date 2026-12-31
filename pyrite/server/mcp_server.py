@@ -15,6 +15,7 @@ import difflib
 import functools
 import json
 import logging
+import os
 import threading
 from collections.abc import Callable
 from typing import Any, cast
@@ -845,6 +846,8 @@ class PyriteMCPServer:
     """
 
     VALID_TIERS = ROLES
+    #: The service on the engine interface, when ``PYRITE_ENGINE`` is set.
+    _on_engine: Any = None
 
     def __init__(
         self,
@@ -885,6 +888,11 @@ class PyriteMCPServer:
             logger.warning("Could not clean the workspace remotes at start", exc_info=True)
         self.svc = KBService(self.config, self.db, registry=self.registry)
         self.graph_svc = GraphService(self.db)
+        if os.environ.get("PYRITE_ENGINE"):  # experimental spike: the tools on the engine line
+            from .on_engine import ServiceForEach
+
+            self._on_engine = ServiceForEach.over(self._svc)
+            self._svc = self.graph_svc = self._on_engine
         self.export_svc = ExportService(self.config, self.db)
         self._index_worker = None  # Lazy-init
 
@@ -1114,10 +1122,20 @@ class PyriteMCPServer:
 
         return self._per_target("link", LinkDiscoveryService)
 
+    def _svc_within(self, readable_kbs: set[str] | None, writes: str | None = None) -> Any:
+        """The service for a call that takes no ``readable_kbs``, or that writes
+        ``writes``: the dispatcher has checked both, and on the engine interface
+        the session is told as well."""
+        if self._on_engine is None:
+            return self.svc
+        return self._on_engine.within(readable_kbs, writes=writes)
+
     @property
     def search_svc(self):
         from ..services.search_service import SearchService
 
+        if self._on_engine is not None:
+            return self._on_engine
         return self._per_target("search", lambda c, d: SearchService(d, settings=c.settings))
 
     # =========================================================================
@@ -1175,6 +1193,25 @@ class PyriteMCPServer:
         # an agent can test for the key's presence. See SearchService.search's
         # docstring, "what a search response owes its caller" (#56).
         warnings: list[str] = []
+        scope = {
+            "kb_name": args.get("kb_name"),
+            "kb_names": None if args.get("kb_name") else readable_kbs,
+        }
+        clauses = self.svc.protocol_query(args.get("where"), args.get("agg"), **scope)
+        if clauses is not None and clauses.agg:
+            return self._aggregate_answer(
+                clauses,
+                scope,
+                text=query,
+                mode=args.get("mode", "keyword"),
+                entry_types=[args["entry_type"]] if args.get("entry_type") else None,
+                tags=args.get("tags"),
+                status=args.get("status"),
+                date_from=args.get("date_from"),
+                date_to=args.get("date_to"),
+            )
+        if clauses is not None:
+            warnings += self.svc.protocol_notices(clauses, **scope)
         try:
             # The one assembler (#668): rows, verdict and warnings. Every key
             # but `results` goes into the payload as it is.
@@ -1196,6 +1233,7 @@ class PyriteMCPServer:
                 state=args.get("state"),
                 status=args.get("status"),
                 warnings=warnings,
+                where=clauses,
             )
         except QuerySyntaxError as e:
             # Deterministic, not retryable — _dispatch_tool's catch-all
@@ -1234,6 +1272,17 @@ class PyriteMCPServer:
             **response,  # `has_more` among them: decided once, in the assembler (#1986)
         }
         return payload
+
+    def _aggregate_answer(
+        self, clauses: Any, scope: dict[str, Any], *, text: str | None = None, **filters: Any
+    ) -> dict[str, Any]:
+        """One ``agg`` over the entries in ``scope``, with what it left out."""
+        if text is None:
+            answer = self.svc.aggregate(clauses, **scope, **filters)
+        else:
+            answer = self.svc.aggregate_search(clauses, text, **scope, **filters)
+        notes = self.svc.protocol_notices(clauses, **scope)
+        return {**answer, "warnings": notes} if notes else answer
 
     def _kb_schema_of(self, kb_name: str) -> Any:
         # The record's KB was resolved by the read that returned it. A KB whose
@@ -1431,7 +1480,12 @@ class PyriteMCPServer:
         kb_name = args.get("kb_name")
         limit = args.get("limit", 100)
         backlinks = self.graph_svc.get_backlinks(
-            entry_id, kb_name, limit=limit, offset=args.get("offset", 0), readable_kbs=readable_kbs
+            entry_id,
+            kb_name,
+            limit=limit,
+            offset=args.get("offset", 0),
+            readable_kbs=readable_kbs,
+            link_origin=args.get("origin", "wikilink"),
         )
         return {
             "entry_id": entry_id,
@@ -1638,7 +1692,8 @@ class PyriteMCPServer:
         # there, or that the caller may not read, stays a plain miss in
         # not_found, as before.
         ids, unreadable = self.svc.split_gone_kb_pairs(ids, readable_kbs=readable_kbs)
-        results = self.svc.get_entries(ids, include_warnings=True, unreadable=unreadable)
+        svc = self._svc_within(readable_kbs)
+        results = svc.get_entries(ids, include_warnings=True, unreadable=unreadable)
 
         # The per-body ceiling does not bound a response: 50 entries at the
         # ceiling is a megabyte. fill_budget spends PYRITE_BODY_RESPONSE_BUDGET
@@ -1692,6 +1747,10 @@ class PyriteMCPServer:
         fields = args.get("fields")
 
         kb_names = None if kb_name else readable_kbs
+        scope = {"kb_name": kb_name, "kb_names": kb_names}
+        clauses = self.svc.protocol_query(args.get("where"), args.get("agg"), **scope)
+        if clauses is not None and clauses.agg:
+            return self._aggregate_answer(clauses, scope, entry_type=entry_type, tag=tag)
         entries = self.svc.list_entries(
             kb_name=kb_name,
             kb_names=kb_names,
@@ -1702,10 +1761,12 @@ class PyriteMCPServer:
             limit=limit,
             offset=offset,
             include_warnings=True,
+            where=clauses,
         )
         total = self.svc.count_entries(
-            kb_name=kb_name, kb_names=kb_names, entry_type=entry_type, tag=tag
+            kb_name=kb_name, kb_names=kb_names, entry_type=entry_type, tag=tag, where=clauses
         )
+        notes = self.svc.protocol_notices(clauses, **scope) if clauses else []
 
         # list_entries returns whole bodies from the index; up to 200 of them
         # was an unbounded response on a browse tool (ADR-0034 rule 3).
@@ -1719,6 +1780,7 @@ class PyriteMCPServer:
             "limit": limit,
             "offset": offset,
             "has_more": offset + limit < total,
+            **({"warnings": notes} if notes else {}),
         }
 
     def _kb_orient(
@@ -1745,7 +1807,8 @@ class PyriteMCPServer:
                     limit=args.get("limit", 50),
                     offset=args.get("offset", 0),
                 )
-            return self.svc.orient(kb_name, recent_limit=args.get("recent_limit", 5), detail=detail)
+            svc = self._svc_within(readable_kbs)
+            return svc.orient(kb_name, recent_limit=args.get("recent_limit", 5), detail=detail)
         except PyriteError as e:
             # A name the resolver refuses never reaches this handler: the
             # dispatcher answers it, with `did_you_mean` and the suggestion,
@@ -1955,7 +2018,7 @@ class PyriteMCPServer:
 
                 # Count existing edges of this type
                 count = self.svc.count_entries(
-                    kb_name=kb_config.name,
+                    kb_names=[kb_config.name],
                     entry_type=type_name,
                 )
 
@@ -1995,7 +2058,8 @@ class PyriteMCPServer:
         spec = {k: v for k, v in args.items() if k not in _CREATE_CONTROL_KEYS}
         spec.setdefault("entry_type", "note")
         try:
-            written = self.svc.create(
+            svc = self._svc_within(readable_kbs, writes=kb_name)
+            written = svc.create(
                 kb_name,
                 spec,
                 allow_undeclared=bool(args.get("allow_undeclared")),
@@ -2182,7 +2246,8 @@ class PyriteMCPServer:
         kb_name = args.get("kb_name")
 
         try:
-            deleted = self.svc.delete_entry(entry_id, kb_name, readable_kbs=readable_kbs)
+            svc = self._svc_within(readable_kbs, writes=kb_name)
+            deleted = svc.delete_entry(entry_id, kb_name, readable_kbs=readable_kbs)
         except EntryUnreadableError as e:
             return _refusal(e)  # ENTRY_UNREADABLE: nothing deleted (ADR-0042 8a, #777)
         except KBUnreadableError as e:
@@ -2233,7 +2298,9 @@ class PyriteMCPServer:
             return _refusal(e)
 
         try:
-            result = self.svc.add_link(
+            # A link is between these two KBs, and the dispatcher admitted both.
+            svc = self._svc_within({source_kb, target_kb or source_kb}, writes=source_kb)
+            result = svc.add_link(
                 source_id=source_id,
                 source_kb=source_kb,
                 target_id=target_id,
@@ -3401,7 +3468,7 @@ class PyriteMCPServer:
             if refusal is not None:
                 return refusal
             entries = self.svc.list_entries(
-                kb_name=kb_name, limit=MAX_RESOURCE_LIST_ENTRIES, include_warnings=True
+                kb_names=[kb_name], limit=MAX_RESOURCE_LIST_ENTRIES, include_warnings=True
             )
             # Up to 200 whole bodies: the response budget, as kb_list_entries
             # spends it (ADR-0034 rule 3).

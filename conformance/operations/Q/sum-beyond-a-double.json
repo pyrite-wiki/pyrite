@@ -1,0 +1,53 @@
+{
+  "why": "The amount is the decimal the file writes: 90071992547409.93 is no double, and one cent more is 90071992547409.94.",
+  "fixture": "money",
+  "files": {
+    "money/reserve-a.md": [
+      "---\n",
+      "id: reserve-a\n",
+      "type: payment\n",
+      "title: reserve-a\n",
+      "amount: 90071992547409.93\n",
+      "currency: USD\n",
+      "purpose: reserve\n",
+      "---\n"
+    ],
+    "money/reserve-b.md": [
+      "---\n",
+      "id: reserve-b\n",
+      "type: payment\n",
+      "title: reserve-b\n",
+      "amount: 0.01\n",
+      "currency: USD\n",
+      "purpose: reserve\n",
+      "---\n"
+    ]
+  },
+  "alone": true,
+  "requests": [
+    {
+      "op": "index.aggregate",
+      "params": {"agg": "sum(quantifiable.value)", "where": "quantifiable.kind = reserve"},
+      "expect": {
+        "result": {
+          "groups": {
+            "$unordered": [
+              {
+                "unit": "USD",
+                "kind": "reserve",
+                "count": 2,
+                "value": {"$decimal": "90071992547409.94"}
+              }
+            ]
+          },
+          "truncated": false
+        }
+      }
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "quantifiable.value = 90071992547409.93"},
+      "expect": {"result": {"hits": {"$unordered": ["reserve-a"], "$by": "id"}, "total": 1}}
+    }
+  ]
+}
