@@ -364,12 +364,12 @@ class TestMissingAmounts:
         assert result["outflows"][0]["count"] == 2
         assert result["outflows"][0]["total"] == "50000.0"
 
-def test_entity_title_resolved_by_direct_lookup(db):
+def test_entity_title_resolved_by_direct_lookup(self, db):
     _create_entity(db, "alice", "Alice Smith")
     _create_entity(db, "bob", "Bob Jones")
     _create_txn(db, "txn-1", "alice", "bob")
     result = trace_money_flow(db, "test", "alice")
-    titles = {step["from"]["title"] for step in result["path"]}
-    titles |= {step["to"]["title"] for step in result["path"]}
-    assert "Alice Smith" in titles
-    assert "Bob Jones" in titles
+    assert result["entity"]["title"] == "Alice Smith"
+    assert result["flows"][0]["counterparty"]["title"] == "Bob Jones"
+    
+    
