@@ -73,9 +73,10 @@ types:
   its value stays in the file. The names are exact (`Moved` is another key),
   and a field declared whole may have one. The list is `reserved_sub_keys` in
   `conformance/meta-lists.json`. If an earlier version moved such a value,
-  `pyrite index health` names the record that holds it, except `moved: true`
-  from a flow-style mapping (`{by: ana, moved: true}`), whose record is the
-  same as a marked one.
+  `pyrite index health` names it and its record when the record shows it. For a
+  mapping written in flow style (`review: {by: ana, ...}`) the record may not
+  show it, so whoever declared one of these names before they were reserved
+  checks the entry file's git history.
 - A refused declaration is an error in `pyrite schema validate`
   (`schema_meta_fields`) and is ignored everywhere else. A writer name
   (`checkpoints`, `reviews`, `qa_assessments`) that the type also declares as
@@ -195,7 +196,12 @@ The vectors are `conformance/meta/filename/`.
   (optional) is `pyrite kb meta move`'s note of the exact lines it took out
   of the file and the key they stood before, so `inline` can put them back
   byte for byte. It is a writer's hint with no meaning to a reader, and a
-  writer that does not follow it writes the same value.
+  writer that does not follow it writes the same value. In a mapping's or an
+  item's record it is a list, and an item is a hint only if its `key` and its
+  `text` are both text. When Pyrite restates a record it keeps the hints of the
+  sub-keys the new record gives, and copies a `restore` that holds anything
+  else as it stands. What a restated record leaves out is still in the record
+  its `supersedes` names: a ledger is only appended to.
 - **`data.moved: true` marks a moved record** (ADR-0055 3.2, rule 8). It
   carries values the file held; its `ts` and `author` say when and by what
   they were moved, not when or by whom the value was checked, so no tool
@@ -341,8 +347,8 @@ pyrite kb meta inline -k my-kb
   orphaned records stay in the ledger and are reported. A sub-key the file
   carries, an explicit null included, is kept (the file wins) and reported
   under `both`. A value an earlier version moved under a name that is reserved
-  now is not written back, and is reported (`reserved_name`) with the record
-  that holds it. One `work_log` record with `verdict: "inlined"` then names
+  now is not written back; it is reported (`reserved_name`) with its record
+  when the record shows it ("Three names are reserved", above). One `work_log` record with `verdict: "inlined"` then names
   the records written back, so they read as history and the next `move`
   starts clean. When `--field` writes back only some of a record's
   sub-keys, the inline record still names the whole record, and the

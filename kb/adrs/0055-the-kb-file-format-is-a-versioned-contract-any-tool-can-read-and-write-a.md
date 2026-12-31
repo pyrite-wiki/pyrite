@@ -544,11 +544,14 @@ by name.
         `data.value`. No split list may hold one. A new key of a record's own
         at the top level of `data` joins this list in the same amendment. A
         value a conversion took out under such a name before it was reserved
-        is not read; Pyrite names it (`index health`, `kb meta inline`, and
-        the read's `kb_meta.skipped` where the type declares anything else)
-        while the declaration stands and the file has the mapping without the
-        key. One value cannot be named: `moved: true` from a mapping in flow
-        style, whose record is the same as a marked one.
+        is not read. Pyrite names it when the record shows it (`index health`,
+        `kb meta inline`, and the read's `kb_meta.skipped` where the type
+        declares anything else), while the declaration stands and the file has
+        the mapping without the key. For a mapping written in flow style the
+        record may not show it, because a value shaped like the record's own
+        key leaves no trace that it was the file's. So whoever declared one of
+        these names before they were reserved checks the entry file's git
+        history.
    - **Order.** A ledger's records are read in line order; "before" and
      "after" in this contract mean line order, never `ts`. A line repeated
      with the same record `id` (as a merge can leave it) is read once.

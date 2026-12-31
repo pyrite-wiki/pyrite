@@ -2939,11 +2939,13 @@ opted in has no `kb_meta`, and its read is byte for byte what it was.
   (no item has the key) and `duplicates` (equal key and hash: attached to
   neither) are each kept and listed, never presented as current; `skipped`
   lists lines that are not records (`{line, reason}`), records with no key
-  (`{record, reason}`), and values an earlier version moved under a name that
-  is reserved now (`{record, field, reason: "reserved_name"}`, for example
-  `review.moved`; ADR-0055 3.2, rule 9; not `moved: true` from a flow-style
-  mapping, whose record is the same as a marked one), until the key is back in the file or
-  its refused declaration leaves `kb.yaml`. Records before the
+  (`{record, reason}`), and a value an earlier version moved under a name that
+  is reserved now, when the record shows it (`{record, field, reason:
+  "reserved_name"}`, for example `review.moved`; ADR-0055 3.2, rule 9), until
+  the key is back in the file or its refused declaration leaves `kb.yaml`. For
+  a mapping written in flow style the record may not show it, so no such row
+  does not mean that nothing was moved: whoever declared one of these names
+  before they were reserved checks the entry file's git history. Records before the
   last `work_log` with `verdict: "deleted"` are not read.
 
 **Batch reads carry the file's own `verified`, never the rebuilt one.**
@@ -3016,8 +3018,9 @@ answer, with `--dry-run` or not:
   (a declared field the file spells twice; the row adds `spellings` and a
   `suggestion` naming `pyrite qa fix`), `empties_mapping`, `reserved_name`
   (`inline` only: a value an earlier version moved under a name that is
-  reserved now is not written back; the row adds `record`, the id of the
-  record that holds it, and a `suggestion`),
+  reserved now is not written back, and is listed when the record shows it, as
+  for `kb_meta.skipped` above; the row adds `record`, the id of the record that
+  holds it, and a `suggestion`),
   `shared_by_case`, `undetermined_id`, `ledger_unreadable` or `unreadable`
   (`field` is absent for a whole entry; an `unreadable` row has no `id`). A
   file that does not load is skipped as `unreadable` and left as it is, but

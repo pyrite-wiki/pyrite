@@ -396,25 +396,42 @@ def is_moved(record: Mapping[str, Any]) -> bool:
     return kind == "verification" or (kind == "work_log" and record.get("verdict") is None)
 
 
+def restore_hints(data: Mapping[str, Any]) -> list[dict[str, Any]] | None:
+    """``move``'s own hints in a record's ``data.restore``, or None when what
+    stands there is not a list of them (#3035).
+
+    An item is a hint only if its ``key`` and its ``text`` are both text, and
+    ``move`` never writes any other item, nor an empty list. So a ``restore``
+    with anything else in it is somebody's value: a mapping in flow style had
+    a sub-key of that name, or another tool wrote it. The one place that says
+    which: what names such a value and what restates a record both ask here."""
+    restore = data.get(RESTORE)
+    if not isinstance(restore, list) or not restore:
+        return None
+    for item in restore:
+        if not isinstance(item, Mapping):
+            return None
+        if not isinstance(item.get("key"), str) or not isinstance(item.get("text"), str):
+            return None
+    return restore
+
+
 def _taken_under_a_reserved_name(record: Mapping[str, Any], name: str) -> set[str]:
     """The reserved names under which this record, one ``move`` wrote about the
-    mapping ``name`` before they were refused, holds a value of the file
-    (:func:`held_back`)."""
+    mapping ``name`` before they were refused, shows that it holds a value of
+    the file (:func:`held_back`).
+
+    ``move`` wrote a hint for each key it took, but none for a mapping in flow
+    style. There the user's value stands in the place of the record's own key,
+    and shows only where it is not what ``move`` itself writes there."""
     data = record.get("data") or {}
     if record.get("author") != MOVE_AUTHOR or record.get("target") != f"field:{name}":
         return set()
-    restore = data.get(RESTORE)
-    hints = restore if isinstance(restore, list) else []
-    # A flow-style `restore` of the file's own may hold any value here, a list too.
-    keys = [h.get("key") for h in hints if isinstance(h, dict)]
-    hinted = {k for k in keys if isinstance(k, str)}
-    # `move` wrote a hint for each key it took, but none for a mapping in flow
-    # style: there the value itself is in the place of the record's own key.
-    # A flow-style `moved: true` is the marker's own bytes, so it is not named.
-    taken = {k for k in RESERVED_SUB_KEYS if k in hinted}
+    hints = restore_hints(data)
+    taken = {h["key"] for h in hints or ()} & set(RESERVED_SUB_KEYS)
     if data.get(SOURCE_KEY) != name:
         taken.add(SOURCE_KEY)
-    if RESTORE in data and not hinted:
+    if RESTORE in data and hints is None:
         taken.add(RESTORE)
     if data.get(MOVED, True) is not True:
         taken.add(MOVED)
@@ -424,12 +441,16 @@ def _taken_under_a_reserved_name(record: Mapping[str, Any], name: str) -> set[st
 def held_back(
     fields: Mapping[str, Any], spec: MetaSpec, records: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """The values an earlier ``move`` took out of the file under a name that is
-    reserved now, that the file still lacks: ``{"record", "field", "reason":
-    "reserved_name"}`` each, by path (#3029).
+    """The values the ledger shows an earlier ``move`` took out of the file
+    under a name that is reserved now, that the file still lacks: ``{"record",
+    "field", "reason": "reserved_name"}`` each, by path (#3029).
+
+    Not a promise about each such value: for a mapping written in flow style
+    the record may not show it, and only the entry file's git history does
+    (ADR-0055 3.2, rule 9; #3035).
 
     Such a declaration is refused, so nothing reads the value and ``inline``
-    does not write it back; without this it would be gone from every answer.
+    does not write it back; without this no answer would mention it.
     Asked only while ``kb.yaml`` still makes the refused declaration, of every
     record after the boundary, history included, the last that holds a value
     named. A record whose ``source_key`` was overwritten names a field that is

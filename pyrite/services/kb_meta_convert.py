@@ -113,6 +113,7 @@ from ..schema.meta_ledger import (
     open_ledger,
     parse_ledger,
     rebuild,
+    restore_hints,
     sharing_ids,
 )
 from ..storage import file_operations as fo
@@ -811,16 +812,22 @@ def _restate(
     restatement is a copy, not a new check (a QA count by author must not
     credit this tool). The note says it is a restatement, and of what.
     ``data.moved`` is the old record's too: set when that is a moved one, the
-    marker or not (:func:`is_moved`), and never on a restated check (#3028)."""
+    marker or not (:func:`is_moved`), and never on a restated check (#3028).
+
+    A ``restore`` that is not a list of ``move``'s hints
+    (``meta_ledger.restore_hints``) is somebody's value, so it is copied as it
+    stands, like any other key of ``data`` (#3035). Whatever a copy leaves out
+    is in ``old``, which stays in the append-only ledger, named by
+    ``supersedes``."""
     rid = old["id"]
     data = {k: v for k, v in old["data"].items() if k not in subs or k in keep}
     if is_moved(old):
         data[MOVED] = True
-    restore = data.get(RESTORE)
-    if isinstance(restore, list):
-        restore = [h for h in restore if isinstance(h, dict) and h.get("key") in keep]
-        if restore:
-            data[RESTORE] = restore
+    hints = restore_hints(data)
+    if hints is not None:
+        kept = [h for h in hints if h["key"] in keep]
+        if kept:
+            data[RESTORE] = kept
         else:
             data.pop(RESTORE)
     record = {

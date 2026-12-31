@@ -439,7 +439,7 @@ def test_a_value_moved_under_a_reserved_name_is_named_until_it_is_back(
     tmp_path, name, lost, beside
 ):
     """`schema validate` names the declaration; the read, `index health` and
-    `inline` name each value the ledger holds and the file lacks, until the
+    `inline` name a value the record shows and the file lacks, until the
     key is back in the file."""
     if not beside:
         lost = [f"review.{name}"]
@@ -498,7 +498,7 @@ def test_a_record_with_no_restore_hint_is_named_by_its_value(tmp_path, name, dat
     assert _held(_run(kb, "inline")["skipped"]) == [(f"review.{name}", "r-dev")]
 
 
-def test_a_flow_style_restore_of_the_files_own_is_named_whatever_it_holds(tmp_path):
+def test_a_flow_style_restore_whose_key_is_a_list_is_named_and_ends_nothing(tmp_path):
     """The value stands where the hints would: a `key` in it that is not text
     once ended `index health` for the whole KB."""
     old = _record("r-dev", MOVER, BOTH_OUT, {"agent": "glm", "restore": [{"key": ["a"]}]})
@@ -562,3 +562,162 @@ def test_nothing_is_reported_without_the_refused_declaration(tmp_path):
     assert read["kb_meta"]["fields"] == {"review": {"agent": "glm"}}
     assert read["kb_meta"]["skipped"] == []
     assert _run(kb, "inline")["skipped"] == []
+
+
+# --- the same, from records the old writer wrote (#3035) -------------------------------
+#
+# `fixtures/old_moved_records.json` was written by running `dev`'s own `kb meta
+# move` at 4536cb2d, the last commit before the names were reserved, on
+# `review: {by, agent, level, <name>, note}` with `review.agent`, `review.level`
+# and `review.<name>` declared. `old_moved_records.py` is the script and has the
+# command. Nothing in the file is edited by hand.
+
+OLD = json.loads((ROOT / "tests" / "fixtures" / "old_moved_records.json").read_text())
+NAMED, LIMIT = "named", "known limit"
+#: Whether the record shows the user's value, per reserved name, the value as
+#: the file wrote it, and the mapping's style. A known limit is a value nothing
+#: names: its record is one `move` also writes for a file without it. The docs
+#: do not list these; they send whoever declared a name to the git history.
+WHAT_IS_NAMED = {
+    ("source_key", "mine"): {"block": NAMED, "flow": NAMED},
+    ("source_key", "review"): {"block": NAMED, "flow": LIMIT},  # the field's own name
+    ("restore", "mine"): {"block": NAMED, "flow": NAMED},
+    ("restore", "[{key: door, n: 1}]"): {"block": NAMED, "flow": NAMED},
+    ("restore", "[{key: [a], text: x}]"): {"block": NAMED, "flow": NAMED},
+    ("restore", "[{key: door, text: [x]}]"): {"block": NAMED, "flow": NAMED},
+    ("restore", "[{key: door, text: x}, {n: 1}]"): {"block": NAMED, "flow": NAMED},
+    ("restore", "[door, 1, null]"): {"block": NAMED, "flow": NAMED},
+    ("restore", "[]"): {"block": NAMED, "flow": NAMED},
+    ("restore", "{key: door, text: x}"): {"block": NAMED, "flow": NAMED},
+    ("restore", "[{key: door, text: x}]"): {"block": NAMED, "flow": LIMIT},  # reads as hints
+    ("restore", "[{key: agent, text: x}]"): {"block": NAMED, "flow": LIMIT},  # reads as hints
+    ("moved", "mine"): {"block": NAMED, "flow": NAMED},
+    ("moved", "false"): {"block": NAMED, "flow": NAMED},
+    ("moved", "true"): {"block": NAMED, "flow": LIMIT},  # the marker itself
+}
+each_old_record = pytest.mark.parametrize(
+    "old", OLD, ids=[f"{o['name']}-{o['value']}-{o['style']}" for o in OLD]
+)
+
+
+def _old_kb(tmp_path: Path, old: dict) -> Path:
+    declared = ("review.agent", "review.level", "review.note", f"review.{old['name']}")
+    return _kb(tmp_path, declared, old["after"], [old["record"]])
+
+
+def _paths_named(old: dict) -> list[str]:
+    """The paths a report names for an old record, by the table."""
+    if WHAT_IS_NAMED[old["name"], old["value"]][old["style"]] == LIMIT:
+        return []
+    if (old["name"], old["value"]) == ("source_key", "mine"):
+        # The record names another field, so its other sub-keys are unread too.
+        return ["review.agent", "review.level", "review.source_key"]
+    return [f"review.{old['name']}"]
+
+
+@pytest.mark.control(reason="the table and the old writer's records are the same cases")
+def test_the_table_of_old_records_is_whole():
+    cases = {(n, v, s) for (n, v), styles in WHAT_IS_NAMED.items() for s in styles}
+    assert sorted(cases) == sorted((o["name"], o["value"], o["style"]) for o in OLD)
+    assert {n for n, _v in WHAT_IS_NAMED} == set(RESERVED)
+    assert not any("moved" in o["record"]["data"] for o in OLD if o["name"] != "moved")
+
+
+@each_old_record
+def test_an_old_record_is_named_or_is_a_known_limit(tmp_path, old):
+    """The read, `index health` and `inline` agree, and none of them raises."""
+    kb = _old_kb(tmp_path, old)
+    want = [(path, old["record"]["id"]) for path in _paths_named(old)]
+    read = _read(tmp_path, kb)
+    assert _held(read["kb_meta"]["skipped"]) == want
+    assert [_held(r["items"]) for r in read["health"] if r["finding"] == "skipped"] == (
+        [want] if want else []
+    )
+    assert _held(_run(kb, "inline")["skipped"]) == want
+
+
+#: What `_restate` keeps of `restore`: `move`'s own hints of the sub-keys the new
+#: record gives, or the whole of a value that is not `move`'s list of hints.
+HINTS = {
+    "agent": {"key": "agent", "text": "  agent: glm\n", "between": "  ", "before": "level"},
+    "level": {"key": "level", "text": "  level: low\n", "between": "  "},
+}
+FLOW_RESTORE = {
+    "mine": "mine",
+    "[{key: door, n: 1}]": [{"key": "door", "n": 1}],
+    "[{key: [a], text: x}]": [{"key": ["a"], "text": "x"}],
+    "[{key: door, text: [x]}]": [{"key": "door", "text": ["x"]}],
+    "[{key: door, text: x}, {n: 1}]": [{"key": "door", "text": "x"}, {"n": 1}],
+    "[door, 1, null]": ["door", 1, None],
+    "[]": [],
+    "{key: door, text: x}": {"key": "door", "text": "x"},
+    "[{key: door, text: x}]": None,  # read as a hint of a sub-key it does not give
+    "[{key: agent, text: x}]": [{"key": "agent", "text": "x"}],
+}
+
+
+def _restore_after(old: dict, kept: tuple[str, ...]):
+    if old["style"] == "block":
+        return [{**HINTS[k], "before": HINTS[k].get("before", old["name"])} for k in kept]
+    if old["name"] != "restore":
+        return None
+    if old["value"] == "[{key: agent, text: x}]" and "agent" not in kept:
+        return None
+    return FLOW_RESTORE[old["value"]]
+
+
+@each_old_record
+@pytest.mark.parametrize(
+    ("action", "field", "kept"),
+    [("move", "review.note", ("agent", "level")), ("inline", "review.agent", ("level",))],
+    ids=["second-move", "partial-inline"],
+)
+def test_restating_an_old_record_drops_no_value_without_a_word(tmp_path, old, action, field, kept):
+    kb = _old_kb(tmp_path, old)
+    ledger = kb / ".kb" / "meta" / "river-survey.jsonl"
+    before = ledger.read_text()
+    _run(kb, action, field)
+    assert ledger.read_text().startswith(before)  # the old record stays, whole
+    restated = [r for r in _ledger(kb) if r.get("supersedes") == old["record"]["id"]]
+    if (old["name"], old["value"]) == ("source_key", "mine"):
+        assert restated == []  # it names another field: not read, so not restated
+    else:
+        (new,) = restated
+        assert {k: new["data"].get(k) for k in ("agent", "level")} == {
+            "agent": "glm" if "agent" in kept else None,
+            "level": "low",
+        }
+        assert new["data"].get("restore") == _restore_after(old, kept)
+    # Still named, with a record that holds the value whole.
+    named = _held(_run(kb, "inline")["skipped"])
+    assert [path for path, _rid in named] == _paths_named(old)
+    by_id = {r["id"]: r for r in _ledger(kb)}
+    for path, rid in named:
+        sub = path.split(".")[1]
+        for data in (by_id[rid]["data"], old["record"]["data"]):
+            assert any(h.get("key") == sub for h in _hints_in(data)) or (
+                data[sub] == old["record"]["data"][sub]
+            )
+
+
+def _hints_in(data: dict) -> list[dict]:
+    restore = data.get("restore")
+    return [h for h in restore if isinstance(h, dict)] if isinstance(restore, list) else []
+
+
+def test_every_statement_of_the_rule_says_what_a_record_may_not_show():
+    """The ADR, the format page, the contract page and the refusal: named when the record shows it, else the git history. None gives
+    a list of the values that are missed."""
+    (adr,) = (ROOT / "kb" / "adrs").glob("0055-*.md")
+    pages = {
+        adr.name: adr.read_text(),
+        "kb-format": (ROOT / "docs" / "kb-format.md").read_text(),
+        "json-contracts": (ROOT / "docs" / "json-contracts.md").read_text(),
+        "refusal": meta_fields_findings(_schema("review.moved"))[0]["message"],
+    }
+    for name, page in pages.items():
+        text = " ".join(page.split())
+        assert "when the record shows it" in text, name
+        assert "flow style" in text and "git history" in text, name
+        assert "same as a marked one" not in text, name
+        assert "cannot be named" not in text, name

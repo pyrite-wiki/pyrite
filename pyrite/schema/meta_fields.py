@@ -147,7 +147,7 @@ class MetaSpec:
     #: own ``reviews:`` key is content to ``move``, a bounded read and a rebuild.
     writers: frozenset[str] = frozenset()
     #: ``{field: names}`` refused because the name is reserved
-    #: (:data:`RESERVED_SUB_KEYS`). Not in effect: read only to say which values
+    #: (:data:`RESERVED_SUB_KEYS`). Not in effect: read only to look for values
     #: an earlier ``move`` left in the ledger (``meta_ledger.held_back``, #3029).
     refused_reserved: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
@@ -407,9 +407,10 @@ def _reserved_sub_key(declaration: Any, sub: str) -> str:
     return (
         f"`{str(declaration).strip()}` cannot be declared meta: `{sub}` is reserved, a key a "
         f"ledger record keeps for itself ({names}; ADR-0055 3.2), so the value stays in the "
-        "file. If `pyrite kb meta move` already took one out, `pyrite index health` names its "
-        "record: run `pyrite kb meta inline` first, then put the value back by hand, then "
-        "remove this declaration"
+        "file. If an earlier version's `pyrite kb meta move` took one out, `pyrite index health` "
+        "names it when the record shows it; for a mapping written in flow style the record may "
+        "not show it, so check the entry file's git history. Run `pyrite kb meta inline` first, "
+        "then put the value back by hand, then remove this declaration"
     )
 
 
