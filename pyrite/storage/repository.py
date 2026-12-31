@@ -182,7 +182,7 @@ class _RenameLinks:
         return wikilinks.rewrite_targets(text, new_target)
 
     def _here(self, prefix: object) -> bool:
-        return self.config.link_kb(prefix, self.kb_name) == self.kb_name
+        return bool(self.config.link_kb(prefix, self.kb_name) == self.kb_name)
 
     def frontmatter(self, values: dict) -> Iterator[tuple[tuple, str, int]]:
         """Yield a Set path, its replacement value and the number of links changed."""
