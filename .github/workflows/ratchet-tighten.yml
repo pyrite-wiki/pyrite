@@ -2,16 +2,12 @@
 # ratchet list to the tree once a week. It runs the @pytest.mark.ratchet_slack
 # tests with PYRITE_RATCHET_TIGHTEN set (tests/_ratchet.py), applies what they
 # report with scripts/tighten_ratchets.py (deletes rows, lowers counts, nothing
-# else), and opens one pull request against dev. An older open tighten PR is
-# closed as superseded, so there is never more than one and no branch is
-# force-pushed. The PR is reviewed like any other; CI's ratchet range check runs
-# on it.
-#
-# A PR opened with the workflow's GITHUB_TOKEN starts no CI runs. Set the
-# RATCHET_TIGHTEN_TOKEN secret (a fine-grained token: contents and pull requests,
-# write, this repository) to have CI run on it; without one, close and reopen the
-# PR to start CI. Revert condition (ADR-0054): a tighten PR left unmerged for
-# more than seven days means the ratchets are going slack.
+# else), and uploads the result as a patch artifact, notifying through one
+# tracking issue (the refresh-test-durations.yml shape). The workflow token
+# cannot create pull requests in this organisation, so a maintainer applies
+# the patch on a branch and opens the PR; CI's ratchet range check runs on it.
+# Revert condition (ADR-0054): a tighten patch left unapplied for more than
+# seven days means the ratchets are going slack.
 name: Ratchet tighten
 on:
   schedule:
@@ -27,10 +23,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
+      issues: write
     env:
-      GH_TOKEN: ${{ secrets.RATCHET_TIGHTEN_TOKEN || github.token }}
+      GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       # CPU-only torch, as in ci.yml (#2420): the runner has no GPU, and the lock's
       # CUDA torch is 19 packages and a 2.78 GB cache. Only the torch family comes
@@ -40,7 +36,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: dev
-          token: ${{ secrets.RATCHET_TIGHTEN_TOKEN || github.token }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -72,33 +67,38 @@ jobs:
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Prove the change only shrinks
+      - name: Prove the change only shrinks and write the patch
         if: steps.tighten.outputs.changed == 'true'
         run: |
           git config user.name "pyrite-ratchet-tighten"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "ratchet/tighten-$(date -u +%Y-%m-%d)-$GITHUB_RUN_ID"
           git diff --name-only -z | xargs -0 git add --
           git commit -q -m "test(ratchet): tighten every list to the tree (ADR-0054)"
           python scripts/check_ratchets_only_shrink.py --range HEAD^1 HEAD
-      - name: Open the pull request and close the one it supersedes
+          git format-patch -1 --stdout > "$RUNNER_TEMP/ratchet-tighten.patch"
+      - name: Upload the patch
+        if: steps.tighten.outputs.changed == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ratchet-tighten-patch
+          path: ${{ runner.temp }}/ratchet-tighten.patch
+          retention-days: 30
+      - name: Notify through the tracking issue
         if: steps.tighten.outputs.changed == 'true'
         run: |
-          branch=$(git branch --show-current)
-          git push -q origin "$branch"
           {
-            echo "The weekly ratchet tighten job (ADR-0054). It deletes rows whose sites are gone and lowers counts to what the tree holds; it never adds or raises anything, and \`scripts/check_ratchets_only_shrink.py\` passed on this commit."
+            echo "The weekly ratchet tighten job (ADR-0054) found slack. It deletes rows whose sites are gone and lowers counts to what the tree holds; it never adds or raises anything, and \`scripts/check_ratchets_only_shrink.py\` passed on the patch."
             echo
-            echo "Review: the diff deletes lines or lowers numbers only. CI's guards confirm the tree still fits under every list."
+            echo "Apply it: download the \`ratchet-tighten-patch\` artifact from the run below, then on a branch off \`dev\` run \`git am ratchet-tighten.patch\` (or \`git apply\` and commit), push, and open a pull request against \`dev\`. Review: the diff deletes lines or lowers numbers only."
             echo
             echo "## Rows"
             cat "$RUNNER_TEMP/rows.md"
             echo
             echo "Run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } > "$RUNNER_TEMP/body.md"
-          old=$(gh pr list --base dev --state open --search 'in:title "ratchet: tighten every list to the tree"' --json number,headRefName --jq 'map(select(.headRefName | startswith("ratchet/tighten-"))) | .[].number')
-          url=$(gh pr create --base dev --head "$branch" --title "ratchet: tighten every list to the tree" --body-file "$RUNNER_TEMP/body.md")
-          echo "$url"
-          for n in $old; do
-            gh pr close "$n" --delete-branch --comment "Superseded by $url (the weekly tighten job)."
-          done
+          n=$(gh issue list --state open --search 'in:title "ratchet: tighten every list to the tree"' --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue create --title "ratchet: tighten every list to the tree" --body-file "$RUNNER_TEMP/body.md"
+          fi
