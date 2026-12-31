@@ -370,4 +370,4 @@ class TestMissingAmounts:
         _create_txn(db, "txn-1", "alice", "bob")
         result = trace_money_flow(db, "test", "alice")
         assert result["entity"]["title"] == "Alice Smith"
-        assert result["flows"][0]["counterparty"]["title"] == "Bob Jones
+        assert result["flows"][0]["counterparty"]["title"] == "Bob Jones"
