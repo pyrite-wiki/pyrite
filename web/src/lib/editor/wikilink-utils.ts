@@ -64,7 +64,7 @@ export function parseWikilinks(text: string): WikilinkMatch[] {
  * Accepts JSON-like syntax with unquoted keys: `view: "table", limit: 5`.
  * Returns undefined if parsing fails.
  */
-function parseOptionsString(optionsStr: string | undefined): Record<string, string | number | boolean> | undefined {
+export function parseOptionsString(optionsStr: string | undefined): Record<string, string | number | boolean> | undefined {
 	if (!optionsStr) return undefined;
 	try {
 		// Quote bare keys: `view: "table"` -> `"view": "table"`

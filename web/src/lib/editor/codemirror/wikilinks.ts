@@ -25,6 +25,7 @@ import {
 	isCircularInChain,
 	CIRCULAR_REF_MESSAGE
 } from '$lib/editor/transclusion-utils';
+import { parseOptionsString, TRANSCLUSION_OPTIONS_REGEX } from '$lib/editor/wikilink-utils';
 import { kbStore } from '$lib/stores/kbs.svelte';
 import { entryHref } from '$lib/utils/entry-href';
 
@@ -719,28 +720,8 @@ class TransclusionWidget extends WidgetType {
 	}
 }
 
-/** Regex for matching transclusions in the document (supports ![[kb:target#heading^block|display]]{ options }). */
-const transclusionPattern =
-	/!\[\[(?:([a-z0-9-]+):)?([^\]|#^]+?)(?:#([^\]|^]+?))?(?:\^([^\]|]+?))?(?:\|([^\]]+?))?\]\](?:\{([^}]*)\})?/g;
-
-/** Parse a transclusion options string (content inside { ... }) into a record. */
-function parseOptionsString(optionsStr: string | undefined): Record<string, string | number | boolean> | undefined {
-	if (!optionsStr) return undefined;
-	try {
-		// Quote bare keys: `view: "table"` -> `"view": "table"`
-		const jsonStr = optionsStr.replace(/([a-zA-Z_]\w*)\s*:/g, '"$1":');
-		const parsed = JSON.parse(`{${jsonStr}}`);
-		if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-			return parsed as Record<string, string | number | boolean>;
-		}
-		return undefined;
-	} catch {
-		return undefined;
-	}
-}
-
 const transclusionMatcher = new MatchDecorator({
-	regexp: transclusionPattern,
+	regexp: new RegExp(TRANSCLUSION_OPTIONS_REGEX.source, 'g'),
 	decoration: (match) => {
 		const kb = match[1]?.trim() || undefined;
 		const target = match[2].trim();
@@ -779,7 +760,7 @@ const transclusionDecorations = ViewPlugin.fromClass(
 
 			const line = doc.lineAt(from);
 			const lineText = line.text;
-			const regex = new RegExp(transclusionPattern.source, 'g');
+			const regex = new RegExp(TRANSCLUSION_OPTIONS_REGEX.source, 'g');
 			let match;
 			while ((match = regex.exec(lineText)) !== null) {
 				const start = line.from + match.index;
