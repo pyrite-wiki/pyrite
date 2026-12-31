@@ -468,6 +468,8 @@ def test_meta_lists_json_is_adr_0055s_lists():
             "sources": ["verified", "verified_date", "verified_by", "archive_url", "confidence"],
             "claims": ["outcome", "checked", "read", "found_by", "verified_by"],
         },
+        # 3.2, rule 9: no mapping's sub-key may be declared under one of these (#3029).
+        "reserved_sub_keys": ["source_key", "restore", "moved"],
         # 3a.1: what `meta_fields: defaults` expands to, core's (a plugin adds its own).
         "defaults": {
             "every_type": ["created_at", "updated_at", "reviews", "qa_assessments"],
@@ -492,6 +494,7 @@ def test_meta_lists_json_is_adr_0055s_lists():
         "sources[0].verified",
         "claims.outcome",
         "links[].relation",
+        "provenance.moved",
     ],
 )
 def test_a_manifest_that_accepts_what_the_contract_refuses_fails_and_no_gap_excuses_it(
@@ -949,6 +952,42 @@ def test_the_runner_takes_a_split_list_for_a_list_that_is_not_never_meta(
     runner = _load_runner()
     never, splits = runner.load_meta_lists(_lists_file(tmp_path, findings=["note"]))
     assert runner.declaration_refusal(declaration, never, splits) == expected
+
+
+@pytest.mark.parametrize(
+    ("declaration", "expected"),
+    [
+        ("review.source_key", "reserved_sub_key"),
+        ("review.restore", "reserved_sub_key"),
+        ("review.moved", "reserved_sub_key"),
+        ("metadata.review.moved", "reserved_sub_key"),
+        ("review[0].moved", "indexed_path"),
+        ("review[].moved", "not_on_split_list"),
+        ("links.moved", "not_on_split_list"),
+        ("claims.moved", "needs_brackets"),
+        ("review.moved.by", "not_a_declaration"),
+        ("review.Moved", None),  # letter case is not folded
+        ("review.moved_by", None),
+        ("moved", None),  # a whole field keeps its value in `data.value`
+        ("review.agent", None),
+    ],
+)
+def test_the_runner_refuses_a_reserved_name_as_a_mappings_sub_key(declaration, expected):
+    """ADR-0055 3.2, rule 9 (#3029), from the one list in ``meta-lists.json``."""
+    runner = _load_runner()
+    path = SUITE / "meta-lists.json"
+    never, splits = runner.load_meta_lists(path)
+    reserved = runner.load_reserved_sub_keys(path)
+    assert runner.declaration_refusal(declaration, never, splits, reserved) == expected
+
+
+@pytest.mark.parametrize("keys", ["moved", [1], None])
+def test_the_runner_refuses_a_malformed_reserved_list(tmp_path, keys):
+    data = json.loads((SUITE / "meta-lists.json").read_text(encoding="utf-8"))
+    path = tmp_path / "meta-lists.json"
+    path.write_text(json.dumps({**data, "reserved_sub_keys": keys}), encoding="utf-8")
+    with pytest.raises(ValueError, match="reserved_sub_keys must be a list of strings"):
+        _load_runner().load_reserved_sub_keys(path)
 
 
 @pytest.mark.parametrize("keys", ["note", [1], None])

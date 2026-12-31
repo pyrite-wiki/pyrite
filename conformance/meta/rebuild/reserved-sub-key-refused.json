@@ -1,0 +1,25 @@
+{
+  "description": "review.moved cannot be declared meta: moved is a reserved name (ADR-0055 3.2, rule 9; meta-lists.json, reserved_sub_keys). The declaration is refused and ignored, so data.moved is never read as a value of the mapping, not even from a record a tool wrote before the name was reserved (r-1), and its path is not unknown. The type's other declaration on the mapping stands (#3029).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n---\nThe river rose.\n",
+    "declared": [
+      "review.moved",
+      "review.agent"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:review\",\"note\":\"\",\"value_hash\":\"sha256:c803b373db7c0b1fcc73367ef38cf71aefcfc186ec2d3a06d6606bd259553845\",\"data\":{\"source_key\":\"review\",\"agent\":\"glm\",\"moved\":\"yesterday\"}}\n"
+  },
+  "expected": {
+    "fields": {
+      "review": {
+        "agent": "glm"
+      }
+    },
+    "unknown": [],
+    "current": [],
+    "history": [],
+    "stale": [],
+    "orphaned": [],
+    "duplicates": [],
+    "both": []
+  }
+}

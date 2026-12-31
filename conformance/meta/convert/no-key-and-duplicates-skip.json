@@ -19,7 +19,8 @@
         "data": {
           "source_key": "sources",
           "source_index": 3,
-          "verified": true
+          "verified": true,
+          "moved": true
         }
       }
     ],

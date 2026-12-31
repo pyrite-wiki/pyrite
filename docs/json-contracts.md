@@ -2757,7 +2757,9 @@ only where the list has a split list; for one that has none (`steps[0].done`,
 `steps.done`) it says so and suggests no spelling. A bracket
 that is not an index (`claims[abc].outcome`) cannot be read. `metadata` itself
 (whole, or `metadata[].x`) is refused: it is the bag of custom fields, so
-declare the field inside it (`metadata.review` or `review`). Checks run on
+declare the field inside it (`metadata.review` or `review`). A mapping's
+sub-key named `source_key`, `restore` or `moved` (`review.moved`) is refused:
+a ledger record keeps those names for itself (#3029). Checks run on
 the canonical key (`metadata.status`, or an alias of `title`, is `status` or
 `title`). A refused declaration is an error in `pyrite schema validate`
 (`schema_meta_fields`) and is ignored everywhere else. `x.y` on a field the
@@ -2926,13 +2928,24 @@ opted in has no `kb_meta`, and its read is byte for byte what it was.
   record that gives a sub-key the file also carries, and a whole-field
   record whose field the file carries, is `history` with `overridden` (those
   paths, also under `both`): it reads as history, never current, while an
-  item record's other sub-keys still attach.
+  item record's other sub-keys still attach. A record with `data.moved: true`
+  shows `moved: true`, here and in `stale` and `orphaned`: it carries values
+  the file held, put in the ledger by a conversion, and is not a check anyone
+  made at its `ts` (ADR-0055 3.2, rule 8). The key is absent on every other
+  record, one moved before the marker existed included.
   Other item
   records that attach are not listed here: their values are under `fields`,
   and nothing in the read says which record gave a value. `stale` (key matches, hash does not), `orphaned`
   (no item has the key) and `duplicates` (equal key and hash: attached to
   neither) are each kept and listed, never presented as current; `skipped`
-  lists lines that are not records (`{line, reason}`). Records before the
+  lists lines that are not records (`{line, reason}`), records with no key
+  (`{record, reason}`), and a value an earlier version moved under a name that
+  is reserved now, when the record shows it (`{record, field, reason:
+  "reserved_name"}`, for example `review.moved`; ADR-0055 3.2, rule 9), until
+  the key is back in the file or its refused declaration leaves `kb.yaml`. For
+  a mapping written in flow style the record may not show it, so no such row
+  does not mean that nothing was moved: whoever declared one of these names
+  before they were reserved checks the entry file's git history. Records before the
   last `work_log` with `verdict: "deleted"` are not read.
 
 **Batch reads carry the file's own `verified`, never the rebuilt one.**
@@ -3003,7 +3016,11 @@ answer, with `--dry-run` or not:
 - `skipped`: each value left where it was, with `reason`: `no_key`,
   `duplicate`, `both`, `unhashable`, `spelled_otherwise`, `spelled_twice`
   (a declared field the file spells twice; the row adds `spellings` and a
-  `suggestion` naming `pyrite qa fix`), `empties_mapping`,
+  `suggestion` naming `pyrite qa fix`), `empties_mapping`, `reserved_name`
+  (`inline` only: a value an earlier version moved under a name that is
+  reserved now is not written back, and is listed when the record shows it, as
+  for `kb_meta.skipped` above; the row adds `record`, the id of the record that
+  holds it, and a `suggestion`),
   `shared_by_case`, `undetermined_id`, `ledger_unreadable` or `unreadable`
   (`field` is absent for a whole entry; an `unreadable` row has no `id`). A
   file that does not load is skipped as `unreadable` and left as it is, but

@@ -1,0 +1,992 @@
+[
+ {
+  "name": "source_key",
+  "value": "mine",
+  "style": "block",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  agent: glm\n  level: low\n  source_key: mine\n  note: fine\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  note: fine\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-ba9f8f13f88341970d66afb1",
+   "ts": "2026-12-31T16:58:05Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "mine",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "agent",
+      "text": "  agent: glm\n",
+      "before": "level",
+      "between": "  "
+     },
+     {
+      "key": "level",
+      "text": "  level: low\n",
+      "before": "source_key",
+      "between": "  "
+     },
+     {
+      "key": "source_key",
+      "text": "  source_key: mine\n",
+      "before": "note",
+      "between": "  "
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "source_key",
+  "value": "mine",
+  "style": "flow",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, agent: glm, level: low, source_key: mine, note: fine}\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, note: fine}\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-c6a61fbb1266c552f1826f15",
+   "ts": "2026-12-31T16:58:05Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "mine",
+    "agent": "glm",
+    "level": "low"
+   }
+  }
+ },
+ {
+  "name": "source_key",
+  "value": "review",
+  "style": "block",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  agent: glm\n  level: low\n  source_key: review\n  note: fine\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  note: fine\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-1cade30534e345e2c7c14159",
+   "ts": "2026-12-31T16:58:05Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "agent",
+      "text": "  agent: glm\n",
+      "before": "level",
+      "between": "  "
+     },
+     {
+      "key": "level",
+      "text": "  level: low\n",
+      "before": "source_key",
+      "between": "  "
+     },
+     {
+      "key": "source_key",
+      "text": "  source_key: review\n",
+      "before": "note",
+      "between": "  "
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "source_key",
+  "value": "review",
+  "style": "flow",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, agent: glm, level: low, source_key: review, note: fine}\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, note: fine}\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-04ca63f287b06ab12135a28d",
+   "ts": "2026-12-31T16:58:05Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low"
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "mine",
+  "style": "block",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  agent: glm\n  level: low\n  restore: mine\n  note: fine\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  note: fine\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-d2496876e7718fc2353928f4",
+   "ts": "2026-12-31T16:58:05Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "agent",
+      "text": "  agent: glm\n",
+      "before": "level",
+      "between": "  "
+     },
+     {
+      "key": "level",
+      "text": "  level: low\n",
+      "before": "restore",
+      "between": "  "
+     },
+     {
+      "key": "restore",
+      "text": "  restore: mine\n",
+      "before": "note",
+      "between": "  "
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "mine",
+  "style": "flow",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, agent: glm, level: low, restore: mine, note: fine}\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, note: fine}\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-475c221e02293a5607908705",
+   "ts": "2026-12-31T16:58:05Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": "mine"
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "[{key: door, n: 1}]",
+  "style": "block",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  agent: glm\n  level: low\n  restore: [{key: door, n: 1}]\n  note: fine\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  note: fine\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-ccee1004ec3ea7ca4fa9c896",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "agent",
+      "text": "  agent: glm\n",
+      "before": "level",
+      "between": "  "
+     },
+     {
+      "key": "level",
+      "text": "  level: low\n",
+      "before": "restore",
+      "between": "  "
+     },
+     {
+      "key": "restore",
+      "text": "  restore: [{key: door, n: 1}]\n",
+      "before": "note",
+      "between": "  "
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "[{key: door, n: 1}]",
+  "style": "flow",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, agent: glm, level: low, restore: [{key: door, n: 1}], note: fine}\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, note: fine}\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-dabfc10196bf4ed210fc1f63",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "door",
+      "n": 1
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "[{key: [a], text: x}]",
+  "style": "block",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  agent: glm\n  level: low\n  restore: [{key: [a], text: x}]\n  note: fine\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  note: fine\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-2f757f54cf3dd5e49f0a092b",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "agent",
+      "text": "  agent: glm\n",
+      "before": "level",
+      "between": "  "
+     },
+     {
+      "key": "level",
+      "text": "  level: low\n",
+      "before": "restore",
+      "between": "  "
+     },
+     {
+      "key": "restore",
+      "text": "  restore: [{key: [a], text: x}]\n",
+      "before": "note",
+      "between": "  "
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "[{key: [a], text: x}]",
+  "style": "flow",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, agent: glm, level: low, restore: [{key: [a], text: x}], note: fine}\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, note: fine}\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-d02f6b7e12047fab98fe4316",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": [
+       "a"
+      ],
+      "text": "x"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "[{key: door, text: [x]}]",
+  "style": "block",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  agent: glm\n  level: low\n  restore: [{key: door, text: [x]}]\n  note: fine\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  note: fine\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-3eba66842846d3f5462c9429",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "agent",
+      "text": "  agent: glm\n",
+      "before": "level",
+      "between": "  "
+     },
+     {
+      "key": "level",
+      "text": "  level: low\n",
+      "before": "restore",
+      "between": "  "
+     },
+     {
+      "key": "restore",
+      "text": "  restore: [{key: door, text: [x]}]\n",
+      "before": "note",
+      "between": "  "
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "[{key: door, text: [x]}]",
+  "style": "flow",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, agent: glm, level: low, restore: [{key: door, text: [x]}], note: fine}\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, note: fine}\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-d63e788997d308c1df152afc",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "door",
+      "text": [
+       "x"
+      ]
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "[{key: door, text: x}, {n: 1}]",
+  "style": "block",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  agent: glm\n  level: low\n  restore: [{key: door, text: x}, {n: 1}]\n  note: fine\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  note: fine\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-8a5f852600a693a56521e4df",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "agent",
+      "text": "  agent: glm\n",
+      "before": "level",
+      "between": "  "
+     },
+     {
+      "key": "level",
+      "text": "  level: low\n",
+      "before": "restore",
+      "between": "  "
+     },
+     {
+      "key": "restore",
+      "text": "  restore: [{key: door, text: x}, {n: 1}]\n",
+      "before": "note",
+      "between": "  "
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "[{key: door, text: x}, {n: 1}]",
+  "style": "flow",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, agent: glm, level: low, restore: [{key: door, text: x}, {n: 1}], note: fine}\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, note: fine}\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-4006efcea554e5f3dbcb31a7",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "door",
+      "text": "x"
+     },
+     {
+      "n": 1
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "[door, 1, null]",
+  "style": "block",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  agent: glm\n  level: low\n  restore: [door, 1, null]\n  note: fine\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  note: fine\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-9f0aa3bdc5010cc343c5470e",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "agent",
+      "text": "  agent: glm\n",
+      "before": "level",
+      "between": "  "
+     },
+     {
+      "key": "level",
+      "text": "  level: low\n",
+      "before": "restore",
+      "between": "  "
+     },
+     {
+      "key": "restore",
+      "text": "  restore: [door, 1, null]\n",
+      "before": "note",
+      "between": "  "
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "[door, 1, null]",
+  "style": "flow",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, agent: glm, level: low, restore: [door, 1, null], note: fine}\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, note: fine}\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-169ae582e2e5c9e61973c519",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     "door",
+     1,
+     null
+    ]
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "[]",
+  "style": "block",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  agent: glm\n  level: low\n  restore: []\n  note: fine\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  note: fine\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-eff3e3cd573aff59b618662a",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "agent",
+      "text": "  agent: glm\n",
+      "before": "level",
+      "between": "  "
+     },
+     {
+      "key": "level",
+      "text": "  level: low\n",
+      "before": "restore",
+      "between": "  "
+     },
+     {
+      "key": "restore",
+      "text": "  restore: []\n",
+      "before": "note",
+      "between": "  "
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "[]",
+  "style": "flow",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, agent: glm, level: low, restore: [], note: fine}\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, note: fine}\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-833bdfd46d6f16ee198cfa59",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": []
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "{key: door, text: x}",
+  "style": "block",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  agent: glm\n  level: low\n  restore: {key: door, text: x}\n  note: fine\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  note: fine\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-c4631a45092411ee82cfd156",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "agent",
+      "text": "  agent: glm\n",
+      "before": "level",
+      "between": "  "
+     },
+     {
+      "key": "level",
+      "text": "  level: low\n",
+      "before": "restore",
+      "between": "  "
+     },
+     {
+      "key": "restore",
+      "text": "  restore: {key: door, text: x}\n",
+      "before": "note",
+      "between": "  "
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "{key: door, text: x}",
+  "style": "flow",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, agent: glm, level: low, restore: {key: door, text: x}, note: fine}\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, note: fine}\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-02e9b585a19eb877a4f36ae2",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": {
+     "key": "door",
+     "text": "x"
+    }
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "[{key: door, text: x}]",
+  "style": "block",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  agent: glm\n  level: low\n  restore: [{key: door, text: x}]\n  note: fine\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  note: fine\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-d10bd6f85d8f82dc09b25201",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "agent",
+      "text": "  agent: glm\n",
+      "before": "level",
+      "between": "  "
+     },
+     {
+      "key": "level",
+      "text": "  level: low\n",
+      "before": "restore",
+      "between": "  "
+     },
+     {
+      "key": "restore",
+      "text": "  restore: [{key: door, text: x}]\n",
+      "before": "note",
+      "between": "  "
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "[{key: door, text: x}]",
+  "style": "flow",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, agent: glm, level: low, restore: [{key: door, text: x}], note: fine}\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, note: fine}\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-1c3f887f0144f2c39617ba6a",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "door",
+      "text": "x"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "[{key: agent, text: x}]",
+  "style": "block",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  agent: glm\n  level: low\n  restore: [{key: agent, text: x}]\n  note: fine\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  note: fine\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-74c6dff73fbd825f4d7e8db4",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "agent",
+      "text": "  agent: glm\n",
+      "before": "level",
+      "between": "  "
+     },
+     {
+      "key": "level",
+      "text": "  level: low\n",
+      "before": "restore",
+      "between": "  "
+     },
+     {
+      "key": "restore",
+      "text": "  restore: [{key: agent, text: x}]\n",
+      "before": "note",
+      "between": "  "
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "restore",
+  "value": "[{key: agent, text: x}]",
+  "style": "flow",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, agent: glm, level: low, restore: [{key: agent, text: x}], note: fine}\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, note: fine}\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-39e8a5f7d0b35b77255dd17d",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "restore": [
+     {
+      "key": "agent",
+      "text": "x"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "moved",
+  "value": "mine",
+  "style": "block",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  agent: glm\n  level: low\n  moved: mine\n  note: fine\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  note: fine\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-3df46b01473e64554420b9a8",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "moved": "mine",
+    "restore": [
+     {
+      "key": "agent",
+      "text": "  agent: glm\n",
+      "before": "level",
+      "between": "  "
+     },
+     {
+      "key": "level",
+      "text": "  level: low\n",
+      "before": "moved",
+      "between": "  "
+     },
+     {
+      "key": "moved",
+      "text": "  moved: mine\n",
+      "before": "note",
+      "between": "  "
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "moved",
+  "value": "mine",
+  "style": "flow",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, agent: glm, level: low, moved: mine, note: fine}\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, note: fine}\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-a70e026c90e4e7af8170ac0e",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "moved": "mine"
+   }
+  }
+ },
+ {
+  "name": "moved",
+  "value": "false",
+  "style": "block",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  agent: glm\n  level: low\n  moved: false\n  note: fine\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  note: fine\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-c722d3711800f692fc99329c",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "moved": false,
+    "restore": [
+     {
+      "key": "agent",
+      "text": "  agent: glm\n",
+      "before": "level",
+      "between": "  "
+     },
+     {
+      "key": "level",
+      "text": "  level: low\n",
+      "before": "moved",
+      "between": "  "
+     },
+     {
+      "key": "moved",
+      "text": "  moved: false\n",
+      "before": "note",
+      "between": "  "
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "moved",
+  "value": "false",
+  "style": "flow",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, agent: glm, level: low, moved: false, note: fine}\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, note: fine}\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-fb3e5a498dd8bec0211bce63",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "moved": false
+   }
+  }
+ },
+ {
+  "name": "moved",
+  "value": "true",
+  "style": "block",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  agent: glm\n  level: low\n  moved: true\n  note: fine\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview:\n  by: ana\n  note: fine\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-2bd5583a3261679a23a79c35",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "moved": true,
+    "restore": [
+     {
+      "key": "agent",
+      "text": "  agent: glm\n",
+      "before": "level",
+      "between": "  "
+     },
+     {
+      "key": "level",
+      "text": "  level: low\n",
+      "before": "moved",
+      "between": "  "
+     },
+     {
+      "key": "moved",
+      "text": "  moved: true\n",
+      "before": "note",
+      "between": "  "
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "moved",
+  "value": "true",
+  "style": "flow",
+  "before": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, agent: glm, level: low, moved: true, note: fine}\n---\nThe river rose.\n",
+  "after": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview: {by: ana, note: fine}\n---\nThe river rose.\n",
+  "record": {
+   "id": "r-2a553e781ca27541ad8277a1",
+   "ts": "2026-12-31T16:58:06Z",
+   "author": "pyrite kb meta",
+   "kind": "verification",
+   "target": "field:review",
+   "note": "moved out of the entry file by pyrite kb meta move",
+   "value_hash": "sha256:b820b98b9acfc8f5377e6124fb4933c9d25b1230aee6e84f1d74f480f0f16924",
+   "data": {
+    "source_key": "review",
+    "agent": "glm",
+    "level": "low",
+    "moved": true
+   }
+  }
+ }
+]
