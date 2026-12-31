@@ -274,15 +274,20 @@ def _command_path(ctx: typer.Context) -> str:
     return " ".join(reversed(names))
 
 
+#: ``kb commit`` keeps an old spelling; ``links qualify`` takes the one its
+#: siblings ``ids missing`` and ``ids pin`` take.
+_TEXT_IS_RICH = ("kb commit", "links qualify")
+
+
 def _record_format(ctx: typer.Context, param: typer.CallbackParam, value: str | None) -> str | None:
     if value is None:
         # Only OUTPUT_FORMAT_UNASKED has no default, and only when neither
         # --format nor PYRITE_FORMAT gave one (click reads the variable first).
         ctx.meta[UNASKED_META_KEY] = True
     else:
-        # The old human-readable spelling remains available for this command
-        # only. Keep validation and rendering shared with all other commands.
-        if value == "text" and _command_path(ctx) == "kb commit":
+        # `text` for `rich`, on these commands only. Keep validation and
+        # rendering shared with all other commands.
+        if value == "text" and _command_path(ctx) in _TEXT_IS_RICH:
             value = "rich"
         value = validate_shared_format(value)
         ctx.meta.pop(UNASKED_META_KEY, None)

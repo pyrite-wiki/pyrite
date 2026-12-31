@@ -1,7 +1,7 @@
 """
 Link management commands for pyrite CLI.
 
-Commands: check, bulk-create, suggest, discover, batch-suggest, orphans, asymmetric
+Commands: check, qualify, bulk-create, suggest, discover, batch-suggest, orphans, asymmetric
 
 On the outcome contract (ADR-0046): each command declares the shared
 ``--format`` option and returns an ``Outcome`` or raises a ``PyriteError``; the
@@ -113,6 +113,86 @@ def links_check(
     # whose exit is 1.
     data = {"missing_targets": len(targets), "total_references": total_refs, "targets": targets}
     return (Outcome.nothing if targets else Outcome.done)(data, rich=rich)
+
+
+def _print_qualified(console: Console, data: dict) -> None:
+    dry = data["dry_run"]
+    for file in data["files"]:
+        console.print(markup_line("[bold]{}[/bold]", file["path"]))
+        for row in file["changed"]:
+            console.print(markup_line("  [green]{}[/green] -> {}", row["from"], row["to"]))
+        for row in file["left"]:
+            detail = f": {row['detail']}" if "detail" in row else ""
+            kbs = f" ({', '.join(row['kbs'])})" if row["kbs"] else ""
+            console.print(
+                markup_line(
+                    "  [yellow]left[/yellow] {}  {}{}{}", row["from"], row["reason"], kbs, detail
+                )
+            )
+    for row in data["unreadable"]:
+        console.print(markup_line("[yellow]not read[/yellow] {}: {}", row["path"], row["reason"]))
+    console.print(
+        markup_line(
+            "{} {} link(s) in {} file(s); {} left",
+            "Would qualify" if dry else "Qualified",
+            data["links_changed"],
+            data["files_changed"],
+            data["links_left"],
+        )
+    )
+    if dry and data["links_changed"]:
+        console.print("Dry run, nothing written. Use --apply to write and commit.")
+    elif data["commit"]:
+        console.print(markup_line("[green]Committed:[/green] {}", data["commit"][:8]))
+    elif data["links_changed"]:
+        console.print("Not committed.")
+
+
+@links_app.command("qualify")
+def links_qualify(
+    kb_name: str = typer.Option(..., "--kb", "-k", help="KB whose links to qualify"),
+    apply: bool = typer.Option(False, "--apply", help="Write the plan (default is a dry run)"),
+    no_commit: bool = typer.Option(
+        False, "--no-commit", help="With --apply: write the files and leave the commit to you"
+    ),
+    output_format: str = OUTPUT_FORMAT,
+) -> Outcome:
+    """Add the KB prefix to bare links that only one other KB holds (experimental).
+
+    A bare link means this KB. This lists each link that is missing here, and
+    qualifies the ones exactly one other KB holds: [\\[foo]] becomes
+    [\\[other-kb:foo]], a links: item gains its kb: key. No other byte changes.
+    The rest is left, each with its reason.
+
+    Run it without --apply first: that writes nothing. --apply refuses when a
+    file it would write has uncommitted changes, then commits the files it
+    wrote as one commit.
+
+    JSON is the default; --format text is for reading. Exits 0 when nothing is
+    left, 3 when links were left, 1 on an error.
+
+    \b
+    Examples:
+        pyrite links qualify -k notes
+        pyrite links qualify -k notes --format text
+        pyrite links qualify -k notes --apply
+    """
+    from ..services import id_pin_service, link_qualify_service
+
+    if no_commit and not apply:
+        raise ValidationError("--no-commit needs --apply: a dry run commits nothing")
+    if apply:
+        with cli_context(kbs=(kb_name,)) as (config, db, svc):
+            plan = link_qualify_service.plan(
+                config, config.require_kb(kb_name, db=db), readable_kbs=UNSCOPED
+            )
+            link_qualify_service.apply(plan, config, db, svc, commit=not no_commit)
+    else:
+        config = id_pin_service.config_without_writes()
+        plan = link_qualify_service.plan(config, config.require_kb(kb_name), readable_kbs=UNSCOPED)
+    data = plan.to_dict(dry_run=not apply)
+    # A link left is exit 3 even when none was changed: the run did its work.
+    return (Outcome.partial if plan.links_left else Outcome.done)(data, rich=_print_qualified)
 
 
 def _parse_link_specs(raw: str) -> list[dict]:

@@ -442,6 +442,17 @@ class TestImportAndBulkLinks:
         assert out.exit_code == PARTIAL, out.output
 
 
+class TestLinksQualify:
+    def test_a_link_left_exits_partial_even_when_none_was_changed(self, inproc):
+        made = _invoke(
+            "create", "-k", "test-kb", "--type", "note", "--title", "Src", "--body", "[[gone]]"
+        )
+        assert made.exit_code == 0, made.output
+        out = _invoke("links", "qualify", "-k", "test-kb", "--apply")
+        assert json.loads(out.stdout)["links_left"] == 1
+        assert out.exit_code == PARTIAL, out.output
+
+
 class TestInitIndexing:
     def test_kb_created_but_not_indexed_exits_partial(self, tmp_path, monkeypatch):
         from pyrite.storage.index import IndexManager
@@ -1026,6 +1037,7 @@ GUARDED = {
     "pyrite index reconcile": "TestReconcile",
     "pyrite index sync": "TestUnreadableKB",
     "pyrite init": "TestInitIndexing",
+    "pyrite links qualify": "TestLinksQualify",
     "pyrite investigation bulk-edges": "TestJournalismAndSoftwareResults",
     "pyrite investigation evidence-chain": "TestJournalismAndSoftwareResults",
     "pyrite investigation ftm-import": "TestJournalismAndSoftwareResults",

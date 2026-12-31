@@ -175,9 +175,9 @@ class _RenameLinks:
     types: dict[str, Any]
 
     def substitute(self, text: str) -> tuple[str, int]:
-        def new_target(link: wikilinks.WrittenLink) -> str | None:
+        def new_target(link: wikilinks.WrittenLink) -> tuple[str, str] | None:
             named = link.target == self.old_id and self._here(link.prefix)
-            return self.new_id if named else None
+            return ("", self.new_id) if named else None
 
         return wikilinks.rewrite_targets(text, new_target)
 

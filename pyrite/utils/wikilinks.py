@@ -114,12 +114,16 @@ class WrittenLink:
     embed: bool
 
 
-def rewrite_targets(text: str, new_target: Callable[[WrittenLink], str | None]) -> tuple[str, int]:
+def rewrite_targets(
+    text: str, new_target: Callable[[WrittenLink], tuple[str, str] | None]
+) -> tuple[str, int]:
     """Splice just the target of each link and embed ``new_target`` answers for.
 
     The one function that changes a link's target in a text: a rename gives
-    another id, ``links qualify`` gives ``kb:id``. ``new_target`` sees each link
-    the index reads, once, in order; None leaves it. Every other byte is kept."""
+    another id, ``links qualify`` a prefix. ``new_target`` sees each link the
+    index reads, once, in order, and answers ``(prefix to add, target)``, or
+    None to leave it. The prefix (``""``: none) goes right after the brackets:
+    after a space the grammar would read none. Every other byte is kept."""
     pieces: list[str] = []
     start = count = 0
     for match in _WIKILINK_RE.finditer(_strip_code_regions(text)):
@@ -132,8 +136,10 @@ def rewrite_targets(text: str, new_target: Callable[[WrittenLink], str | None]) 
         new = new_target(WrittenLink(match.group(1), target, written, embed))
         if new is None:
             continue
+        prefix, target_text = new
         pos = match.start(2) + len(raw) - len(raw.lstrip())
-        pieces.extend((text[start:pos], new))
+        pieces.extend((text[start : match.start(2)], f"{prefix}:" if prefix else ""))
+        pieces.extend((text[match.start(2) : pos], target_text))
         start = pos + len(target)
         count += 1
     pieces.append(text[start:])

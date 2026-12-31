@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import exc as sa_exc
 
@@ -588,6 +588,44 @@ def _leave_out(result: dict[str, Any], cls: type, entry_type: str, key: str) -> 
         result.pop(name, None)
         if isinstance(metadata, dict):
             metadata.pop(name, None)
+
+
+@dataclass(frozen=True)
+class ReadLink:
+    """One link the index reads in a file. ``shape`` is where it is written:
+    ``links`` (an item of ``links:``), ``wikilink``, ``transclusion``,
+    ``references``, ``markdown_link`` or ``object_ref`` (with its ``field``;
+    an edge type's endpoints included). ``prefix`` is the KB as written, which
+    an ``object_ref`` row does not record."""
+
+    shape: str
+    target: str
+    kb: str
+    prefix: str | None = None
+    field: str | None = None
+
+
+def links_read(config: PyriteConfig, entry: Entry, kb_name: str, file_path: Path) -> list[ReadLink]:
+    """Every link the index reads in ``entry``, from its own projection
+    (``IndexManager._entry_to_dict``) and no database: for a writer of links,
+    which must change what the index reads and nothing else (#2607)."""
+    # `rebuilt=False`: the file's own reading, which asks the index nothing.
+    reader = IndexManager(cast(PyriteDB, None), config)
+    data = reader._entry_to_dict(entry, kb_name, file_path, content_hash="-", rebuilt=False)
+    out = []
+    for i, link in enumerate(data["links"]):
+        # The `links:` items come first; their relation is the user's own word.
+        shape = "links" if i < len(entry.links) else link["relation"]
+        out.append(ReadLink(shape, link["target"], link.get("kb") or kb_name, link.get("prefix")))
+    for ref in data.get("_refs", ()):
+        out.append(
+            ReadLink("object_ref", ref["target_id"], ref["target_kb"], None, ref["field_name"])
+        )
+    for end in data.get("_edge_endpoints", ()):
+        out.append(
+            ReadLink("object_ref", end["endpoint_id"], end["endpoint_kb"], None, end["field_name"])
+        )
+    return out
 
 
 class IndexManager:

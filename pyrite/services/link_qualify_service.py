@@ -1,0 +1,720 @@
+"""Add the KB prefix to bare links that only one other KB holds (#2607).
+
+A bare link means the host KB (ADR-0049 section 4). When the host does not hold
+the target and exactly one other readable KB does, the link is red (Q2), and
+the remedy is an explicit prefix. ``plan`` finds those links and computes each
+file's new text; ``apply`` writes them and commits them as one commit.
+
+No link rule lives here. What the index reads in a file is asked of the index's
+own projection (``storage.index.links_read``); where a link is written, and how
+a target is replaced, of ``utils.wikilinks``; which KB a prefix names, of
+``PyriteConfig.link_kb``. A prefix is written only after the same functions
+read it back as the KB meant, and the finished text is projected again: the
+links read from it must be the old ones with only the planned KBs changed.
+
+The files decide, not the index: a target added since the last sync counts.
+"""
+
+from __future__ import annotations
+
+import os
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from ..config import KBConfig, PyriteConfig
+from ..exceptions import PyriteError, ValidationError, outside_text
+from ..models.core_types import (
+    as_stored_text,
+    explicit_entry_id,
+    id_text,
+    raw_frontmatter_ids,
+    raw_yaml_ids,
+)
+from ..schema import Link
+from ..storage.entry_writer import publish_entry_text
+from ..storage.file_operations import FrontmatterSpan, Set
+from ..storage.file_operations import apply as apply_operations
+from ..storage.index import ReadLink, links_read
+from ..storage.repository import KBRepository, _id_value
+from ..utils import wikilinks
+from ..utils.atomic_write import FileChanged
+from ..utils.frontmatter import Frontmatter, split_frontmatter
+from ..utils.kb_files import KBFiles
+from ..utils.yaml import load_yaml
+
+if TYPE_CHECKING:
+    from ..storage.database import PyriteDB
+    from .kb_service import KBService
+
+AMBIGUOUS = "ambiguous"
+MISSING_EVERYWHERE = "missing_everywhere"
+TARGET_NOT_PINNED = "target_not_pinned"
+NO_LINK_PREFIX = "no_link_prefix"
+UNPATCHABLE = "unpatchable_frontmatter"
+CHANGED_SINCE_READ = "changed_since_read"
+#: The write itself was refused (a permission, a lock that never came free).
+WRITE_REFUSED = "write_refused"
+
+
+class LinksNotQualifiedError(ValidationError):
+    """The run was refused before anything was written."""
+
+
+class LinksNotCommittedError(PyriteError):
+    """The files were written and git did not commit them; the message names them."""
+
+    error_code = "COMMIT_FAILED"
+
+    def __init__(self, message: str, *, suggestion: str):
+        super().__init__(message)
+        self.suggestion = suggestion
+
+
+@dataclass(frozen=True)
+class Change:
+    """One link that gains a prefix. ``before`` and ``after`` are the link as
+    written; for a ``links:`` item, whose KB goes in its ``kb:`` key, they are
+    the target and ``kb:target``."""
+
+    shape: str
+    target: str
+    before: str
+    after: str
+    kb: str
+    field: str | None = None
+
+
+@dataclass(frozen=True)
+class Left:
+    """One link the index reads as missing here, left as it is, and why."""
+
+    shape: str
+    before: str
+    reason: str
+    kbs: tuple[str, ...] = ()
+    detail: str | None = None
+    field: str | None = None
+
+
+@dataclass
+class FilePlan:
+    path: Path
+    rel: str
+    raw: bytes
+    new_text: str
+    changed: list[Change] = field(default_factory=list)
+    left: list[Left] = field(default_factory=list)
+
+    def leave_all(self, reason: str, detail: str | None = None) -> None:
+        """The file keeps its bytes: every planned change is a link left."""
+        self.left += [
+            Left(c.shape, c.before, reason, (c.kb,), detail, c.field) for c in self.changed
+        ]
+        self.changed = []
+
+    def to_dict(self) -> dict[str, Any]:
+        def row(item: Change | Left, **more: Any) -> dict[str, Any]:
+            where = {} if item.field is None else {"field": item.field}
+            return {"shape": item.shape, **where, "from": item.before, **more}
+
+        return {
+            "path": self.rel,
+            "changed": [row(c, to=c.after, kb=c.kb) for c in self.changed],
+            "left": [
+                row(
+                    item,
+                    reason=item.reason,
+                    kbs=list(item.kbs),
+                    **({} if item.detail is None else {"detail": item.detail}),
+                )
+                for item in self.left
+            ],
+        }
+
+
+@dataclass
+class QualifyPlan:
+    kb: KBConfig
+    files: list[FilePlan] = field(default_factory=list)
+    #: files of the KB that do not load, so the index reads no link in them
+    unreadable: list[dict[str, str]] = field(default_factory=list)
+    commit: str | None = None
+
+    @property
+    def to_write(self) -> list[FilePlan]:
+        return [f for f in self.files if f.changed]
+
+    @property
+    def links_changed(self) -> int:
+        return sum(len(f.changed) for f in self.files)
+
+    @property
+    def links_left(self) -> int:
+        return sum(len(f.left) for f in self.files)
+
+    def to_dict(self, *, dry_run: bool = True) -> dict[str, Any]:
+        return {
+            "kb": self.kb.name,
+            "dry_run": dry_run,
+            "files": [f.to_dict() for f in self.files],
+            "files_changed": len(self.to_write),
+            "links_changed": self.links_changed,
+            "links_left": self.links_left,
+            "unreadable": self.unreadable,
+            "commit": self.commit,
+        }
+
+
+# --- which KB holds a target -------------------------------------------------
+
+
+@dataclass
+class _Scanned:
+    """The ids a KB's files hold, each with whether every holder states it in
+    an ``id:``; and the ids its unloadable files may hold."""
+
+    held: dict[str, bool] = field(default_factory=dict)
+    may_hold: set[str] = field(default_factory=set)
+
+    def add(self, entry_id: str, pinned: bool) -> None:
+        self.held[entry_id] = self.held.get(entry_id, True) and pinned
+
+
+def _entry_files(repo: KBRepository, folders: list[str] | None = None) -> list[Path]:
+    """The files the index reads: each entry file once, never by an alias."""
+    listed = [p for p, target in repo.walk_files(unreadable=folders) if target is None]
+    return sorted([*listed, *repo.list_collection_files()])
+
+
+def _states_its_id(path: Path, text: str) -> bool:
+    if path.name == "__collection.yaml":
+        return id_text(load_yaml(text).get("id")) is not None
+    return explicit_entry_id(text) is not None
+
+
+def _may_hold(repo: KBRepository, path: Path, raw: bytes | None) -> set[str]:
+    """The ids a file that does not load may hold. When they cannot be told
+    (ADR-0057: it may be any id), the ones its name and its ``id:`` lines
+    suggest: counting any id would let one broken file stop every link."""
+    ids = repo.ids_file_may_hold(path, raw)
+    if ids is not None:
+        return set(ids)
+    text = (raw or b"").decode("utf-8", errors="replace")
+    hints = raw_yaml_ids if path.name == "__collection.yaml" else raw_frontmatter_ids
+    return {path.stem, *hints(text)}
+
+
+def _read(repo: KBRepository, path: Path) -> bytes | None:
+    try:
+        return KBFiles(repo.path).read_bytes(path)
+    except OSError:  # a link out of the KB and a second hard link too
+        return None
+
+
+def _holders(kb: KBConfig, wanted: set[str]) -> _Scanned | None:
+    """Which of ``wanted`` the files of ``kb`` hold; None when the KB cannot be
+    read, which counts as a KB that is not there."""
+    try:
+        kb.require_folder()
+        kb.check_readable()
+    except (PyriteError, OSError):
+        return None
+    repo = KBRepository(kb)
+    found = _Scanned()
+    for path in _entry_files(repo):
+        raw = _read(repo, path)
+        entry_id = None
+        if raw is not None:
+            try:
+                text = raw.decode("utf-8")
+                entry_id = id_text(repo.read_id(path, text)[0])
+                if entry_id is not None and entry_id not in wanted:
+                    continue
+                if entry_id is not None:
+                    # An id alone is not an entry: the index holds what loads.
+                    repo.load_entry_from_bytes(path, raw)
+                    found.add(entry_id, _states_its_id(path, text))
+                    continue
+            except Exception:  # noqa: BLE001 - any fault: the file may hold its ids
+                pass
+        found.may_hold |= _may_hold(repo, path, raw) & wanted
+    return found
+
+
+@dataclass(frozen=True)
+class _Answer:
+    """Where a target missing in the host is: the one KB, or why none is named."""
+
+    kb: KBConfig | None
+    reason: str = ""
+    kbs: tuple[str, ...] = ()
+    detail: str | None = None
+
+
+def _where(target: str, host: KBConfig, own: _Scanned, others: list) -> _Answer:
+    if target in own.may_hold:
+        return _Answer(
+            None,
+            AMBIGUOUS,
+            (host.name,),
+            f"a file of '{host.name}' that cannot be loaded may hold it: "
+            f"pyrite ids unreadable -k {host.name}",
+        )
+    held = [(kb, s) for kb, s in others if target in s.held]
+    maybe = [kb for kb, s in others if target in s.may_hold and target not in s.held]
+    detail = None
+    if maybe:
+        detail = "a file that cannot be loaded may hold it, in: " + ", ".join(
+            kb.name for kb in maybe
+        )
+    if not held:
+        return _Answer(None, MISSING_EVERYWHERE, (), detail)
+    names = tuple(kb.name for kb, _ in others if kb in [*(k for k, _ in held), *maybe])
+    if len(names) > 1:
+        return _Answer(None, AMBIGUOUS, names, detail)
+    kb, scanned = held[0]
+    if not scanned.held[target]:
+        return _Answer(
+            None,
+            TARGET_NOT_PINNED,
+            names,
+            f"its file states no id: run pyrite ids pin -k {kb.name} first",
+        )
+    return _Answer(kb, kbs=names)
+
+
+# --- one file ----------------------------------------------------------------
+
+
+def _is_insertion(old: str, new: str) -> bool:
+    """Whether ``new`` is ``old`` with one run of characters added."""
+    at = len(os.path.commonprefix([old, new]))
+    return len(new) > len(old) and new[at + len(new) - len(old) :] == old[at:]
+
+
+def _dotted(path: tuple) -> str:
+    out = ""
+    for part in path:
+        out += f"[{part}]" if isinstance(part, int) else f".{part}" if out else str(part)
+    return out
+
+
+class _File:
+    """One host file on its way to its new text."""
+
+    def __init__(
+        self,
+        config: PyriteConfig,
+        host: KBConfig,
+        plan: FilePlan,
+        missing: list[ReadLink],
+        where: Callable[[str], _Answer],
+    ):
+        self.config, self.host, self.plan, self.where = config, host, plan, where
+        self.missing = Counter((r.shape, r.field, r.target) for r in missing)
+        self.collection = plan.path.name == "__collection.yaml"
+
+    # The question asked of every link found in the file.
+
+    def _new(
+        self,
+        shape: str,
+        name: str | None,
+        target: Any,
+        before: str,
+        at: str | None,
+        spell: Callable[[str], str | None],
+    ) -> tuple[str, Change] | None:
+        """The prefix for one link, with the change it makes; or None, with the
+        link recorded as left when the index reads it as missing here."""
+        if not isinstance(target, str) or (shape, name, target) not in self.missing:
+            return None
+        answer = self.where(target)
+        if answer.kb is None:
+            self._leave(shape, before, answer.reason, answer.kbs, answer.detail, at)
+            return None
+        for prefix in (answer.kb.name, answer.kb.shortname):
+            if prefix and self.config.link_kb(prefix, self.host.name) == answer.kb.name:
+                after = spell(prefix)
+                if after is not None:
+                    return prefix, Change(shape, target, before, after, answer.kb.name, at)
+        self._leave(
+            shape,
+            before,
+            NO_LINK_PREFIX,
+            answer.kbs,
+            f"neither the name nor the shortname of '{answer.kb.name}' reads as a prefix "
+            "here: give it a shortname of lowercase letters, digits and hyphens",
+            at,
+        )
+        return None
+
+    def _leave(self, shape, before, reason, kbs=(), detail=None, at=None) -> None:
+        self.plan.left.append(Left(shape, before, reason, tuple(kbs), detail, at))
+
+    # Text with [[links]]: a Markdown body, a collection's `body:`.
+
+    def _text(self, text: str, changes: list[Change | None], at: str | None = None) -> list:
+        """Each link's new target (None: as it is), in the order they are read."""
+
+        def new_target(link: wikilinks.WrittenLink) -> tuple[str, str] | None:
+            shape, bang = ("transclusion", "!") if link.embed else ("wikilink", "")
+            found = None
+            if not link.prefix:
+
+                def spell(prefix: str) -> str | None:
+                    new = (prefix, link.target)
+                    written, _ = wikilinks.rewrite_targets(link.text, lambda _: new)
+                    seen: list[tuple[str | None, str]] = []
+                    wikilinks.rewrite_targets(
+                        written, lambda again: seen.append((again.prefix, again.target))
+                    )
+                    return bang + written if seen == [(prefix, link.target)] else None
+
+                found = self._new(shape, None, link.target, bang + link.text, at, spell)
+            changes.append(found[1] if found else None)
+            targets.append((found[0], link.target) if found else None)
+            return targets[-1]
+
+        targets: list[tuple[str, str] | None] = []
+        wikilinks.rewrite_targets(text, new_target)
+        return targets
+
+    @staticmethod
+    def _with(text: str, targets: list) -> str:
+        given = iter(targets)
+        return wikilinks.rewrite_targets(text, lambda _: next(given))[0]
+
+    # Frontmatter values.
+
+    def _framed(self) -> tuple[str, int, int]:
+        """The text as frontmatter, and the length of what was put before and
+        after it: a collection file is YAML with no ``---`` lines of its own."""
+        text = self.plan.new_text
+        if not self.collection:
+            return text, 0, 0
+        end = "---\n" if text.endswith("\n") else "\n---\n"
+        return f"---\n{text}{end}", 4, len(end)
+
+    @staticmethod
+    def _span(text: str) -> FrontmatterSpan | None:
+        split = split_frontmatter(text)
+        if not isinstance(split, Frontmatter):
+            return None
+        return FrontmatterSpan(split.yaml_start, split.close_start, split.close_end)
+
+    def _set(self, path: tuple, value: str, change: Change, *, replaces: bool = False) -> bool:
+        """Set one value. Done alone, so one that is refused (an anchor, an
+        escape in the id) leaves the others; ``replaces``: an empty ``kb:`` may
+        lose its quotes, anything else may only gain characters."""
+        old, head, tail = self._framed()
+        why = "the change would touch more than the prefix"
+        try:
+            new, _ = apply_operations(old, [Set(path, value)], self._span(old))
+        except PyriteError as e:
+            new, why = old, outside_text(e)
+        if new == old or not (replaces or _is_insertion(old, new)):
+            self._leave(change.shape, change.before, UNPATCHABLE, (change.kb,), why, change.field)
+            return False
+        self.plan.new_text = new[head : len(new) - tail]
+        self.plan.changed.append(change)
+        return True
+
+    def _link_item(self, path: tuple, item: Any) -> None:
+        mapping = isinstance(item, dict)
+        parsed = Link.from_dict(item) if mapping else None
+        if parsed is not None and parsed.kb:
+            return
+        target = as_stored_text(parsed.target) if parsed is not None else str(item)
+        found = self._new(
+            "links", None, target, str(target), _dotted(path), lambda p: f"{p}:{target}"
+        )
+        if found is None:
+            return
+        change = found[1]
+        if parsed is None or "to" in item:
+            self._leave(
+                "links",
+                change.before,
+                UNPATCHABLE,
+                (change.kb,),
+                "this item takes no `kb:`; write it as `target:` and `kb:` by hand",
+                change.field,
+            )
+            return
+        self._set((*path, "kb"), _id_value(change.kb), change, replaces="kb" in item)
+
+    def _reference(self, path: tuple, value: Any) -> None:
+        prefix, target = wikilinks.reference_parts(value)
+        if prefix:
+            return
+        text = str(value)
+
+        def spell(new: str) -> str | None:
+            at = len(text) - len(text.lstrip())
+            written = f"{text[:at]}{new}:{text[at:]}"
+            return written if wikilinks.reference_parts(written) == (new, target) else None
+
+        found = self._new("references", None, target, text, _dotted(path), spell)
+        if found:
+            self._set(path, found[1].after, found[1])
+
+    def _object_ref(self, path: tuple, value: Any) -> None:
+        # The index reads the field where the type has it, not under `metadata:`.
+        if not isinstance(value, str) or path[0] == "metadata":
+            return
+        host = self.host.name
+        target, _ = wikilinks.object_ref_target(self.config, value, host)
+        if not target or wikilinks._strip_wikilink_brackets(value) != target:
+            return  # it names its KB already
+        name = next(p for p in reversed(path) if isinstance(p, str))
+
+        def spell(new: str) -> str | None:
+            at = value.index(target)
+            written = f"{value[:at]}{new}:{value[at:]}"
+            read = wikilinks.object_ref_target(self.config, written, host)
+            return written if read == (target, self.config.link_kb(new, host)) else None
+
+        found = self._new("object_ref", name, target, value, _dotted(path), spell)
+        if found:
+            self._set(path, found[1].after, found[1])
+
+    def _collection_body(self, path: tuple, body: str) -> None:
+        changes: list[Change | None] = []
+        targets = self._text(body, changes, _dotted(path))
+        wanted, targets = targets, [None] * len(targets)
+        for i, change in enumerate(changes):
+            if change is None:
+                continue
+            targets[i] = wanted[i]
+            if not self._set(path, self._with(body, targets), change):
+                targets[i] = None
+
+    def rewrite(self, entry_type: str) -> None:
+        text = self.plan.new_text
+        span = None if self.collection else self._span(text)
+        values = load_yaml(text[span.start : span.end] if span else text)
+        refs = wikilinks.ref_fields(self.host.kb_schema.types.get(entry_type))
+        for found in list(wikilinks.frontmatter_values(values, refs)):
+            if found.kind == "link":
+                self._link_item(found.at, found.value)
+            elif found.kind == "reference":
+                self._reference(found.at, found.value)
+            elif found.kind == "object_ref":
+                self._object_ref(found.at, found.value)
+            elif self.collection and found.at == ("body",) and isinstance(found.value, str):
+                self._collection_body(found.at, found.value)
+        if span:
+            changes: list[Change | None] = []
+            targets = self._text(text[span.body :], changes)
+            head = self.plan.new_text[: len(self.plan.new_text) - len(text) + span.body]
+            self.plan.new_text = head + self._with(text[span.body :], targets)
+            self.plan.changed += [c for c in changes if c is not None]
+
+
+def _unplaced(file: _File) -> None:
+    """Report a link the index reads that was found nowhere in the file (a
+    value its type builds, say): never dropped in silence."""
+    seen = Counter((c.shape, c.target) for c in file.plan.changed)
+    unread = Counter({(s, t): n for (s, _f, t), n in file.missing.items()})
+    placed = len(file.plan.changed) + len(file.plan.left)
+    if placed >= sum(unread.values()):
+        return
+    for (shape, target), n in (unread - seen).items():
+        have = sum(1 for item in file.plan.left if item.shape == shape and target in item.before)
+        for _ in range(n - have):
+            answer = file.where(target)
+            file._leave(
+                shape,
+                target,
+                answer.reason or UNPATCHABLE,
+                answer.kbs,
+                answer.detail or "the index reads this link, but not from a value Pyrite can patch",
+            )
+
+
+def _reads_as_planned(before: list[ReadLink], after: list[ReadLink], file: _File) -> bool:
+    """Whether the links read from the new text are the old ones, with only the
+    planned links' KB changed."""
+
+    def rows(links: list[ReadLink]) -> Counter:
+        return Counter((r.shape, r.target, r.kb) for r in links if r.shape != "object_ref")
+
+    def refs(links: list[ReadLink]) -> set:
+        return {(r.target, r.kb) for r in links if r.shape == "object_ref"}
+
+    moved = [c for c in file.plan.changed if c.shape != "object_ref"]
+    host = file.host.name
+    want = rows(before)
+    want.subtract(Counter((c.shape, c.target, host) for c in moved))
+    want.update(Counter((c.shape, c.target, c.kb) for c in moved))
+    new_refs = {(c.target, c.kb) for c in file.plan.changed if c.shape == "object_ref"}
+    gained, lost = refs(after) - refs(before), refs(before) - refs(after)
+    return (
+        +want == rows(after)
+        and gained <= new_refs <= refs(after)
+        and lost <= {(t, host) for t, _ in new_refs}
+    )
+
+
+# --- the KB ------------------------------------------------------------------
+
+
+def plan(config: PyriteConfig, kb: KBConfig, *, readable_kbs: set[str] | None) -> QualifyPlan:
+    """Every link of ``kb`` that is missing there: the ones exactly one other
+    readable KB holds, with their new text, and the ones left, with the reason.
+    Writes nothing, and needs no index.
+
+    ``readable_kbs`` is the caller's readable set (None: every KB). A KB outside
+    it, or one whose files cannot be read, counts as absent and is not named."""
+    kb.refuse_writes()
+    kb.require_folder()
+    kb.check_readable()
+    result = QualifyPlan(kb)
+    repo = KBRepository(kb)
+    own = _Scanned()
+    read: list[tuple[Path, bytes, str, list[ReadLink]]] = []
+    folders: list[str] = []
+    for path in _entry_files(repo, folders):
+        raw = _read(repo, path)
+        try:
+            if raw is None:
+                raise FileNotFoundError(path.name)
+            entry = repo.load_entry_from_bytes(path, raw)
+            links = links_read(config, entry, kb.name, path)
+        except Exception:  # noqa: BLE001 - what the index cannot load it reads no link in
+            row = repo.unloadable_file(path)
+            if row is not None:
+                result.unreadable.append(
+                    {"path": path.relative_to(repo.path).as_posix(), "reason": row["reason"]}
+                )
+                own.may_hold |= _may_hold(repo, path, raw)
+            continue
+        entry_id = id_text(entry.id)
+        if entry_id is not None:
+            own.add(entry_id, True)
+        read.append((path, raw, entry.entry_type, links))
+    result.unreadable += [{"path": f, "reason": "folder_unreadable"} for f in folders]
+
+    def missing(links: list[ReadLink]) -> list[ReadLink]:
+        return [
+            r
+            for r in links
+            if r.shape != "markdown_link"
+            and r.kb == kb.name
+            and not r.prefix
+            and r.target not in own.held
+        ]
+
+    wanted = {r.target for *_, links in read for r in missing(links)}
+    others = []
+    if wanted:
+        for other in config.all_kbs():
+            if other.name == kb.name or (
+                readable_kbs is not None and other.name not in readable_kbs
+            ):
+                continue
+            scanned = _holders(other, wanted)
+            if scanned is not None:
+                others.append((other, scanned))
+    answers = {target: _where(target, kb, own, others) for target in wanted}
+
+    for path, raw, entry_type, links in read:
+        lost = missing(links)
+        if not lost:
+            continue
+        rel = path.relative_to(repo.path).as_posix()
+        planned = FilePlan(path, rel, raw, raw.decode("utf-8"))
+        file = _File(config, kb, planned, lost, answers.__getitem__)
+        file.rewrite(entry_type)
+        _unplaced(file)
+        if planned.changed:
+            entry = repo.load_entry_from_bytes(path, planned.new_text.encode("utf-8"))
+            if not _reads_as_planned(links, links_read(config, entry, kb.name, path), file):
+                planned.leave_all(UNPATCHABLE, "the new text would not read back as planned")
+        if planned.changed or planned.left:
+            result.files.append(planned)
+    return result
+
+
+def _count(n: int, what: str) -> str:
+    return f"{n} {what}{'' if n == 1 else 's'}"
+
+
+def apply(
+    planned: QualifyPlan, config: PyriteConfig, db: PyriteDB, svc: KBService, *, commit: bool
+) -> QualifyPlan:
+    """Write the plan's files, commit exactly those as one commit, and sync the
+    index. Everything known to refuse the run is asked before the first write.
+
+    A file that changed since the plan read it keeps its bytes and its links are
+    left. In a KB outside git nothing is committed."""
+    from .export_service import ExportService
+    from .git_service import GitService
+    from .kb_meta_convert import dirty_files
+
+    kb = planned.kb
+    kb.refuse_writes()
+    rels = [f.rel for f in planned.to_write]
+    if not rels:
+        return planned
+    dirty = dirty_files(kb.path, rels)
+    commit = commit and dirty is not None  # None: the KB is in no git repository
+    if dirty:
+        raise LinksNotQualifiedError(
+            f"{_count(len(dirty), 'file')} to be rewritten with uncommitted changes: "
+            f"{', '.join(dirty)}; nothing was written",
+            suggestion="Commit or stash those changes, then run again",
+        )
+    if commit:
+        ignored = GitService.ignored_paths(kb.path, rels)
+        if ignored is None:
+            raise PyriteError("Could not ask git which files it ignores; nothing was written")
+        blocker = (
+            f"git ignores {', '.join(ignored)}"
+            if ignored
+            else GitService.commit_blocker(kb.path, rels)
+        )
+        if blocker is not None:
+            raise LinksNotQualifiedError(
+                f"The change could not be committed: {blocker}; nothing was written",
+                suggestion="Fix that first, or run with --no-commit",
+            )
+
+    kbs = {kb.name}
+    for file in planned.to_write:
+        try:
+            publish_entry_text(file.path, file.new_text, expect=file.raw, root=kb.path)
+            kbs |= {c.kb for c in file.changed}
+        except FileChanged:
+            file.leave_all(CHANGED_SINCE_READ, "it changed while this ran; run again")
+        except (PyriteError, OSError) as e:
+            file.leave_all(WRITE_REFUSED, outside_text(e))
+    written = [f.rel for f in planned.to_write]
+    try:
+        if commit and written:
+            counts = f"{_count(planned.links_changed, 'link')} in {_count(len(written), 'file')}"
+            done = ExportService(config, db).commit_kb(
+                kb.name,
+                f"pyrite links qualify -k {kb.name}: {counts}\n\n"
+                "Add the KB prefix to links that only one other KB holds.",
+                paths=written,
+                run_hooks=True,
+            )
+            if not done["success"] or done.get("skipped"):
+                why = done.get("error") or "git left some of them out"
+                raise LinksNotCommittedError(
+                    f"The links were written but not committed ({why}). "
+                    f"Files written: {', '.join(written)}",
+                    suggestion=f"Commit them (pyrite kb commit -k {kb.name}, or git), "
+                    "or restore them with git",
+                )
+            planned.commit = done["commit_hash"]
+    finally:
+        # The other KBs too: a target added since their last sync must resolve.
+        for name in sorted(kbs):
+            svc.sync_index(name)
+    return planned

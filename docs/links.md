@@ -171,3 +171,59 @@ After adding or changing a shortname, run an index build: an incremental sync
 does not reread an unchanged source file. `links_stale_kb` in index health
 helps identify this condition. For a cross-KB CLI link, pass the source KB with
 `-k` and the full destination name with `--target-kb`.
+
+### Qualify bare links that another KB holds
+
+> **Experimental:** `pyrite links qualify` is new, and its options and answer
+> may change.
+
+A link without a prefix, such as `[[foo]]`, means the KB it is written in. When
+that KB has no `foo` and another KB does, `links check` reports the link as
+missing. `pyrite links qualify` finds those links and, where exactly one other
+KB you can read holds the target, writes that KB's prefix: `[[other-kb:foo]]`.
+
+Start with the dry run. It writes nothing, and lists each link it would change
+and each link it would leave, with the reason:
+
+<!-- expect-exit: 3 -->
+```bash
+pyrite links qualify -k test-kb
+```
+
+Add `--format text` for a list to read. When the plan is right, write it:
+
+<!-- expect-exit: 3 -->
+```bash
+pyrite links qualify -k test-kb --apply
+```
+
+Both runs exit 3 here because the target `missing` is in no KB, so its link is
+left. The command exits 0 when every such link is qualified or there are none,
+3 when links were left, and 1 on an error.
+
+`--apply` commits the files it wrote, and only those, as one commit. It refuses
+to start, and names the files, when a file it would write has uncommitted
+changes. `--no-commit` writes the files and leaves the commit to you. A KB
+outside git is written without a commit. A second run finds nothing to change.
+
+The command changes links in entry bodies (`[[foo]]`, `[[foo#Heading|text]]`,
+`![[foo]]`), items of `links:` (which gain a `kb:` key), `references:` values,
+and fields declared `object-ref`. The prefix is the full KB name, or the
+`shortname` where the full name is not a valid prefix. Nothing else in the file
+changes. These links are never changed: one that already names a KB, one inside
+code, and a Markdown path link such as `[Foo](foo.md)`.
+
+It never guesses. A link it leaves has one of these reasons:
+
+| Reason | What it means | What to do |
+|---|---|---|
+| `ambiguous` | More than one KB holds the target, or a file that does not load may hold it | Write the prefix you mean, or repair the file |
+| `missing_everywhere` | No other KB you can read holds the target. A name that differs only in letter case does not count | Correct the link or create the entry |
+| `target_not_pinned` | The target's file states no `id:`, so its id can change with its title | Run `pyrite ids pin -k <that KB>`, then run again |
+| `no_link_prefix` | Neither the KB's name nor its `shortname` can be written as a prefix there | Give the KB a `shortname` of lowercase letters, digits and hyphens |
+| `unpatchable_frontmatter` | The value cannot be changed without touching more than the prefix, or the item takes no `kb:` | Edit it by hand |
+| `changed_since_read` | The file changed while the command ran | Run again |
+| `write_refused` | The file could not be written; `detail` says why | Fix that, then run again |
+
+For the answer's fields, see
+[JSON contracts](json-contracts.md#links-qualify-answer).

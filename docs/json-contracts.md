@@ -2967,6 +2967,50 @@ duplicate and doubled records; a KB that has not opted in gets one
 `not_opted_in` row only when `.kb/meta/` exists. None of these rows changes the
 health status or the exit code.
 
+### Links qualify answer
+
+`pyrite links qualify -k <kb>` (experimental, #2607;
+[how-to](links.md#qualify-bare-links-that-another-kb-holds)) answers, as a dry
+run or with `--apply`:
+
+```json
+{
+  "kb": "notes", "dry_run": true,
+  "files": [{"path": "river.md",
+             "changed": [{"shape": "wikilink", "from": "[[foo|Foo]]",
+                          "to": "[[survey:foo|Foo]]", "kb": "survey"},
+                         {"shape": "links", "field": "links[0]", "from": "foo",
+                          "to": "survey:foo", "kb": "survey"}],
+             "left": [{"shape": "wikilink", "from": "[[bar]]",
+                       "reason": "ambiguous", "kbs": ["archive", "survey"]}]}],
+  "files_changed": 1, "links_changed": 2, "links_left": 1,
+  "unreadable": [], "commit": null
+}
+```
+
+- `files`: each file with a link that is missing in this KB. `path` is relative
+  to the KB. A file whose links all resolve is not listed.
+- `changed`: the links that gain a prefix, as written before (`from`) and after
+  (`to`). `shape` is `wikilink`, `transclusion`, `links`, `references` or
+  `object_ref`. `field` is where the value is, and is absent for a link in an
+  entry's body. For a `links:` item, whose KB is written in its `kb:` key,
+  `from` and `to` are the target and `kb:target`.
+- `left`: the links not changed. `reason` is `ambiguous`,
+  `missing_everywhere`, `target_not_pinned`, `no_link_prefix`,
+  `unpatchable_frontmatter`, `changed_since_read` or `write_refused`. `kbs`
+  names the KBs concerned, and is empty when none holds the target. `detail`,
+  when present, is a sentence for a person.
+- `unreadable`: files of this KB that do not load, as `{path, reason}`. No link
+  is read in them, and they do not change the exit code.
+- `commit`: the commit's hash; null on a dry run, with `--no-commit`, outside
+  git, and when nothing was written.
+- It exits 0 (`"outcome": "done"`) when no link is left, 3
+  (`"outcome": "partial"`) when at least one is, whether or not others were
+  changed, and 1 on an error. `--apply` refuses before the first write, naming
+  the files, when a file to be written has uncommitted changes
+  (`VALIDATION_FAILED`). `COMMIT_FAILED` means that the files were written but
+  not committed; the message names them.
+
 ### KB meta conversion answer
 
 `pyrite kb meta move` and `pyrite kb meta inline` (#2571; the format:
