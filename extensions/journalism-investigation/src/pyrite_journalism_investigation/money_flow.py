@@ -46,7 +46,7 @@ def _get_entity_info(db: Any, kb_name: str, entity_id: str) -> dict[str, str]:
     """Get basic info for an entity. Returns id and title."""
     entry = db.get_entry(entity_id, kb_name)
     if entry:
-        return {"id": entity_id, "title": entry.get("title", entity_id)}
+        return {"id": entity_id, "title": entry.get("title") or entity_id}
     return {"id": entity_id, "title": entity_id}
 
 
