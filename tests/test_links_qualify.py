@@ -723,6 +723,9 @@ def test_a_file_that_does_not_load_rules_itself_out_when_its_id_is_known(make, w
     [row] = answer["files"][0]["left"]
     assert (row["from"], row["reason"]) == ("[[bar]]", "ambiguous")
     assert "n1.md" in row["detail"] and "plain.md" not in row["detail"]
+    # All of this KB's; of another KB only what may hold a target asked about.
+    listed = ["n1.md", "plain.md"] if where == "a" else ["n1.md"]
+    assert [r["path"] for r in answer["unreadable"]] == listed
 
 
 @pytest.mark.parametrize("where", ["a", "kbb"])

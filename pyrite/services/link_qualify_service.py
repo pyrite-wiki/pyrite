@@ -177,7 +177,7 @@ class QualifyPlan:
     #: files and folders that were not read, each with its KB and its fix: all
     #: of this KB's (the index reads no link in them), and those of another KB
     #: that may hold a target asked about
-    unreadable: list[dict[str, str]] = field(default_factory=list)
+    unreadable: list[dict[str, Any]] = field(default_factory=list)
     commit: str | None = None
     #: after ``apply``: the KBs whose index could not be brought up to date
     index_error: dict[str, Any] | None = None
@@ -230,7 +230,7 @@ class _Scanned:
             if r["ids"] is None or target in r["ids"]
         ]
 
-    def report(self, wanted: set[str] | None = None) -> list[dict[str, str]]:
+    def report(self, wanted: set[str] | None = None) -> list[dict[str, Any]]:
         """The rows for the answer; ``wanted``: only what may hold one of these."""
         return [
             {
