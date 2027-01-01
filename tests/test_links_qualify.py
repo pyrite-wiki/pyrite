@@ -1070,6 +1070,24 @@ def test_a_sync_that_fails_is_told_in_text_and_with_no_commit(make, lock_the_ind
     assert "pyrite index sync -k a" in " ".join(shown.output.split())
 
 
+def test_a_sync_pyrite_refuses_keeps_its_own_code(make, monkeypatch):
+    """kbb's kb.yaml stops loading once the link to it is written."""
+    from pyrite.services import link_qualify_service as service
+
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    real = service.publish_entry_text
+
+    def writes(*args, **kw):
+        (world.kbs / "kbb/kb.yaml").write_text("name: [\n")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(service, "publish_entry_text", writes)
+    answer = run(world, "--apply", code=3)
+    assert answer["commit"] == git(world.kbs / "a", "rev-parse", "HEAD").strip()
+    behind = answer["index_error"]
+    assert (behind["kbs"], behind["error_code"]) == (["kbb"], "KB_CONFIG_INVALID")
+
+
 def test_a_write_that_fails_partway_is_not_told_as_no_write(make, monkeypatch):
     """A file written in place (its folder takes no new file) can be left changed."""
     from pyrite.services import link_qualify_service as service

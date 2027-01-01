@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy.exc import SQLAlchemyError
 
 from ..config import KBConfig, PyriteConfig
-from ..exceptions import PyriteError, ValidationError, outside_text
+from ..exceptions import PyriteError, StorageError, ValidationError, outside_text
 from ..models.core_types import as_stored_text, explicit_entry_id, id_text
 from ..schema import Link
 from ..storage.entry_writer import publish_entry_text
@@ -789,22 +789,25 @@ def _commit(
 def _sync(svc: KBService, names: list[str]) -> dict[str, Any] | None:
     """Bring the index of each KB up to date; None, or what was not done. It
     raises nothing: the files are written, and a sync can be run again."""
-    failed: dict[str, Exception] = {}
+    behind: list[str] = []
+    first: dict[str, str] = {}
     for name in names:
         try:
             svc.sync_index(name)
         except _NOT_DONE as e:
-            failed[name] = e
-    if not failed:
+            behind.append(name)
+            # A refusal's own code; a raw database error has the code every
+            # surface gives it.
+            code = (type(e) if isinstance(e, PyriteError) else StorageError).error_code
+            line = (outside_text(e).splitlines() or [type(e).__name__])[0]
+            first = first or {"error_code": code, "error": line}
+    if not behind:
         return None
-    first = next(iter(failed.values()))
     return {
-        "kbs": list(failed),
-        # A raw database error is the code every surface gives it.
-        "error_code": getattr(first, "error_code", None) or "STORAGE_ERROR",
-        "error": (outside_text(first).splitlines() or [type(first).__name__])[0],
+        "kbs": behind,
+        **first,
         "suggestion": "The index is behind the files. Run "
-        + " and ".join(f"`pyrite index sync -k {name}`" for name in failed),
+        + " and ".join(f"`pyrite index sync -k {name}`" for name in behind),
     }
 
 
