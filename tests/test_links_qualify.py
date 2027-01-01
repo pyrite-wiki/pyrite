@@ -1159,12 +1159,15 @@ def test_a_sync_pyrite_refuses_names_the_one_kb_behind(make, monkeypatch):
     assert "-k a`" not in answer["indexing_error"]
 
 
-def test_a_write_that_fails_partway_is_not_told_as_no_write(make, monkeypatch):
+@pytest.mark.parametrize("after", ["half", "gone"])
+def test_a_write_that_fails_partway_is_not_told_as_no_write(make, monkeypatch, after):
     """A file written in place (its folder takes no new file) can be left changed."""
     from pyrite.services import link_qualify_service as service
 
     def partway(path, text, **_kw):
         Path(path).write_text(text[:20])
+        if after == "gone":
+            Path(path).unlink()
         raise OSError(28, "No space left on device")
 
     world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
@@ -1289,10 +1292,14 @@ def test_a_commit_git_does_not_answer_for_is_not_called_unmade(make, monkeypatch
     assert "did not say" in answer["error"] and "not committed" not in answer["error"]
 
 
-def test_a_commit_that_left_a_file_out_names_that_file(make, monkeypatch):
+@pytest.mark.parametrize("told", [True, False], ids=["history-read", "history-silent"])
+def test_a_commit_that_left_a_file_out_names_that_file(make, monkeypatch, told):
     """`two.md` gains a second hard link between its write and the commit."""
     from pyrite.services.export_service import ExportService
+    from pyrite.services.git_service import GitService
 
+    if not told:
+        monkeypatch.setattr(GitService, "show", staticmethod(lambda *_a, **_kw: None))
     world = make(
         {
             "a/one.md": entry("one", "[[foo]]"),
@@ -1311,7 +1318,8 @@ def test_a_commit_that_left_a_file_out_names_that_file(make, monkeypatch):
     assert git(a, "show", "--name-only", "--format=", "HEAD").split() == ["one.md"]
     assert answer["error_code"] == "COMMIT_FAILED"
     said = answer["error"]
-    assert "Not committed: two.md" in said and "one.md" in said
+    assert "one.md" in said and "two.md" in said
+    assert ("Not committed: two.md" if told else "committed as") in said
     assert git(a, "rev-parse", "HEAD").strip()[:8] in said
 
 

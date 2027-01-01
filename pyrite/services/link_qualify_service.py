@@ -887,10 +887,8 @@ def apply(
         except (PyriteError, OSError) as e:
             # A file written in place can fail partway.
             why, (now, _) = outside_text(e), _read(KBRepository(kb), file.path)
-            if now is None:
-                why += "; the file may have been changed before that: compare it with git"
-            elif now != file.raw:
-                why += "; the file was changed before that: compare it with git"
+            if now != file.raw:
+                why += "; the file was changed, or cannot be read again: compare it with git"
             file.leave_all(WRITE_REFUSED, why)
     written = [f.rel for f in planned.to_write]
     counts = f"{_count(planned.links_changed, 'link')} in {_count(len(written), 'file')}"
