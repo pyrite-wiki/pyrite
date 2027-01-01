@@ -1,0 +1,1 @@
+- SQLite keeps an entry’s previous embedding when a replacement fails. Previously, the next successful write could commit the deletion of the old vector.

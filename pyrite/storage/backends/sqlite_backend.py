@@ -412,8 +412,18 @@ class SQLiteBackend(BaseBackend):
                 return False
             rowid = row[0]
             blob = self._embedding_to_blob(embedding)
-            cur.execute("DELETE FROM vec_entry WHERE rowid = ?", (rowid,))
-            cur.execute("INSERT INTO vec_entry(rowid, embedding) VALUES (?, ?)", (rowid, blob))
+            # A rejected insert must not leave the delete for the next writer
+            # to commit. Roll back only this pair if a transaction is open.
+            cur.execute("SAVEPOINT upsert_embedding")
+            try:
+                cur.execute("DELETE FROM vec_entry WHERE rowid = ?", (rowid,))
+                cur.execute("INSERT INTO vec_entry(rowid, embedding) VALUES (?, ?)", (rowid, blob))
+                cur.execute("RELEASE upsert_embedding")
+            except BaseException:
+                if self._raw_conn.in_transaction:
+                    cur.execute("ROLLBACK TO upsert_embedding")
+                    cur.execute("RELEASE upsert_embedding")
+                raise
             self._raw_conn.commit()
         return True
 
