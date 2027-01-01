@@ -318,14 +318,20 @@ def _holders(
     except KB_YAML_REFUSALS as e:
         # The walk yields the KB's own folder first, or nothing when it cannot
         # list it: the one folder it does not name among those it could not.
-        place: str | None
         if next(repo._folders(), None) is None:
             place, reason = ".", "folder_unreadable"
             fix = f"Give your user permission to list the folder of the KB '{kb.name}'."
         else:
-            place, reason = location_for_caller(kb.path, "kb.yaml"), e.error_code.lower()
+            place, reason = "kb.yaml", e.error_code.lower()
             fix = f"Correct kb.yaml: `pyrite kb validate {kb.name}` says what is wrong."
-        found.unread.append({"path": place, "reason": reason, "ids": None, "fix": fix})
+        found.unread.append(
+            {
+                "path": location_for_caller(kb.path, place),
+                "reason": reason,
+                "ids": None,
+                "fix": fix,
+            }
+        )
         return found
     folders: list[str] = []
     for path in _entry_files(repo, folders):
