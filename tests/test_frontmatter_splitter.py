@@ -1185,6 +1185,10 @@ WRITERS = {
     "pyrite/renderers/quartz.py": (5, "writes fences"),
     "pyrite/services/export_service.py": (1, "writes a fence"),
     "pyrite/services/kb_registry_service.py": (1, "writes a fence"),
+    "pyrite/services/link_qualify_service.py": (
+        1,
+        "frames a __collection.yaml while a value in it is set, and takes the frame off",
+    ),
     "pyrite/services/kb_service.py": (1, "writes a fence"),
     "pyrite/server/endpoints/ai_ep.py": (1, "a horizontal rule in prompt text"),
     "pyrite/storage/file_operations.py": (

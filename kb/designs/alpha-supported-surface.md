@@ -87,6 +87,7 @@ all five extensions installed).
 | `init`, `create`, `get`, `update`, `delete`, `search`, `link`, `backlinks`, `add`, `import` | supported | 3, 12, 5, 10, 2, 13, 5, 5, 3, 5 | `init`, `create`, `search`, `get`, `link`, `backlinks` worked. `update` see section 1. The guide's tutorial search returned nothing (tags are not in the full-text index) |
 | `orient`, `list-entries`, `batch-read`, `recent`, `rename`, `timeline`, `tags`, `list` | supported | none found for `orient`, `list-entries`, `batch-read`, `recent`, `rename` (named in 2, 0, 0, 2, 3 files elsewhere); `timeline` 3, `tags` 11, `list` 2 | `orient` worked. `orient` as the first call was fixed in #591 |
 | `kb` (12), `index` (7), `links` (7), `qa` (10), `schema` (3), `db` (2: `backup`, `restore`), `config`, `ci`, `readme` | supported | `kb` 9, `index` 9, `links` 7, `qa` 8, `schema` 6, `db` 14, `config` 35, `ci` 2, `readme` 1 | `index` and `kb` used by the audit's runs. `pyrite --help` still describes "citizen journalists" rather than the README's product |
+| `links qualify` (added after 0.27, #2607) | experimental | 2 | not covered |
 | `mcp` (start the server) | supported | 2 | started in under a second over stdio; 29 / 40 / 48 tools per tier on v0.25.5 |
 | `mcp-setup` | experimental until #582 lands (0.25.7) | none found | wrote a config file that neither Claude Desktop nor Claude Code reads, and chose the admin tier (the audit's B2). Being reworked by #582 |
 | `serve` | experimental | 4 | answers 404 on a fresh clone until the web UI is built; not covered otherwise |

@@ -171,3 +171,95 @@ After adding or changing a shortname, run an index build: an incremental sync
 does not reread an unchanged source file. `links_stale_kb` in index health
 helps identify this condition. For a cross-KB CLI link, pass the source KB with
 `-k` and the full destination name with `--target-kb`.
+
+### Qualify bare links that another KB holds
+
+> **Experimental:** `pyrite links qualify` is new, and its options and answer
+> may change.
+
+A link without a prefix, such as `[[foo]]`, means the KB it is written in. When
+that KB has no `foo` and another KB does, `links check` reports the link as
+missing. `pyrite links qualify` finds those links and, where exactly one other
+KB you can read holds the target, writes that KB's prefix: `[[other-kb:foo]]`.
+
+Start with the dry run. It writes nothing, and lists each link it would change
+and each link it would leave, with the reason:
+
+<!-- expect-exit: 3 -->
+```bash
+pyrite links qualify -k test-kb
+```
+
+Add `--format text` for a list to read. When the plan is right, write it:
+
+<!-- expect-exit: 3 -->
+```bash
+pyrite links qualify -k test-kb --apply
+```
+
+Both runs exit 3 here because the target `missing` is in no KB, so its link is
+left. The command exits 0 when every such link is qualified or there are none,
+3 when links were left or the index could not be updated, and 1 on an error.
+
+`--apply` commits the files it wrote, and only those, as one commit. It refuses
+to start, and names the files, when a file it would write has uncommitted
+changes. `--no-commit` writes the files and leaves the commit to you. A KB
+outside git is written without a commit. A second run finds nothing to change.
+The dry run does not ask git, so it does not say that `--apply` would refuse.
+
+Once files are written, the answer always says which, and whether they are
+committed. If git does not commit them, the error is `COMMIT_FAILED`. It names
+the files written and the links left. The files stay written, and a second run
+does not commit them: commit them yourself, or restore them with git. If they are
+committed and the index then cannot be updated, the answer gives the commit,
+`indexing_error` names the `pyrite index sync` command to run, and the exit code
+is 3.
+
+The command changes links in entry bodies (`[[foo]]`, `[[foo#Heading|text]]`,
+`![[foo]]`), items of `links:` (which gain a `kb:` key), `references:` values,
+and fields declared `object-ref`. The prefix is the full KB name, or the
+`shortname` where the full name is not a valid prefix. Nothing else in the file
+changes. A link that already names a KB is never changed, nor is a Markdown link
+to a file such as `foo.md`.
+
+A link in code is skipped where the index recognises the code: a code span on one
+line, and a fence of exactly three backticks or tildes that starts, and ends, at
+the left margin. The index does not recognise other code: a code span over two
+lines, a fence of four or more backticks or tildes, a fence indented under a list item, or
+an indented code block. A link there is a link to the index, and the command
+rewrites it too ([#3052](https://github.com/pyrite-wiki/pyrite/issues/3052)). Look for such
+links in the dry run.
+
+It never guesses. It writes a prefix only after it has read every place that
+could hold the target: every entry file, every `__collection.yaml` and every
+folder of this KB and of each other KB you can read. A file that does not load
+may hold any target, whatever its name, its title or a line in it suggests. So
+one broken file, in this KB or in a KB that does not hold the target, leaves
+every link that would otherwise be qualified. The same goes for a file or folder
+you have no permission to read, a file with a second hard link, a link that
+leads out of the KB, and a KB whose folder cannot be listed or whose `kb.yaml`
+does not load. Each is listed
+under `unreadable` with its KB and its fix, and each link's `detail` names it
+and the command to run: `pyrite ids unreadable -k <that KB>`, or
+`pyrite kb validate <that KB>` for a whole KB. Repair it and run again.
+
+Two cases do not stop a link. A file that parses and is refused only by its type,
+or only by the index, still states its id, so it leaves only the links to that id. And an unread file
+in the KB that holds the target in another file is listed, but changes nothing:
+the target is in that KB either way. A KB whose folder is gone counts as absent,
+and is not named.
+
+A link it leaves has one of these reasons:
+
+| Reason | What it means | What to do |
+|---|---|---|
+| `ambiguous` | More than one KB holds the target, or a file or folder that could not be read may hold it; `detail` names it | Write the prefix you mean, or repair what `detail` names and run again |
+| `missing_everywhere` | Everything was read, and no other KB you can read holds the target. A name that differs only in letter case does not count | Correct the link or create the entry |
+| `target_not_pinned` | The target's file states no `id:`, so its id can change with its title | Run `pyrite ids pin -k <that KB>`, then run again |
+| `no_link_prefix` | Neither the KB's name nor its `shortname` can be written as a prefix there | Give the KB a `shortname` of lowercase letters, digits and hyphens |
+| `unpatchable_frontmatter` | The value cannot be changed without touching more than the prefix, or the item takes no `kb:` | Edit it by hand |
+| `changed_since_read` | The file changed while the command ran | Run again |
+| `write_refused` | The file could not be written; `detail` says why | Fix that, then run again |
+
+For the answer's fields, see
+[JSON contracts](json-contracts.md#links-qualify-answer).

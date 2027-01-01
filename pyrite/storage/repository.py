@@ -175,16 +175,18 @@ class _RenameLinks:
     types: dict[str, Any]
 
     def substitute(self, text: str) -> tuple[str, int]:
-        return wikilinks.rewrite_targets(text, self.old_id, self.new_id, self.kb_name, self.config)
+        def new_target(link: wikilinks.WrittenLink) -> tuple[str, str] | None:
+            named = link.target == self.old_id and self._here(link.prefix)
+            return ("", self.new_id) if named else None
+
+        return wikilinks.rewrite_targets(text, new_target)
+
+    def _here(self, prefix: object) -> bool:
+        return bool(self.config.link_kb(prefix, self.kb_name) == self.kb_name)
 
     def frontmatter(self, values: dict) -> Iterator[tuple[tuple, str, int]]:
         """Yield a Set path, its replacement value and the number of links changed."""
-        schema = self.types.get(values.get("type") or "note")
-        refs = set()
-        if schema:
-            refs = {k for k, field in schema.fields.items() if field.field_type == "object-ref"}
-            if schema.edge_type:
-                refs.update(endpoint.field for endpoint in schema.endpoints.values())
+        refs = wikilinks.ref_fields(self.types.get(values.get("type") or "note"))
 
         def walk(value: object, path: tuple) -> Iterator[tuple[tuple, str, int]]:
             if isinstance(value, str):
@@ -198,46 +200,32 @@ class _RenameLinks:
                 for i, item in enumerate(value):
                     yield from walk(item, (*path, i))
 
-        # A field can also be spelled metadata.<field>. Keep the file's spelling.
-        for parent, mapping in [((), values), (("metadata",), values.get("metadata"))]:
-            if not isinstance(mapping, dict):
-                continue
-            for key, value in mapping.items():
-                path = (*parent, key)
-                if key == "links" and isinstance(value, list):
-                    for i, link in enumerate(value):
-                        if not isinstance(link, dict):
-                            if str(link) == self.old_id:
-                                yield (*path, i), _id_value(self.new_id), 1
-                            continue
-                        # Legacy "to" links are local in Link.from_dict.
-                        parsed = Link.from_dict(link)
-                        if (
-                            as_stored_text(parsed.target) == self.old_id
-                            and self.config.link_kb(parsed.kb, self.kb_name) == self.kb_name
-                        ):
-                            target = "to" if "to" in link else "target"
-                            yield (*path, i, target), _id_value(self.new_id), 1
-                        for name, item in link.items():
-                            if name not in ("target", "to", "kb"):
-                                yield from walk(item, (*path, i, name))
-                elif key == "references" and isinstance(value, list):
-                    for i, ref in enumerate(value):
-                        prefix, target_id = wikilinks.reference_parts(ref)
-                        if (
-                            target_id == self.old_id
-                            and self.config.link_kb(prefix, self.kb_name) == self.kb_name
-                        ):
-                            yield (*path, i), self._replace_id(str(ref)), 1
-                elif key in refs:
-                    for i, item in enumerate(value if isinstance(value, list) else [value]):
-                        if isinstance(item, str) and wikilinks.object_ref_target(
-                            self.config, item, self.kb_name
-                        ) == (self.old_id, self.kb_name):
-                            location = (*path, i) if isinstance(value, list) else path
-                            yield location, self._replace_id(item), 1
-                elif key not in ("id", "metadata"):
-                    yield from walk(value, path)
+        for found in wikilinks.frontmatter_values(values, refs):
+            path, value = found.at, found.value
+            if found.kind == "link":
+                if not isinstance(value, dict):
+                    if str(value) == self.old_id:
+                        yield path, _id_value(self.new_id), 1
+                    continue
+                # Legacy "to" links are local in Link.from_dict.
+                parsed = Link.from_dict(value)
+                if as_stored_text(parsed.target) == self.old_id and self._here(parsed.kb):
+                    target = "to" if "to" in value else "target"
+                    yield (*path, target), _id_value(self.new_id), 1
+                for name, item in value.items():
+                    if name not in ("target", "to", "kb"):
+                        yield from walk(item, (*path, name))
+            elif found.kind == "reference":
+                prefix, target_id = wikilinks.reference_parts(value)
+                if target_id == self.old_id and self._here(prefix):
+                    yield path, self._replace_id(str(value)), 1
+            elif found.kind == "object_ref":
+                if isinstance(value, str) and wikilinks.object_ref_target(
+                    self.config, value, self.kb_name
+                ) == (self.old_id, self.kb_name):
+                    yield path, self._replace_id(value), 1
+            else:
+                yield from walk(value, path)
 
     def _replace_id(self, value: str) -> str:
         # A resolved reference ends in its id, apart from brackets and whitespace.

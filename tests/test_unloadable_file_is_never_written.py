@@ -1128,6 +1128,21 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         SKIPPER,
         ["cli_meta_move", "cli_meta_inline"],
     ),
+    # `links qualify` publishes only files its plan loaded strictly (expect= the
+    # bytes it read); one that does not load is listed under `unreadable` (#2607)
+    "pyrite/services/link_qualify_service.py::apply": (
+        SAFE,
+        "writes the plan's files alone, and plan leaves out a file that does not load "
+        "(test_links_qualify.py::test_a_file_its_type_cannot_load_is_reported_and_never_written)",
+    ),
+    "pyrite/services/link_qualify_service.py::plan_qualify": (
+        READER,
+        "the plan: loads strictly; a file that does not load is reported, never planned",
+    ),
+    "pyrite/services/link_qualify_service.py::_holders": (
+        READER,
+        "which ids another KB's files hold; writes nothing",
+    ),
     # the byte writers each writer above reaches
     "pyrite/storage/repository.py::KBRepository.delete": (WRITER, ["cli_delete"]),
     "pyrite/storage/repository.py::KBRepository._publish_rewrite": (

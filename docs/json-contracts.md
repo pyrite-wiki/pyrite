@@ -2967,6 +2967,69 @@ duplicate and doubled records; a KB that has not opted in gets one
 `not_opted_in` row only when `.kb/meta/` exists. None of these rows changes the
 health status or the exit code.
 
+### Links qualify answer
+
+`pyrite links qualify -k <kb>` (experimental, #2607;
+[how-to](links.md#qualify-bare-links-that-another-kb-holds)) answers, as a dry
+run or with `--apply`:
+
+```json
+{
+  "kb": "notes", "dry_run": true,
+  "files": [{"path": "river.md",
+             "changed": [{"shape": "wikilink", "from": "[[foo|Foo]]",
+                          "to": "[[survey:foo|Foo]]", "kb": "survey"},
+                         {"shape": "links", "field": "links[0]", "from": "foo",
+                          "to": "survey:foo", "kb": "survey"}],
+             "left": [{"shape": "wikilink", "from": "[[bar]]",
+                       "reason": "ambiguous", "kbs": ["archive", "survey"]}]}],
+  "files_changed": 1, "links_changed": 2, "links_left": 1,
+  "unreadable": [], "commit": null
+}
+```
+
+- `files`: each file with a link that is missing in this KB. `path` is relative
+  to the KB. A file whose links all resolve is not listed.
+- `changed`: the links that gain a prefix, as written before (`from`) and after
+  (`to`). `shape` is `wikilink`, `transclusion`, `links`, `references` or
+  `object_ref`. `field` is where the value is, and is absent for a link in an
+  entry's body. For a `links:` item, whose KB is written in its `kb:` key,
+  `from` and `to` are the target and `kb:target`.
+- `left`: the links not changed. `reason` is `ambiguous`,
+  `missing_everywhere`, `target_not_pinned`, `no_link_prefix`,
+  `unpatchable_frontmatter`, `changed_since_read` or `write_refused`. `kbs`
+  names the KBs concerned: each that holds the target, and each (this KB
+  included) with a file or folder that was not read and may hold it. It is empty
+  when none does. `detail`, when present, is a sentence for a person. For
+  `ambiguous` it names the unread files or folders, at most three for each KB,
+  and the command to run about them; it is absent when several KBs
+  hold the target and nothing was unread.
+- `unreadable`: files and folders that were not read, as
+  `{kb, path, reason, fix}`. `path` is relative to `kb`. `reason` and `fix` are
+  those of [`ids unreadable`](#ids-unreadable-every-file-pyrite-cannot-load), or, for a
+  `kb.yaml` that does not load, `kb_config_invalid`, `kb_unreadable` or
+  `outside_kb_root`. A KB whose folder cannot be listed has `path` `.`. All of
+  this KB's are listed: no link is read in them. Another KB's are listed when they
+  may hold a target that is missing here. Each link that one of them may decide is
+  left, which makes the exit code 3; one in the KB that holds the target in
+  another file decides nothing.
+- `commit`: the commit's hash, or `HEAD` when git made the commit and its hash
+  could not be read; null on a dry run, with `--no-commit`, outside git, and when
+  nothing was written.
+- `indexing_error`: present only when `--apply` ran and the index of a KB could
+  not then be updated: a sentence with the first failure and the
+  `pyrite index sync -k <kb>` command for each KB whose index is behind. The rest of the answer stands: `changed`
+  was written, and `commit` is the commit that holds it, if one was made.
+- It exits 0 (`"outcome": "done"`) when no link is left and the index was updated,
+  3 (`"outcome": "partial"`) when a link is left, whether or not others were
+  changed, or when `indexing_error` is present, and 1 on an error. `--apply`
+  refuses before the first write, naming the files, when a file to be written has
+  uncommitted changes (`VALIDATION_FAILED`). `COMMIT_FAILED` means that the files
+  were written and that git did not commit all of them, or did not say whether it
+  did; the message names the files written and the links left. It is the answer
+  whether or not the index could be updated; when it could not, the `suggestion`
+  adds the `pyrite index sync` commands.
+
 ### KB meta conversion answer
 
 `pyrite kb meta move` and `pyrite kb meta inline` (#2571; the format:

@@ -567,7 +567,18 @@ def find_kb_without_writes(kb_name: str) -> KBConfig | None:
     return resolve_kb(config, kb_name, readable_kbs=UNSCOPED)
 
 
-def _registered_kb(config: PyriteConfig, kb_name: str) -> KBConfig | None:
+def config_without_writes() -> PyriteConfig:
+    """The config with every KB a command would see, the registered ones
+    included, read as :func:`find_kb_without_writes` reads one (and with its
+    one cost: a registration still in an uncheckpointed WAL is not seen)."""
+    config = pyrite_config.load_config(create_dir=False)
+    _registered_kb(config, None)
+    return config
+
+
+def _registered_kb(config: PyriteConfig, kb_name: str | None) -> KBConfig | None:
+    """The registered KB of that name; None for the name puts every registered
+    KB in ``config``, where ``all_kbs`` and ``get_kb`` find them."""
     index_path = Path(config.settings.index_path).expanduser()
     if not index_path.is_file():
         return None
@@ -579,24 +590,29 @@ def _registered_kb(config: PyriteConfig, kb_name: str) -> KBConfig | None:
                 "SELECT name, path, kb_type, description, default_role "
                 # A row with no source is a user row, as the registry, the
                 # resolver and merge_registered_kbs read it.
-                "FROM kb WHERE (source = 'user' OR source IS NULL) AND name = ?",
-                (kb_name,),
+                "FROM kb WHERE (source = 'user' OR source IS NULL) AND (? IS NULL OR name = ?)",
+                (kb_name, kb_name),
             ).fetchall()
         finally:
             conn.close()
     except sqlite3.Error as e:
         logger.warning("Could not read registered KBs from %s: %s", index_path, e)
         return None
-    for name, path, kb_type, description, default_role in rows:
-        kb = config.kb_config_from_registry_row(
-            {
-                "name": name,
-                "path": path,
-                "kb_type": kb_type,
-                "description": description or "",
-                "default_role": default_role,
-            }
-        )
+    found = [
+        {
+            "name": name,
+            "path": path,
+            "kb_type": kb_type,
+            "description": description or "",
+            "default_role": default_role,
+        }
+        for name, path, kb_type, description, default_role in rows
+    ]
+    if kb_name is None:
+        config.register_db_kbs(found)  # as merge_registered_kbs does
+        return None
+    for row in found:
+        kb = config.kb_config_from_registry_row(row)
         if kb is not None:
             kb.load_kb_yaml()
             return kb

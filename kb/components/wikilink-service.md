@@ -26,6 +26,7 @@ Wikilink resolution, autocomplete, wanted-page queries, and link checking. Extra
 
 - REST API: `/api/entries/resolve`, `/api/entries/resolve-batch`, `/api/entries/wanted`, `/api/entries/titles`, reached through `KBService` (`pyrite/server/endpoints/entries.py`)
 - CLI: `pyrite links check` (`pyrite/cli/link_commands.py`, calls `check_links`)
+- CLI: `pyrite links qualify` (#2607, experimental) does not go through this service: `pyrite/services/link_qualify_service.py` reads the files, asks `storage.index.links_read` what the index reads in each, and writes prefixes with `utils.wikilinks.rewrite_targets`, the function `rename` uses. The files decide, not the index.
 - Web UI: editor autocomplete, wikilink pills
 
 ## Related

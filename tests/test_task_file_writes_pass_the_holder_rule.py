@@ -102,6 +102,12 @@ CLASSIFIED: dict[tuple[str, str, str], str] = {
     "declared meta, which never includes status, assignee, assigned_at or lifecycle "
     "(ADR-0055 never-meta keys), so it cannot complete, park or reassign a task",
     (
+        "pyrite/services/link_qualify_service.py",
+        "apply",
+        "publish_entry_text",
+    ): "operator only (no network route: `pyrite links qualify`, #2607); inserts a KB "
+    "prefix or a `kb:` key into links, and touches no other field",
+    (
         "pyrite/storage/repository.py",
         "KBRepository.rename",
         "publish_entry_text",
