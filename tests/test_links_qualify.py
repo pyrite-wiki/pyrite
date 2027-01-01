@@ -749,7 +749,6 @@ def test_a_collection_the_index_cannot_read_rules_out_only_its_own_id(make, wher
 
 
 @posix_only
-@pytest.mark.control(reason="pins the brief's rule: a KB that cannot be read is absent, unnamed")
 def test_a_kb_whose_folder_cannot_be_listed_counts_as_absent(make, deny):
     world = make(
         {"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo"), "kbc/c.md": entry("c")}
@@ -761,7 +760,6 @@ def test_a_kb_whose_folder_cannot_be_listed_counts_as_absent(make, deny):
 
 
 @posix_only
-@pytest.mark.control(reason="the index enters no linked folder, so nothing in one is held")
 def test_a_linked_folder_is_no_place_of_the_kb(make):
     world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
     outside = world.kbs.parent / "outside"
