@@ -205,12 +205,15 @@ left. The command exits 0 when every such link is qualified or there are none,
 to start, and names the files, when a file it would write has uncommitted
 changes. `--no-commit` writes the files and leaves the commit to you. A KB
 outside git is written without a commit. A second run finds nothing to change.
+The dry run does not ask git, so it does not say that `--apply` would refuse.
 
 Once files are written, the answer always says which, and whether they are
-committed. If git does not commit them, the error is `COMMIT_FAILED` and names
-the files. If they are committed and the index then cannot be updated, the
-answer gives the commit, `index_error` names the `pyrite index sync` command to
-run, and the exit code is 3.
+committed. If git does not commit them, the error is `COMMIT_FAILED`. It names
+the files written and the links left. The files stay written, and a second run
+does not commit them: commit them yourself, or restore them with git. If they are
+committed and the index then cannot be updated, the answer gives the commit,
+`indexing_error` names the `pyrite index sync` command to run, and the exit code
+is 3.
 
 The command changes links in entry bodies (`[[foo]]`, `[[foo#Heading|text]]`,
 `![[foo]]`), items of `links:` (which gain a `kb:` key), `references:` values,
@@ -219,11 +222,12 @@ and fields declared `object-ref`. The prefix is the full KB name, or the
 changes. A link that already names a KB is never changed, nor is a Markdown link
 to a file such as `foo.md`.
 
-A link in code is skipped where the index recognises the code: a fence that
-starts at the left margin, and a code span on one line. The index does not
-recognise other code, such as a fence indented under a list item or an indented
-code block. A link there is a link to the index, and the command qualifies it
-too ([#3052](https://github.com/pyrite-wiki/pyrite/issues/3052)). Look for such
+A link in code is skipped where the index recognises the code: a code span on one
+line, and a fence of exactly three backticks or tildes that starts, and ends, at
+the left margin. The index does not recognise other code: a code span over two
+lines, a fence of four or more backticks or tildes, a fence indented under a list item, or
+an indented code block. A link there is a link to the index, and the command
+rewrites it too ([#3052](https://github.com/pyrite-wiki/pyrite/issues/3052)). Look for such
 links in the dry run.
 
 It never guesses. It writes a prefix only after it has read every place that
@@ -233,16 +237,17 @@ may hold any target, whatever its name, its title or a line in it suggests. So
 one broken file, in this KB or in a KB that does not hold the target, leaves
 every link that would otherwise be qualified. The same goes for a file or folder
 you have no permission to read, a file with a second hard link, a link that
-leads out of the KB, and a KB whose `kb.yaml` does not load. Each is listed
+leads out of the KB, and a KB whose folder cannot be listed or whose `kb.yaml`
+does not load. Each is listed
 under `unreadable` with its KB and its fix, and each link's `detail` names it
-and the command to run, `pyrite ids unreadable -k <that KB>`. Repair it and run
-again.
+and the command to run: `pyrite ids unreadable -k <that KB>`, or
+`pyrite kb validate <that KB>` for a whole KB. Repair it and run again.
 
-Two cases do not stop a link. A file that parses and is refused only by its type
-still states its id, so it leaves only the links to that id. And an unread file
+Two cases do not stop a link. A file that parses and is refused only by its type,
+or only by the index, still states its id, so it leaves only the links to that id. And an unread file
 in the KB that holds the target in another file is listed, but changes nothing:
-the target is in that KB either way. A KB that you cannot read at all (its folder
-is gone, or cannot be listed) counts as absent, and is not named.
+the target is in that KB either way. A KB whose folder is gone counts as absent,
+and is not named.
 
 A link it leaves has one of these reasons:
 

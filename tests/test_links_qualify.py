@@ -593,11 +593,24 @@ BROKEN = {
     "unclosed": ("n1.md", b"---\nid: other\ntitle: T\n", "unclosed_frontmatter"),
     "not-utf8": ("n1.md", b"---\ntitle: f\xffoo\n---\n", "not_utf8"),
     "utf-16": ("n1.md", "---\nid: foo\ntitle: T\n---\n".encode("utf-16"), "utf_16"),
+    "utf-16-no-bom": ("n1.md", "---\nid: foo\n---\n".encode("utf-16-le"), "no_frontmatter"),
     "id-is-a-list": ("n1.md", _front("id: [foo]\ntitle: T"), "id_not_text"),
+    "id-is-a-mapping": ("n1.md", _front("id: {a: foo}\ntitle: T"), "id_not_text"),
     "too-nested": ("n1.md", _front("title: " + "[" * 3000 + "]" * 3000), "yaml_over_limit"),
     "collection": ("sub/__collection.yaml", b"title: C\nx: [\n", "invalid_yaml"),
     "collection-not-utf8": ("sub/__collection.yaml", b"title: \xff\n", "not_utf8"),
     "collection-refused": ("sub/__collection.yaml", b"title: C\nid: [foo]\n", "id_not_text"),
+    "collection-id-is-a-mapping": (
+        "sub/__collection.yaml",
+        b"title: C\nid: {a: foo}\n",
+        "id_not_text",
+    ),
+    "collection-utf-16": ("sub/__collection.yaml", "title: C\n".encode("utf-16"), "utf_16"),
+    "collection-too-nested": (
+        "sub/__collection.yaml",
+        b"title: " + b"[" * 3000 + b"]" * 3000,
+        "yaml_over_limit",
+    ),
 }
 #: The system, or Pyrite's own rule, refuses these.
 REFUSED = {
@@ -728,14 +741,15 @@ def test_a_file_that_does_not_load_rules_itself_out_when_its_id_is_known(make, w
     assert [r["path"] for r in answer["unreadable"]] == listed
 
 
-@pytest.mark.parametrize("where", ["a", "kbb"])
+@pytest.mark.parametrize("where", ["a", "kbb", "kbc"])
 def test_a_collection_the_index_cannot_read_rules_out_only_its_own_id(make, where):
     """It loads, and the index refuses its `body:`, which is no text."""
     world = make(
         {
             "a/host.md": entry("host", "[[foo]] [[col]]"),
             "kbb/foo.md": entry("foo"),
-            "kbb/col.md": entry("col") if where == "a" else entry("other"),
+            "kbb/col.md": entry("other") if where == "kbb" else entry("col"),
+            "kbc/c.md": entry("c"),
         }
     )
     (world.kbs / where / "sub").mkdir()
@@ -749,14 +763,22 @@ def test_a_collection_the_index_cannot_read_rules_out_only_its_own_id(make, wher
 
 
 @posix_only
-def test_a_kb_whose_folder_cannot_be_listed_counts_as_absent(make, deny):
+@pytest.mark.parametrize("holder", [True, False], ids=["the-holder", "a-third-kb"])
+def test_a_kb_whose_folder_cannot_be_listed_may_hold_any_target(make, deny, holder):
+    """It is there, and what it holds is not known."""
+    where = "kbb" if holder else "kbc"
     world = make(
         {"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo"), "kbc/c.md": entry("c")}
     )
-    deny(world.kbs / "kbc")
-    answer = run(world)
-    assert changed(answer) == [("[[foo]]", "[[kbb:foo]]")]
-    assert "kbc" not in json.dumps(answer)
+    deny(world.kbs / where)
+    answer = run(world, code=3)
+    [row] = answer["files"][0]["left"]
+    assert row["reason"] == "ambiguous"
+    assert row["kbs"] == (["kbb"] if holder else ["kbb", "kbc"])
+    assert f"pyrite kb validate {where}" in row["detail"]
+    [unread] = answer["unreadable"]
+    assert (unread["kb"], unread["path"], unread["reason"]) == (where, ".", "folder_unreadable")
+    assert "permission" in unread["fix"]
 
 
 @posix_only
@@ -777,11 +799,14 @@ def test_a_link_inside_the_kb_that_leads_to_no_file_holds_nothing(make):
 
 
 @posix_only
-def test_a_file_that_is_readable_again_a_moment_later_was_still_not_read(make, deny):
+@pytest.mark.parametrize("where", ["a", "kbc"])
+def test_a_file_that_is_readable_again_a_moment_later_was_still_not_read(make, deny, where):
     """The first open is refused and the next is not: what it held is not known."""
-    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
-    (world.kbs / "a/n1.md").write_text(entry("foo"))
-    deny(world.kbs / "a/n1.md", times=1)
+    world = make(
+        {"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo"), "kbc/c.md": entry("c")}
+    )
+    (world.kbs / where / "n1.md").write_text(entry("foo"))
+    deny(world.kbs / where / "n1.md", times=1)
     answer = run(world, code=3)
     assert left(answer) == [("[[foo]]", "ambiguous")]
     assert [r["path"] for r in answer["unreadable"]] == ["n1.md"]
@@ -808,6 +833,19 @@ def test_a_kb_whose_kb_yaml_does_not_load_may_hold_any_target(make, deny, holder
     assert row["kbs"] == (["kbb"] if holder else ["kbb", "kbc"])
     assert "kb.yaml" in row["detail"] and f"pyrite kb validate {where}" in row["detail"]
     assert [(r["kb"], r["path"]) for r in answer["unreadable"]] == [(where, "kb.yaml")]
+
+
+def test_two_holders_are_not_explained_by_a_broken_file(make):
+    world = make(
+        {
+            "a/host.md": entry("host", "[[foo]]"),
+            "kbb/foo.md": entry("foo"),
+            "kbc/foo.md": entry("foo"),
+        }
+    )
+    (world.kbs / "kbb/n1.md").write_text("---\ntitle: [\n---\n")
+    [row] = run(world, code=3)["files"][0]["left"]
+    assert row["kbs"] == ["kbb", "kbc"] and "detail" not in row
 
 
 def test_an_unreadable_file_of_a_kb_the_caller_may_not_read_is_not_named(make):
@@ -987,6 +1025,24 @@ def test_no_commit_without_apply_is_refused(make):
     assert "--apply" in run(world, "--no-commit", code=1)["error"]
 
 
+@pytest.mark.parametrize(
+    ("body", "read"),
+    [
+        ("```\n[[foo]]\n```", False),
+        ("~~~\n[[foo]]\n~~~", False),
+        ("`[[foo]]` ``[[foo]]``", False),
+        ("`a\n[[foo]]`", True),
+        ("````\n[[foo]]\n````", True),
+        ("- x\n\n  ```\n  [[foo]]\n  ```", True),
+        ("    [[foo]]", True),
+    ],
+)
+def test_code_is_what_docs_links_says_the_index_recognises(make, body, read):
+    """The grammar is the index's (#3052); this holds the page to it."""
+    world = make({"a/host.md": entry("host", body), "kbb/foo.md": entry("foo")})
+    assert bool(changed(run(world))) == read
+
+
 # --- what the user is told once files are written ----------------------------
 
 
@@ -1031,14 +1087,16 @@ def lock_the_index(monkeypatch):
 def test_the_answer_says_what_was_written_and_whether_it_was_committed(
     make, lock_the_index, committed, synced
 ):
-    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    text = entry("host", "[[foo]]")
+    world = make(
+        {"a/host.md": text, "a/other.md": entry("other", "[[nowhere]]"), "kbb/foo.md": entry("foo")}
+    )
     a = world.kbs / "a"
     if not committed:
         refuse_commits(world)
     if not synced:
         lock_the_index(world)
-    code = {(True, True): 0, (True, False): 3}.get((committed, synced), 1)
-    answer = run(world, "--apply", code=code)
+    answer = run(world, "--apply", code=3 if committed else 1)
 
     assert (a / "host.md").read_text() == entry("host", "[[kbb:foo]]")
     uncommitted = git(a, "status", "--porcelain").split()  # staged or not
@@ -1046,20 +1104,32 @@ def test_the_answer_says_what_was_written_and_whether_it_was_committed(
     if committed:
         assert answer["commit"] == git(a, "rev-parse", "HEAD").strip()
         assert changed(answer) == [("[[foo]]", "[[kbb:foo]]")]
-        assert answer["outcome"] == ("done" if synced else "partial")
+        assert answer["outcome"] == "partial"  # `[[nowhere]]` is left
+        assert left(answer) == [("[[nowhere]]", "missing_everywhere")]
     else:
         assert answer["error_code"] == "COMMIT_FAILED"
         assert "host.md" in answer["error"] and "not committed" in answer["error"]
+        assert "[[nowhere]] in other.md (missing_everywhere)" in answer["error"]
     if synced:
-        assert answer.get("index_error") is None
+        assert "indexing_error" not in answer
         assert "index sync" not in json.dumps(answer)
     elif committed:
-        behind = answer["index_error"]
-        assert behind["kbs"] == ["a", "kbb"] and behind["error_code"] == "STORAGE_ERROR"
-        assert "pyrite index sync -k a" in behind["suggestion"]
-        assert "pyrite index sync -k kbb" in behind["suggestion"]
+        assert "storage operation failed" in answer["indexing_error"]
+        assert "pyrite index sync -k a" in answer["indexing_error"]
+        assert "pyrite index sync -k kbb" in answer["indexing_error"]
     else:
         assert "pyrite index sync -k a" in answer["suggestion"]
+
+
+@pytest.mark.parametrize("locked", [False, True])
+def test_a_run_that_leaves_no_link_is_done_only_when_the_index_is_too(make, lock_the_index, locked):
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    if locked:
+        lock_the_index(world)
+    answer = run(world, "--apply", code=3 if locked else 0)
+    assert answer["outcome"] == ("partial" if locked else "done")
+    assert ("indexing_error" in answer) == locked and answer["links_left"] == 0
+    assert answer["commit"] == git(world.kbs / "a", "rev-parse", "HEAD").strip()
 
 
 def test_a_sync_that_fails_is_told_in_text_and_with_no_commit(make, lock_the_index):
@@ -1071,7 +1141,7 @@ def test_a_sync_that_fails_is_told_in_text_and_with_no_commit(make, lock_the_ind
     assert "pyrite index sync -k a" in " ".join(shown.output.split())
 
 
-def test_a_sync_pyrite_refuses_keeps_its_own_code(make, monkeypatch):
+def test_a_sync_pyrite_refuses_names_the_one_kb_behind(make, monkeypatch):
     """kbb's kb.yaml stops loading once the link to it is written."""
     from pyrite.services import link_qualify_service as service
 
@@ -1085,8 +1155,8 @@ def test_a_sync_pyrite_refuses_keeps_its_own_code(make, monkeypatch):
     monkeypatch.setattr(service, "publish_entry_text", writes)
     answer = run(world, "--apply", code=3)
     assert answer["commit"] == git(world.kbs / "a", "rev-parse", "HEAD").strip()
-    behind = answer["index_error"]
-    assert (behind["kbs"], behind["error_code"]) == (["kbb"], "KB_CONFIG_INVALID")
+    assert "pyrite index sync -k kbb" in answer["indexing_error"]
+    assert "-k a`" not in answer["indexing_error"]
 
 
 def test_a_write_that_fails_partway_is_not_told_as_no_write(make, monkeypatch):
@@ -1103,6 +1173,41 @@ def test_a_write_that_fails_partway_is_not_told_as_no_write(make, monkeypatch):
     assert left(answer) == [("[[foo]]", "write_refused")] and answer["commit"] is None
     detail = answer["files"][0]["left"][0]["detail"]
     assert "No space left" in detail and "changed" in detail
+
+
+@pytest.mark.parametrize("fault", ["sync", "commit"])
+def test_a_write_that_failed_partway_is_told_in_every_answer_after_it(
+    make, monkeypatch, lock_the_index, fault
+):
+    """`two.md` is left half written; `one.md` is whole, and what follows fails."""
+    from pyrite.services import link_qualify_service as service
+
+    real = service.publish_entry_text
+
+    def partway(path, text, **kw):
+        if Path(path).name == "two.md":
+            Path(path).write_text(text[:20])
+            raise OSError(28, "No space left on device")
+        return real(path, text, **kw)
+
+    world = make(
+        {
+            "a/one.md": entry("one", "[[foo]]"),
+            "a/two.md": entry("two", "[[foo]]"),
+            "kbb/foo.md": entry("foo"),
+        }
+    )
+    monkeypatch.setattr(service, "publish_entry_text", partway)
+    if fault == "commit":
+        refuse_commits(world)
+        said = run(world, "--apply", code=1)["error"]
+        assert "Files written: one.md" in said and "two.md (write_refused" in said
+    else:
+        lock_the_index(world)
+        answer = run(world, "--apply", code=3)
+        assert "indexing_error" in answer
+        said = next(f for f in answer["files"] if f["path"] == "two.md")["left"][0]["detail"]
+    assert "the file was changed" in said
 
 
 def test_a_commit_that_raises_is_still_a_commit_that_failed(make, monkeypatch):
@@ -1135,6 +1240,55 @@ def test_a_commit_git_made_is_not_reported_as_failed(make, monkeypatch):
     assert answer["commit"] == git(world.kbs / "a", "rev-parse", "HEAD").strip()
 
 
+@posix_only
+@pytest.mark.parametrize("then", ["sleep 5", "echo more >> host.md"], ids=["slow", "edits"])
+def test_a_slow_post_commit_hook_does_not_make_the_commit_unmade(make, monkeypatch, then):
+    """A real hook and a real time limit, cut to one second. The second hook
+    also changes the file again, so git lists it as changed."""
+    from pyrite.services import git_service
+
+    real = git_service.run_git
+
+    def quick(argv, **kw):
+        return real(argv, **({**kw, "timeout": 1} if "commit" in argv else kw))
+
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    a = world.kbs / "a"
+    before = git(a, "rev-parse", "HEAD").strip()
+    hook = a / ".git/hooks/post-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\n{then}\nsleep 5\n")
+    hook.chmod(0o755)
+    monkeypatch.setattr(git_service, "run_git", quick)
+    answer = run(world, "--apply")
+    head = git(a, "rev-parse", "HEAD").strip()
+    assert head != before and answer["commit"] == head
+
+
+def test_a_commit_whose_hash_cannot_be_read_is_a_commit(make, monkeypatch):
+    from pyrite.services.git_service import GitService
+
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    monkeypatch.setattr(GitService, "get_head_commit", staticmethod(lambda _path: ""))
+    answer = run(world, "--apply")
+    assert answer["commit"] == "HEAD"
+    assert "[[kbb:foo]]" in git(world.kbs / "a", "show", "HEAD:host.md")
+
+
+def test_a_commit_git_does_not_answer_for_is_not_called_unmade(make, monkeypatch):
+    """It timed out and its hash cannot be read: neither answer is known."""
+    from pyrite.services.export_service import ExportService
+    from pyrite.services.git_service import GitService
+
+    failed = {"success": False, "error": "Commit timed out"}
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    monkeypatch.setattr(ExportService, "commit_kb", lambda *_a, **_kw: failed)
+    monkeypatch.setattr(GitService, "get_head_commit", staticmethod(lambda _path: ""))
+    answer = run(world, "--apply", code=1)
+    assert answer["error_code"] == "COMMIT_FAILED" and "host.md" in answer["error"]
+    assert "did not say" in answer["error"] and "not committed" not in answer["error"]
+
+
 def test_a_commit_that_left_a_file_out_names_that_file(make, monkeypatch):
     """`two.md` gains a second hard link between its write and the commit."""
     from pyrite.services.export_service import ExportService
@@ -1157,7 +1311,7 @@ def test_a_commit_that_left_a_file_out_names_that_file(make, monkeypatch):
     assert git(a, "show", "--name-only", "--format=", "HEAD").split() == ["one.md"]
     assert answer["error_code"] == "COMMIT_FAILED"
     said = answer["error"]
-    assert "not committed: two.md" in said and "one.md" in said
+    assert "Not committed: two.md" in said and "one.md" in said
     assert git(a, "rev-parse", "HEAD").strip()[:8] in said
 
 

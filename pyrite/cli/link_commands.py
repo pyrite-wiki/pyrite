@@ -154,16 +154,8 @@ def _print_qualified(console: Console, data: dict) -> None:
         console.print(markup_line("[green]Committed:[/green] {}", data["commit"][:8]))
     elif data["links_changed"]:
         console.print("Not committed.")
-    if data["index_error"]:
-        behind = data["index_error"]
-        console.print(
-            markup_line(
-                "[yellow]Index not updated[/yellow] for {}: {}. {}",
-                ", ".join(behind["kbs"]),
-                behind["error"],
-                behind["suggestion"],
-            )
-        )
+    if "indexing_error" in data:
+        console.print(markup_line("[yellow]Index not updated:[/yellow] {}", data["indexing_error"]))
 
 
 @links_app.command("qualify")
@@ -185,7 +177,8 @@ def links_qualify(
     It never guesses: a file or folder it cannot read, here or in another KB,
     may hold any target, so it leaves the links in doubt and names that file.
     A link in code is skipped only where the index recognises the code: a fence
-    at the left margin, or a code span on one line (#3052).
+    of three backticks or tildes at the left margin, or a code span on one line
+    (#3052).
 
     Run it without --apply first: that writes nothing. --apply refuses when a
     file it would write has uncommitted changes, then commits the files it
@@ -218,7 +211,7 @@ def links_qualify(
     data = plan.to_dict(dry_run=not apply)
     # A link left is exit 3 even when none was changed: the run did its work. An
     # index left behind is 3 too: the files (and the commit) are done, not the rest.
-    partial = plan.links_left or plan.index_error
+    partial = plan.links_left or plan.indexing_error
     return (Outcome.partial if partial else Outcome.done)(data, rich=_print_qualified)
 
 
