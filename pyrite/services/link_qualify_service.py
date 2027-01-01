@@ -284,11 +284,11 @@ class _Answer:
 def _where(target: str, host: KBConfig, own: _Scanned, others: list) -> _Answer:
     why = own.why(target)
     if why is not None:
-        detail = f"in '{host.name}', {why}: pyrite ids unreadable -k {host.name}"
-        return _Answer(None, AMBIGUOUS, (host.name,), detail)
+        here = f"in '{host.name}', {why}: pyrite ids unreadable -k {host.name}"
+        return _Answer(None, AMBIGUOUS, (host.name,), here)
     held = [(kb, s) for kb, s in others if target in s.held]
-    maybe = [(kb, why) for kb, s in others if (why := s.why(target)) is not None]
-    detail = "; ".join(f"in '{kb.name}', {why}" for kb, why in maybe) or None
+    maybe = [(kb, may) for kb, s in others if (may := s.why(target)) is not None]
+    detail = "; ".join(f"in '{kb.name}', {may}" for kb, may in maybe) or None
     if not held:
         return _Answer(None, MISSING_EVERYWHERE, (), detail)
     names = tuple(kb.name for kb, _ in others if kb in [k for k, _ in [*held, *maybe]])
