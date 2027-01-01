@@ -130,7 +130,15 @@ def _print_qualified(console: Console, data: dict) -> None:
                 )
             )
     for row in data["unreadable"]:
-        console.print(markup_line("[yellow]not read[/yellow] {}: {}", row["path"], row["reason"]))
+        console.print(
+            markup_line(
+                "[yellow]not read[/yellow] {} in {}: {}. {}",
+                row["path"],
+                row["kb"],
+                row["reason"],
+                row["fix"],
+            )
+        )
     console.print(
         markup_line(
             "{} {} link(s) in {} file(s); {} left",
@@ -146,6 +154,16 @@ def _print_qualified(console: Console, data: dict) -> None:
         console.print(markup_line("[green]Committed:[/green] {}", data["commit"][:8]))
     elif data["links_changed"]:
         console.print("Not committed.")
+    if data["index_error"]:
+        behind = data["index_error"]
+        console.print(
+            markup_line(
+                "[yellow]Index not updated[/yellow] for {}: {}. {}",
+                ", ".join(behind["kbs"]),
+                behind["error"],
+                behind["suggestion"],
+            )
+        )
 
 
 @links_app.command("qualify")
@@ -164,12 +182,17 @@ def links_qualify(
     [\\[other-kb:foo]], a links: item gains its kb: key. No other byte changes.
     The rest is left, each with its reason.
 
+    It never guesses: a file or folder it cannot read, here or in another KB,
+    may hold any target, so it leaves the links in doubt and names that file.
+    A link in code is skipped only where the index recognises the code: a fence
+    at the left margin, or a code span on one line (#3052).
+
     Run it without --apply first: that writes nothing. --apply refuses when a
     file it would write has uncommitted changes, then commits the files it
-    wrote as one commit.
+    wrote as one commit and updates the index.
 
     JSON is the default; --format text is for reading. Exits 0 when nothing is
-    left, 3 when links were left, 1 on an error.
+    left, 3 when links were left or the index could not be updated, 1 on an error.
 
     \b
     Examples:
@@ -193,8 +216,10 @@ def links_qualify(
             config, config.require_kb(kb_name), readable_kbs=UNSCOPED
         )
     data = plan.to_dict(dry_run=not apply)
-    # A link left is exit 3 even when none was changed: the run did its work.
-    return (Outcome.partial if plan.links_left else Outcome.done)(data, rich=_print_qualified)
+    # A link left is exit 3 even when none was changed: the run did its work. An
+    # index left behind is 3 too: the files (and the commit) are done, not the rest.
+    partial = plan.links_left or plan.index_error
+    return (Outcome.partial if partial else Outcome.done)(data, rich=_print_qualified)
 
 
 def _parse_link_specs(raw: str) -> list[dict]:

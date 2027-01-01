@@ -497,13 +497,15 @@ def test_a_folder_of_the_kb_that_cannot_be_listed_stops_every_guess(make, monkey
     assert (world.kbs / "a/host.md").read_text() == text
 
 
-def test_a_target_whose_only_file_its_type_refuses_is_held_by_no_kb(make):
-    """The index holds what loads, so the qualified link would be missing too."""
+def test_a_target_whose_only_file_its_type_refuses_is_ambiguous(make):
+    """The index holds what loads, so the qualified link would be missing too;
+    but kbb may hold it, so it is not missing everywhere either."""
     refused = entry("foo").replace("title: T foo", "title: [a, b]")
     world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": refused})
     answer = run(world, code=3)
-    assert left(answer) == [("[[foo]]", "missing_everywhere")]
-    assert "kbb" in answer["files"][0]["left"][0]["detail"]
+    assert left(answer) == [("[[foo]]", "ambiguous")]
+    assert answer["files"][0]["left"][0]["kbs"] == ["kbb"]
+    assert "foo.md" in answer["files"][0]["left"][0]["detail"]
 
 
 def test_a_target_another_kbs_unloadable_file_may_hold_is_ambiguous(make):
@@ -531,6 +533,305 @@ def test_a_write_the_system_refuses_is_a_link_left_with_the_cause(make, monkeypa
     assert left(answer) == [("[[foo]]", "write_refused")]
     assert "Permission denied" in answer["files"][0]["left"][0]["detail"]
     assert answer["commit"] is None and answer["links_changed"] == 0
+
+
+# --- what could not be read --------------------------------------------------
+#
+# A prefix is written only when no unread place could hold the target. Expected
+# answers are written by hand; none is computed from what the service says.
+
+
+@pytest.fixture
+def deny(monkeypatch, request):
+    """``deny(path)``: this process may not open the file or list the folder.
+    Root ignores the mode, so for root the system call itself refuses the name
+    (``times``: only so often)."""
+    real_open, real_scandir = os.open, os.scandir
+    refused: dict[str, float] = {}
+
+    def check(path):
+        name = os.path.basename(os.fspath(path)) if not isinstance(path, int) else ""
+        if refused.get(name, 0) > 0:
+            refused[name] -= 1
+            raise PermissionError(13, "Permission denied", name)
+
+    def open_(path, *args, **kw):
+        check(path)
+        return real_open(path, *args, **kw)
+
+    def scandir(path="."):
+        check(path)
+        return real_scandir(path)
+
+    def _deny(path: Path, times: float = float("inf")):
+        if os.geteuid() != 0 and times == float("inf"):
+            mode = path.stat().st_mode
+            request.addfinalizer(lambda: path.chmod(mode))
+            path.chmod(0)
+            return
+        refused[path.name] = times
+        monkeypatch.setattr(os, "open", open_)
+        monkeypatch.setattr(os, "scandir", scandir)
+
+    return _deny
+
+
+def _front(text: str) -> bytes:
+    return f"---\n{text}\n---\n\nx\n".encode()
+
+
+#: name -> (path, bytes, the reason reported): files whose bytes do not load.
+#: Each could be the file that holds `foo`, whatever a line in it suggests.
+BROKEN = {
+    "title-gives-the-id": ("n1.md", _front("type: note\ntitle: foo\nx: ["), "invalid_yaml"),
+    "names-another-id": ("n1.md", _front("id: other\ntitle: ["), "invalid_yaml"),
+    "quoted-key": ("n1.md", _front('"id": foo\ntitle: ['), "invalid_yaml"),
+    "flow-mapping": ("n1.md", _front("{id: foo, title: T"), "invalid_yaml"),
+    "id-on-the-next-line": ("n1.md", _front("id:\n  foo\ntitle: ["), "invalid_yaml"),
+    "duplicate-key": ("n1.md", _front("id: other\ntitle: a\ntitle: b"), "duplicate_key"),
+    "not-a-mapping": ("n1.md", _front("- foo"), "not_a_mapping"),
+    "unclosed": ("n1.md", b"---\nid: other\ntitle: T\n", "unclosed_frontmatter"),
+    "not-utf8": ("n1.md", b"---\ntitle: f\xffoo\n---\n", "not_utf8"),
+    "utf-16": ("n1.md", "---\nid: foo\ntitle: T\n---\n".encode("utf-16"), "utf_16"),
+    "id-is-a-list": ("n1.md", _front("id: [foo]\ntitle: T"), "id_not_text"),
+    "too-nested": ("n1.md", _front("title: " + "[" * 3000 + "]" * 3000), "yaml_over_limit"),
+    "collection": ("sub/__collection.yaml", b"title: C\nx: [\n", "invalid_yaml"),
+    "collection-not-utf8": ("sub/__collection.yaml", b"title: \xff\n", "not_utf8"),
+    "collection-refused": ("sub/__collection.yaml", b"title: C\nid: [foo]\n", "id_not_text"),
+}
+#: The system, or Pyrite's own rule, refuses these.
+REFUSED = {
+    "no-permission": ("n1.md", "file_unreadable"),
+    "collection-no-permission": ("sub/__collection.yaml", "file_unreadable"),
+    "hard-link": ("n1.md", "outside_kb"),
+    "link-out": ("n1.md", "outside_kb"),
+    "link-out-to-nothing": ("n1.md", "outside_kb"),
+    "link-loop": ("n1.md", "outside_kb"),
+    "folder-named-md": ("n1.md", "not_a_file"),
+    "pipe": ("n1.md", "not_a_file"),
+    "collection-hard-link": ("sub/__collection.yaml", "outside_kb"),
+    "folder": ("shut", "folder_unreadable"),
+}
+
+
+def spoil(kind: str, kb: Path, deny) -> tuple[str, str]:
+    """Put the unread file or folder in ``kb``: its path there, and the reason."""
+    if kind in BROKEN:
+        rel, raw, reason = BROKEN[kind]
+    else:
+        (rel, reason), raw = REFUSED[kind], entry("foo").encode()
+    path, outside = kb / rel, kb.parent.parent / "outside.md"
+    path.parent.mkdir(exist_ok=True)
+    if kind == "folder":
+        path.mkdir()
+        (path / "foo.md").write_bytes(raw)
+        deny(path)
+    elif kind == "folder-named-md":
+        path.mkdir()
+    elif kind == "pipe":
+        os.mkfifo(path)
+    elif kind == "link-loop":
+        path.symlink_to(path.name)
+    elif kind == "link-out-to-nothing":
+        path.symlink_to(outside)
+    elif kind == "link-out":
+        outside.write_bytes(raw)
+        path.symlink_to(outside)
+    elif kind.endswith("hard-link"):
+        outside.write_bytes(raw)
+        os.link(outside, path)
+    else:
+        path.write_bytes(raw)
+        if kind.endswith("no-permission"):
+            deny(path)
+    return rel, reason
+
+
+unread_kinds = pytest.mark.parametrize("kind", [*BROKEN, *REFUSED])
+posix_only = pytest.mark.skipif(os.name == "nt", reason="modes, pipes and links")
+
+
+@posix_only
+@unread_kinds
+@pytest.mark.parametrize(("where", "kbs"), [("a", ["a", "kbb"]), ("kbc", ["kbb", "kbc"])])
+def test_an_unread_place_that_may_hold_the_target_leaves_the_link(make, deny, kind, where, kbs):
+    """In this KB `foo` may be here after all; in a third KB two may hold it."""
+    text = entry("host", "[[foo]]")
+    world = make({"a/host.md": text, "kbb/foo.md": entry("foo"), "kbc/c.md": entry("c")})
+    rel, reason = spoil(kind, world.kbs / where, deny)
+    head = git(world.kbs / "a", "rev-parse", "HEAD")
+
+    answer = run(world, "--apply", code=3)
+    assert changed(answer) == []
+    [row] = answer["files"][0]["left"]
+    assert (row["from"], row["reason"], row["kbs"]) == ("[[foo]]", "ambiguous", kbs)
+    assert rel in row["detail"] and f"pyrite ids unreadable -k {where}" in row["detail"]
+    [unread] = answer["unreadable"]
+    assert (unread["kb"], unread["path"], unread["reason"]) == (where, rel, reason)
+    assert rel in unread["fix"]
+    assert (world.kbs / "a/host.md").read_text() == text
+    assert answer["commit"] is None and git(world.kbs / "a", "rev-parse", "HEAD") == head
+
+    # What it says to run names the same file.
+    listed = json.loads(world.cli("ids", "unreadable", "-k", where).stdout)["unreadable"]
+    assert rel in [r["path"] for r in listed]
+    shown = world.cli("links", "qualify", "-k", "a", "--format", "text")
+    assert shown.exit_code == 3 and rel in shown.output and where in shown.output
+
+
+@posix_only
+@unread_kinds
+def test_an_unread_place_in_the_kb_that_holds_the_target_leaves_no_doubt(make, deny, kind):
+    """kbb holds `foo` in a file that was read. Whatever the unread one holds,
+    a second `foo` included, `foo` is in kbb and in no other KB: the prefix
+    names the KB, so it is right. The file is still named."""
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    rel, reason = spoil(kind, world.kbs / "kbb", deny)
+    answer = run(world, "--apply")
+    assert changed(answer) == [("[[foo]]", "[[kbb:foo]]")]
+    assert [(r["kb"], r["path"], r["reason"]) for r in answer["unreadable"]] == [
+        ("kbb", rel, reason)
+    ]
+    assert (world.kbs / "a/host.md").read_text() == entry("host", "[[kbb:foo]]")
+
+
+@pytest.mark.parametrize("where", ["a", "kbb", "kbc"])
+def test_a_target_no_kb_is_seen_to_hold_is_not_called_missing_while_a_file_is_unread(make, where):
+    """`foo` may be in that file, so `missing_everywhere` would be a guess too."""
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbc/c.md": entry("c")})
+    (world.kbs / where / "n1.md").write_text("---\ntitle: [\n---\n")
+    [row] = run(world, code=3)["files"][0]["left"]
+    assert (row["reason"], row["kbs"]) == ("ambiguous", [where])
+    assert "n1.md" in row["detail"]
+
+
+@pytest.mark.parametrize("where", ["a", "kbc"])
+def test_a_file_that_does_not_load_rules_itself_out_when_its_id_is_known(make, where):
+    """It parses, so it states its id; only its type refuses it."""
+    refused = entry("bar").replace("title: T bar", "title: [a, b]")
+    world = make(
+        {
+            "a/host.md": entry("host", "[[foo]] [[bar]]"),
+            "kbb/foo.md": entry("foo"),
+            "kbb/bar.md": entry("bar"),
+            f"{where}/n1.md": refused,
+            f"{where}/plain.md": "no frontmatter, so no entry\n",
+        }
+    )
+    answer = run(world, "--apply", code=3)
+    assert changed(answer) == [("[[foo]]", "[[kbb:foo]]")]
+    [row] = answer["files"][0]["left"]
+    assert (row["from"], row["reason"]) == ("[[bar]]", "ambiguous")
+    assert "n1.md" in row["detail"] and "plain.md" not in row["detail"]
+
+
+@pytest.mark.parametrize("where", ["a", "kbb"])
+def test_a_collection_the_index_cannot_read_rules_out_only_its_own_id(make, where):
+    """It loads, and the index refuses its `body:`, which is no text."""
+    world = make(
+        {
+            "a/host.md": entry("host", "[[foo]] [[col]]"),
+            "kbb/foo.md": entry("foo"),
+            "kbb/col.md": entry("col") if where == "a" else entry("other"),
+        }
+    )
+    (world.kbs / where / "sub").mkdir()
+    (world.kbs / where / "sub/__collection.yaml").write_text("id: col\ntitle: C\nbody: 3\n")
+    answer = run(world, "--apply", code=3)
+    assert changed(answer) == [("[[foo]]", "[[kbb:foo]]")]
+    [row] = answer["files"][0]["left"]
+    assert (row["from"], row["reason"]) == ("[[col]]", "ambiguous")
+    assert "sub/__collection.yaml" in row["detail"]
+    assert [r["path"] for r in answer["unreadable"]] == ["sub/__collection.yaml"]
+
+
+@posix_only
+@pytest.mark.control(reason="pins the brief's rule: a KB that cannot be read is absent, unnamed")
+def test_a_kb_whose_folder_cannot_be_listed_counts_as_absent(make, deny):
+    world = make(
+        {"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo"), "kbc/c.md": entry("c")}
+    )
+    deny(world.kbs / "kbc")
+    answer = run(world)
+    assert changed(answer) == [("[[foo]]", "[[kbb:foo]]")]
+    assert "kbc" not in json.dumps(answer)
+
+
+@posix_only
+@pytest.mark.control(reason="the index enters no linked folder, so nothing in one is held")
+def test_a_linked_folder_is_no_place_of_the_kb(make):
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    outside = world.kbs.parent / "outside"
+    outside.mkdir()
+    (outside / "n1.md").write_text("---\ntitle: [\n---\n")
+    (world.kbs / "a/linked").symlink_to(outside, target_is_directory=True)
+    assert changed(run(world, "--apply")) == [("[[foo]]", "[[kbb:foo]]")]
+
+
+@posix_only
+def test_a_link_inside_the_kb_that_leads_to_no_file_holds_nothing(make):
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    (world.kbs / "a/gone.md").symlink_to("nothing.md")
+    assert changed(run(world, "--apply")) == [("[[foo]]", "[[kbb:foo]]")]
+
+
+@posix_only
+def test_a_file_that_is_readable_again_a_moment_later_was_still_not_read(make, deny):
+    """The first open is refused and the next is not: what it held is not known."""
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    (world.kbs / "a/n1.md").write_text(entry("foo"))
+    deny(world.kbs / "a/n1.md", times=1)
+    answer = run(world, code=3)
+    assert left(answer) == [("[[foo]]", "ambiguous")]
+    assert [r["path"] for r in answer["unreadable"]] == ["n1.md"]
+
+
+@pytest.mark.parametrize("holder", [True, False], ids=["the-holder", "a-third-kb"])
+@pytest.mark.parametrize("fault", ["broken", "no-permission", "link-out"])
+def test_a_kb_whose_kb_yaml_does_not_load_may_hold_any_target(make, deny, holder, fault):
+    where = "kbb" if holder else "kbc"
+    world = make(
+        {"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo"), "kbc/c.md": entry("c")}
+    )
+    (world.kbs / "a/kb.yaml").unlink()  # `deny` goes by the name
+    path = world.kbs / where / "kb.yaml"
+    if fault == "link-out":
+        path.symlink_to(world.kbs.parent / "elsewhere.yaml")
+    else:
+        path.write_text("name: [\n" if fault == "broken" else f"name: {where}\n")
+    if fault == "no-permission":
+        deny(path)
+    answer = run(world, "--apply", code=3)
+    [row] = answer["files"][0]["left"]
+    assert row["reason"] == "ambiguous"
+    assert row["kbs"] == (["kbb"] if holder else ["kbb", "kbc"])
+    assert "kb.yaml" in row["detail"] and f"pyrite kb validate {where}" in row["detail"]
+    assert [(r["kb"], r["path"]) for r in answer["unreadable"]] == [(where, "kb.yaml")]
+
+
+def test_an_unreadable_file_of_a_kb_the_caller_may_not_read_is_not_named(make):
+    from pyrite.services.link_qualify_service import plan_qualify as plan
+
+    world = make(
+        {
+            "a/host.md": entry("host", "[[foo]]"),
+            "kbb/foo.md": entry("foo"),
+            "secret-kb/n1.md": "---\ntitle: [\n---\n",
+        }
+    )
+    seen = plan(world.config, world.config.get_kb("a"), readable_kbs={"a", "kbb"}).to_dict()
+    assert changed(seen) == [("[[foo]]", "[[kbb:foo]]")]
+    assert "secret" not in json.dumps(seen) and seen["unreadable"] == []
+
+
+def test_a_long_list_of_causes_is_counted_not_printed_on_every_link(make):
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    for n in range(1, 7):
+        (world.kbs / f"a/n{n}.md").write_text("---\ntitle: [\n---\n")
+    answer = run(world, code=3)
+    detail = answer["files"][0]["left"][0]["detail"]
+    assert "n1.md, n2.md, n3.md and 3 more" in detail
+    assert len(answer["unreadable"]) == 6
 
 
 # --- who may read, who may write ---------------------------------------------
@@ -683,6 +984,162 @@ def test_a_kb_outside_git_is_written_with_no_commit(make):
 def test_no_commit_without_apply_is_refused(make):
     world = make({"a/host.md": entry("host")})
     assert "--apply" in run(world, "--no-commit", code=1)["error"]
+
+
+# --- what the user is told once files are written ----------------------------
+
+
+def refuse_commits(world) -> None:
+    hook = world.kbs / "a/.git/hooks/pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+
+
+@pytest.fixture
+def lock_the_index(monkeypatch):
+    """``lock_the_index(world)``: once the first file is written, another
+    connection holds the index's write lock until the test ends."""
+    import sqlite3
+
+    from pyrite.services import link_qualify_service as service
+    from pyrite.storage import connection
+
+    held = []
+
+    def _lock(world):
+        monkeypatch.setattr(connection, "SQLITE_BUSY_TIMEOUT_MS", 50)
+        real = service.publish_entry_text
+
+        def writes(*args, **kw):
+            done = real(*args, **kw)
+            if not held:
+                held.append(sqlite3.connect(world.config.settings.index_path))
+                held[0].execute("BEGIN IMMEDIATE")
+            return done
+
+        monkeypatch.setattr(service, "publish_entry_text", writes)
+
+    yield _lock
+    for conn in held:
+        conn.close()
+
+
+@pytest.mark.parametrize("synced", [True, False], ids=["sync-ok", "sync-fails"])
+@pytest.mark.parametrize("committed", [True, False], ids=["commit-ok", "commit-fails"])
+def test_the_answer_says_what_was_written_and_whether_it_was_committed(
+    make, lock_the_index, committed, synced
+):
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    a = world.kbs / "a"
+    if not committed:
+        refuse_commits(world)
+    if not synced:
+        lock_the_index(world)
+    code = {(True, True): 0, (True, False): 3}.get((committed, synced), 1)
+    answer = run(world, "--apply", code=code)
+
+    assert (a / "host.md").read_text() == entry("host", "[[kbb:foo]]")
+    uncommitted = git(a, "status", "--porcelain").split()  # staged or not
+    assert uncommitted == ([] if committed else ["M", "host.md"])
+    if committed:
+        assert answer["commit"] == git(a, "rev-parse", "HEAD").strip()
+        assert changed(answer) == [("[[foo]]", "[[kbb:foo]]")]
+        assert answer["outcome"] == ("done" if synced else "partial")
+    else:
+        assert answer["error_code"] == "COMMIT_FAILED"
+        assert "host.md" in answer["error"] and "not committed" in answer["error"]
+    if synced:
+        assert answer.get("index_error") is None
+        assert "index sync" not in json.dumps(answer)
+    elif committed:
+        behind = answer["index_error"]
+        assert behind["kbs"] == ["a", "kbb"] and behind["error_code"] == "STORAGE_ERROR"
+        assert "pyrite index sync -k a" in behind["suggestion"]
+        assert "pyrite index sync -k kbb" in behind["suggestion"]
+    else:
+        assert "pyrite index sync -k a" in answer["suggestion"]
+
+
+def test_a_sync_that_fails_is_told_in_text_and_with_no_commit(make, lock_the_index):
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    lock_the_index(world)
+    shown = world.cli("links", "qualify", "-k", "a", "--apply", "--no-commit", "--format", "text")
+    assert shown.exit_code == 3
+    assert "[[kbb:foo]]" in shown.output and "Not committed" in shown.output
+    assert "pyrite index sync -k a" in " ".join(shown.output.split())
+
+
+def test_a_write_that_fails_partway_is_not_told_as_no_write(make, monkeypatch):
+    """A file written in place (its folder takes no new file) can be left changed."""
+    from pyrite.services import link_qualify_service as service
+
+    def partway(path, text, **_kw):
+        Path(path).write_text(text[:20])
+        raise OSError(28, "No space left on device")
+
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    monkeypatch.setattr(service, "publish_entry_text", partway)
+    answer = run(world, "--apply", code=3)
+    assert left(answer) == [("[[foo]]", "write_refused")] and answer["commit"] is None
+    detail = answer["files"][0]["left"][0]["detail"]
+    assert "No space left" in detail and "changed" in detail
+
+
+def test_a_commit_that_raises_is_still_a_commit_that_failed(make, monkeypatch):
+    from pyrite.services.export_service import ExportService
+
+    def full(*_a, **_kw):
+        raise OSError(28, "No space left on device")
+
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    monkeypatch.setattr(ExportService, "commit_kb", full)
+    answer = run(world, "--apply", code=1)
+    assert answer["error_code"] == "COMMIT_FAILED"
+    assert "host.md" in answer["error"] and "No space left" in answer["error"]
+
+
+def test_a_commit_git_made_is_not_reported_as_failed(make, monkeypatch):
+    """git answers a failure after the commit exists (a slow post-commit hook
+    runs into the time limit): the files say that they are committed."""
+    from pyrite.services.export_service import ExportService
+
+    real = ExportService.commit_kb
+
+    def timed_out(self, *args, **kw):
+        assert real(self, *args, **kw)["success"]
+        return {"success": False, "error": "Commit timed out", "error_code": "COMMIT_FAILED"}
+
+    world = make({"a/host.md": entry("host", "[[foo]]"), "kbb/foo.md": entry("foo")})
+    monkeypatch.setattr(ExportService, "commit_kb", timed_out)
+    answer = run(world, "--apply")
+    assert answer["commit"] == git(world.kbs / "a", "rev-parse", "HEAD").strip()
+
+
+def test_a_commit_that_left_a_file_out_names_that_file(make, monkeypatch):
+    """`two.md` gains a second hard link between its write and the commit."""
+    from pyrite.services.export_service import ExportService
+
+    world = make(
+        {
+            "a/one.md": entry("one", "[[foo]]"),
+            "a/two.md": entry("two", "[[foo]]"),
+            "kbb/foo.md": entry("foo"),
+        }
+    )
+    a, real = world.kbs / "a", ExportService.commit_kb
+
+    def linked(self, *args, **kw):
+        os.link(a / "two.md", world.kbs / "second-name")
+        return real(self, *args, **kw)
+
+    monkeypatch.setattr(ExportService, "commit_kb", linked)
+    answer = run(world, "--apply", code=1)
+    assert git(a, "show", "--name-only", "--format=", "HEAD").split() == ["one.md"]
+    assert answer["error_code"] == "COMMIT_FAILED"
+    said = answer["error"]
+    assert "not committed: two.md" in said and "one.md" in said
+    assert git(a, "rev-parse", "HEAD").strip()[:8] in said
 
 
 # --- one rule ----------------------------------------------------------------

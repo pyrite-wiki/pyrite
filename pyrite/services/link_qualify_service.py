@@ -13,39 +13,52 @@ read it back as the KB meant, and the finished text is projected again: the
 links read from it must be the old ones with only the planned KBs changed.
 
 The files decide, not the index: a target added since the last sync counts.
+
+**What was not read may hold the target.** The places that could hold it are
+this KB and each other readable KB: every entry file, every ``__collection.yaml``
+and every folder of each (``_holders``). A file whose ids are undetermined may
+hold any id (ADR-0057), so one such file, here or in a KB that does not hold the
+target itself, leaves every link that would otherwise be qualified. No line in
+it, name or title narrows that. In a KB that holds the target in a file that was
+read, it changes nothing: the target is there whatever else is, and a prefix
+names the KB.
 """
 
 from __future__ import annotations
 
 import os
+import sqlite3
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from ..config import KBConfig, PyriteConfig
 from ..exceptions import PyriteError, ValidationError, outside_text
-from ..models.core_types import (
-    as_stored_text,
-    explicit_entry_id,
-    id_text,
-    raw_frontmatter_ids,
-    raw_yaml_ids,
-)
+from ..models.core_types import as_stored_text, explicit_entry_id, id_text
 from ..schema import Link
 from ..storage.entry_writer import publish_entry_text
 from ..storage.file_operations import FrontmatterSpan, Set
 from ..storage.file_operations import apply as apply_operations
 from ..storage.index import ReadLink, links_read
 from ..storage.repository import KBRepository, _id_value
+from ..storage.unloadable import unloadable_row
 from ..utils import wikilinks
 from ..utils.atomic_write import FileChanged
 from ..utils.frontmatter import Frontmatter, split_frontmatter
-from ..utils.kb_files import KBFiles
+from ..utils.kb_files import (
+    KB_YAML_REFUSALS,
+    KBFiles,
+    KBFilesUnreadableError,
+    location_for_caller,
+)
 from ..utils.yaml import load_yaml
 
 if TYPE_CHECKING:
+    from ..models import Entry
     from ..storage.database import PyriteDB
     from .kb_service import KBService
 
@@ -58,8 +71,25 @@ CHANGED_SINCE_READ = "changed_since_read"
 #: The write itself was refused (a permission, a lock that never came free).
 WRITE_REFUSED = "write_refused"
 
-#: What a file that does not load raises: its bytes, its YAML or its type.
-_NOT_LOADED = (PyriteError, OSError, ValueError)
+#: What a file that does not load raises: its bytes, its YAML, its type, or a
+#: schema migration or collection reader given a value of a kind it does not
+#: expect. The index's reconcile takes any error so; one more here would stop
+#: the command, never write a guess.
+_NOT_LOADED = (
+    PyriteError,
+    OSError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    LookupError,
+    ArithmeticError,
+    RecursionError,
+)
+#: What a commit or a sync may raise once files are written. Wide on purpose: an
+#: error let through here hides what was written and whether it was committed.
+_NOT_DONE = (*_NOT_LOADED, RuntimeError, sqlite3.Error, SQLAlchemyError)
+#: How many unread files a link's ``detail`` names; ``unreadable`` has them all.
+_CAUSES_NAMED = 3
 #: Put round a collection file's YAML while a value in it is set; never written.
 _FENCE = "---\n"
 
@@ -144,9 +174,13 @@ class FilePlan:
 class QualifyPlan:
     kb: KBConfig
     files: list[FilePlan] = field(default_factory=list)
-    #: files of the KB that do not load, so the index reads no link in them
+    #: files and folders that were not read, each with its KB and its fix: all
+    #: of this KB's (the index reads no link in them), and those of another KB
+    #: that may hold a target asked about
     unreadable: list[dict[str, str]] = field(default_factory=list)
     commit: str | None = None
+    #: after ``apply``: the KBs whose index could not be brought up to date
+    index_error: dict[str, Any] | None = None
 
     @property
     def to_write(self) -> list[FilePlan]:
@@ -170,30 +204,51 @@ class QualifyPlan:
             "links_left": self.links_left,
             "unreadable": self.unreadable,
             "commit": self.commit,
+            "index_error": self.index_error,
         }
 
 
 # --- which KB holds a target -------------------------------------------------
 
 
-@dataclass
+@dataclass(eq=False)
 class _Scanned:
-    """The ids a KB's files hold, each with whether every holder states it in
-    an ``id:``; and the ids its unloadable files may hold."""
+    """What was read of one KB, and what was not."""
 
+    kb: KBConfig
+    #: each id its files hold, with whether every holder states it in an ``id:``
     held: dict[str, bool] = field(default_factory=dict)
-    may_hold: set[str] = field(default_factory=set)
-    #: folders that could not be listed: any id may be there
-    unlisted: list[str] = field(default_factory=list)
+    #: ``ids unreadable``'s row for each file and folder that was not read:
+    #: ``ids`` is None where it may hold any id
+    unread: list[dict[str, Any]] = field(default_factory=list)
 
-    def add(self, entry_id: str, pinned: bool) -> None:
-        self.held[entry_id] = self.held.get(entry_id, True) and pinned
+    def causes(self, target: str) -> list[str]:
+        """The unread files and folders that may hold ``target``."""
+        return [
+            r["path"] + ("/" if r["reason"] == "folder_unreadable" else "")
+            for r in self.unread
+            if r["ids"] is None or target in r["ids"]
+        ]
+
+    def report(self, wanted: set[str] | None = None) -> list[dict[str, str]]:
+        """The rows for the answer; ``wanted``: only what may hold one of these."""
+        return [
+            {
+                "kb": self.kb.name,
+                "path": location_for_caller(self.kb.path, r["path"]),
+                "reason": r["reason"],
+                "fix": r["fix"],
+            }
+            for r in self.unread
+            if wanted is None or r["ids"] is None or wanted & set(r["ids"])
+        ]
 
 
-def _entry_files(repo: KBRepository, folders: list[str] | None = None) -> list[Path]:
-    """The files the index reads: each entry file once, never by an alias."""
+def _entry_files(repo: KBRepository, folders: list[str]) -> list[Path]:
+    """The files the index reads: each entry file once, never by an alias.
+    ``folders`` receives each folder that could not be listed."""
     listed = [p for p, target in repo.walk_files(unreadable=folders) if target is None]
-    return sorted([*listed, *repo.list_collection_files()])
+    return sorted([*listed, *repo.list_collection_files(folders)])
 
 
 def _states_its_id(path: Path, text: str) -> bool:
@@ -202,52 +257,96 @@ def _states_its_id(path: Path, text: str) -> bool:
     return explicit_entry_id(text) is not None
 
 
-def _may_hold(repo: KBRepository, path: Path, raw: bytes | None) -> set[str]:
-    """The ids a file that does not load may hold. When they cannot be told
-    (ADR-0057: it may be any id), the ones its name and its ``id:`` lines
-    suggest: counting any id would let one broken file stop every link."""
-    ids = repo.ids_file_may_hold(path, raw)
-    if ids is not None:
-        return set(ids)
-    text = (raw or b"").decode("utf-8", errors="replace")
-    hints = raw_yaml_ids if path.name == "__collection.yaml" else raw_frontmatter_ids
-    return {path.stem, *hints(text)}
-
-
-def _read(repo: KBRepository, path: Path) -> bytes | None:
+def _read(repo: KBRepository, path: Path) -> tuple[bytes | None, bool]:
+    """The file's bytes, or None, with whether the read was refused: by the
+    system, or by Pyrite for a link out of the KB or a second hard link
+    (``KBFileReadOutsideRootError``, a ``PyriteError``). None and not refused:
+    nothing is there, or no regular file."""
     try:
-        return KBFiles(repo.path).read_bytes(path)
-    except OSError:  # a link out of the KB and a second hard link too
-        return None
-
-
-def _holders(kb: KBConfig, wanted: set[str]) -> _Scanned | None:
-    """Which of ``wanted`` the files of ``kb`` hold; None when the KB cannot be
-    read, which counts as a KB that is not there."""
-    try:
-        kb.require_folder()
-        kb.check_readable()
+        return KBFiles(repo.path).read_bytes(path), False
     except (PyriteError, OSError):
-        return None
+        return None, True
+
+
+def _unread(
+    repo: KBRepository, path: Path, raw: bytes | None, refused: bool
+) -> dict[str, Any] | None:
+    """The row for a file that did not load (``unloadable_file``'s, from the
+    bytes read where there are any); None when nothing is there: a link to
+    nothing, or a file gone since the walk."""
+    if raw is None:
+        row = repo.unloadable_file(path)
+        if row is not None or not refused:
+            return row
+        # It was refused, and now it loads: what it held then is not known.
+        row = unloadable_row(repo.path, repo._rel(path), "file_unreadable", None)
+        return {**row, "fix": f"Run this again: {row['path']} changed while it ran."}
+    try:
+        why = repo.read_id(path, raw.decode("utf-8"))[1]
+    except UnicodeDecodeError:
+        why = "not UTF-8"
+    row = repo.unloadable_bytes(path, raw, why)
+    if row is None:  # its type takes it and the index's reading of it does not
+        ids = repo.ids_file_may_hold(path, raw)
+        why = "a value in it is of a kind the index cannot read"
+        return unloadable_row(repo.path, repo._rel(path), "refused_by_type", ids, detail=why)
+    if not row["ids"] and b"\0" in raw:
+        # UTF-16 reads as text with no frontmatter (#2700). Converted, as its
+        # fix says, it is an entry: the id it holds is not known.
+        row["ids"] = None
+    return row
+
+
+def _holders(
+    kb: KBConfig, seen: Callable[[Path, bytes, Entry], None], wanted: Collection[str] = ()
+) -> _Scanned | None:
+    """The one reading of a KB, this one and every other: which ids its files
+    hold, and every place that was not read. ``seen`` is given each entry that
+    loads, and raises for one the index could not read. ``wanted``: the ids
+    asked about, whose files are asked whether they state them in an ``id:``.
+
+    None when the KB is not there or its folder cannot be listed, which counts
+    as absent. A KB whose ``kb.yaml`` does not load is one unread place: without
+    it nothing in the KB can be read as its entries."""
+    found = _Scanned(kb)
     repo = KBRepository(kb)
-    found = _Scanned()
-    for path in _entry_files(repo):
-        raw = _read(repo, path)
-        entry_id = None
+    # The walk yields the KB's own folder first, or nothing when it cannot list
+    # it: the one folder it does not name among those it could not.
+    if next(repo._folders(), None) is None:
+        return None
+    try:
+        kb.check_readable()
+    except KB_YAML_REFUSALS as e:
+        found.unread.append(
+            {
+                "path": location_for_caller(kb.path, "kb.yaml"),
+                "reason": e.error_code.lower(),
+                "ids": None,
+                "fix": f"Correct kb.yaml: `pyrite kb validate {kb.name}` says what is wrong.",
+            }
+        )
+        return found
+    folders: list[str] = []
+    for path in _entry_files(repo, folders):
+        raw, refused = _read(repo, path)
         if raw is not None:
             try:
-                text = raw.decode("utf-8")
-                entry_id = id_text(repo.read_id(path, text)[0])
-                if entry_id is not None and entry_id not in wanted:
+                # An id alone is not an entry: the index holds what loads.
+                entry = repo.load_entry_from_bytes(path, raw)
+                entry_id = id_text(entry.id)
+                # A list or a mapping for an id loads, and names no entry.
+                named = isinstance(entry.id, str) or repo.ids_file_may_hold(path, raw) is not None
+                if entry_id is not None and named:
+                    seen(path, raw, entry)
+                    pinned = entry_id not in wanted or _states_its_id(path, raw.decode("utf-8"))
+                    found.held[entry_id] = found.held.get(entry_id, True) and pinned
                     continue
-                if entry_id is not None:
-                    # An id alone is not an entry: the index holds what loads.
-                    repo.load_entry_from_bytes(path, raw)
-                    found.add(entry_id, _states_its_id(path, text))
-                    continue
-            except _NOT_LOADED:  # the file may still hold its ids
+            except _NOT_LOADED:
                 pass
-        found.may_hold |= _may_hold(repo, path, raw) & wanted
+        row = _unread(repo, path, raw, refused)
+        if row is not None:
+            found.unread.append(row)
+    found.unread += [repo.unloadable_folder(folder) for folder in folders]
     return found
 
 
@@ -261,44 +360,33 @@ class _Answer:
     detail: str | None = None
 
 
-def _where(target: str, host: KBConfig, own: _Scanned, others: list) -> _Answer:
-    if target in own.may_hold:
-        return _Answer(
-            None,
-            AMBIGUOUS,
-            (host.name,),
-            f"a file of '{host.name}' that cannot be loaded may hold it: "
-            f"pyrite ids unreadable -k {host.name}",
-        )
-    if own.unlisted:
-        return _Answer(
-            None,
-            AMBIGUOUS,
-            (host.name,),
-            f"a folder of '{host.name}' that cannot be listed may hold it: "
-            + ", ".join(own.unlisted),
-        )
-    held = [(kb, s) for kb, s in others if target in s.held]
-    maybe = [kb for kb, s in others if target in s.may_hold and target not in s.held]
-    detail = None
-    if maybe:
-        detail = "a file that cannot be loaded may hold it, in: " + ", ".join(
-            kb.name for kb in maybe
-        )
-    if not held:
-        return _Answer(None, MISSING_EVERYWHERE, (), detail)
-    names = tuple(kb.name for kb, _ in others if kb in [*(k for k, _ in held), *maybe])
-    if len(names) > 1:
+def _causes_text(scanned: _Scanned, causes: list[str]) -> str:
+    name = scanned.kb.name
+    more = len(causes) - _CAUSES_NAMED
+    files = ", ".join(causes[:_CAUSES_NAMED]) + (f" and {more} more" if more > 0 else "")
+    run = f"kb validate {name}" if causes == ["kb.yaml"] else f"ids unreadable -k {name}"
+    return f"'{name}' may hold it in what could not be read: {files} (run pyrite {run})"
+
+
+def _where(target: str, own: _Scanned, others: list[_Scanned]) -> _Answer:
+    held = [s for s in others if target in s.held]
+    # A KB that holds it is no question, whatever else it has unread.
+    maybe = [s for s in (own, *others) if s not in held and s.causes(target)]
+    if maybe or len(held) > 1:
+        names = tuple(s.kb.name for s in (own, *others) if s in held or s in maybe)
+        detail = "; ".join(_causes_text(s, s.causes(target)) for s in maybe) or None
         return _Answer(None, AMBIGUOUS, names, detail)
-    kb, scanned = held[0]
-    if not scanned.held[target]:
+    if not held:
+        return _Answer(None, MISSING_EVERYWHERE)
+    kb = held[0].kb
+    if not held[0].held[target]:
         return _Answer(
             None,
             TARGET_NOT_PINNED,
-            names,
+            (kb.name,),
             f"its file states no id: run pyrite ids pin -k {kb.name} first",
         )
-    return _Answer(kb, kbs=names)
+    return _Answer(kb, kbs=(kb.name,))
 
 
 # --- one file ----------------------------------------------------------------
@@ -591,34 +679,22 @@ def plan_qualify(
     Writes nothing, and needs no index.
 
     ``readable_kbs`` is the caller's readable set (None: every KB). A KB outside
-    it, or one whose files cannot be read, counts as absent and is not named."""
+    it, or one whose folder is gone or cannot be listed, counts as absent and is
+    not named. Any other place that was not read is (module docstring)."""
     kb.refuse_writes()
     kb.require_folder()
     kb.check_readable()
     result = QualifyPlan(kb)
     repo = KBRepository(kb)
-    own = _Scanned()
     read: list[tuple[Path, bytes, str, list[ReadLink]]] = []
-    for path in _entry_files(repo, own.unlisted):
-        raw = _read(repo, path)
-        try:
-            if raw is None:
-                raise FileNotFoundError(path.name)
-            entry = repo.load_entry_from_bytes(path, raw)
-            links = links_read(config, entry, kb.name, path)
-        except _NOT_LOADED:  # what the index cannot load it reads no link in
-            row = repo.unloadable_file(path)
-            if row is not None:
-                result.unreadable.append(
-                    {"path": path.relative_to(repo.path).as_posix(), "reason": row["reason"]}
-                )
-                own.may_hold |= _may_hold(repo, path, raw)
-            continue
-        entry_id = id_text(entry.id)
-        if entry_id is not None:
-            own.add(entry_id, True)
-        read.append((path, raw, entry.entry_type, links))
-    result.unreadable += [{"path": f, "reason": "folder_unreadable"} for f in own.unlisted]
+
+    def seen(path: Path, raw: bytes, entry: Entry) -> None:
+        read.append((path, raw, entry.entry_type, links_read(config, entry, kb.name, path)))
+
+    own = _holders(kb, seen)
+    if own is None:  # its folder went, or was closed, since the checks above
+        raise KBFilesUnreadableError()
+    result.unreadable = own.report()
 
     def missing(links: list[ReadLink]) -> list[ReadLink]:
         return [
@@ -638,10 +714,16 @@ def plan_qualify(
                 readable_kbs is not None and other.name not in readable_kbs
             ):
                 continue
-            scanned = _holders(other, wanted)
+
+            def indexable(path: Path, _raw: bytes, entry: Entry, kb: str = other.name) -> None:
+                if id_text(entry.id) in wanted:  # a prefix to what the index lacks is red too
+                    links_read(config, entry, kb, path)
+
+            scanned = _holders(other, indexable, wanted)
             if scanned is not None:
-                others.append((other, scanned))
-    answers = {target: _where(target, kb, own, others) for target in wanted}
+                others.append(scanned)
+                result.unreadable += scanned.report(wanted)
+    answers = {target: _where(target, own, others) for target in wanted}
 
     for path, raw, entry_type, links in read:
         lost = missing(links)
@@ -665,6 +747,67 @@ def _count(n: int, what: str) -> str:
     return f"{n} {what}{'' if n == 1 else 's'}"
 
 
+def _commit(
+    kb: KBConfig, written: list[str], message: str, config: PyriteConfig, db: PyriteDB
+) -> str:
+    """Commit exactly ``written`` and return the commit's hash, or raise the
+    error that names what was written and is in no commit."""
+    from .export_service import ExportService
+    from .git_service import GitService
+    from .kb_meta_convert import dirty_files
+
+    done: dict[str, Any] = {}
+    why = None
+    try:
+        done = ExportService(config, db).commit_kb(kb.name, message, paths=written, run_hooks=True)
+        if not done["success"] or done.get("skipped"):
+            why = done.get("error") or "git left some of them out"
+    except _NOT_DONE as e:
+        why = outside_text(e)
+    commit = done.get("commit_hash") or GitService.get_head_commit(kb.path)
+    if why is None:
+        return commit or "HEAD"  # made, and git did not say its hash
+    # Each file was clean before the run and holds a change now, so whether a
+    # commit has it is git's to say, not the failed call's: a slow post-commit
+    # hook times out after the commit is made.
+    try:
+        left_out = dirty_files(kb.path, written)
+    except PyriteError:
+        left_out = None
+    if left_out == []:
+        return commit or "HEAD"
+    files = f"Files written: {', '.join(written)}"
+    partly = left_out is not None and left_out != sorted(written)
+    if left_out is not None and partly:
+        files += f"; not committed: {', '.join(left_out)} (the rest is in {commit})"
+    raise LinksNotCommittedError(
+        f"The links were written but not {'all ' if partly else ''}committed ({why}). {files}",
+        suggestion=f"Commit them (pyrite kb commit -k {kb.name}, or git), or restore them with git",
+    )
+
+
+def _sync(svc: KBService, names: list[str]) -> dict[str, Any] | None:
+    """Bring the index of each KB up to date; None, or what was not done. It
+    raises nothing: the files are written, and a sync can be run again."""
+    failed: dict[str, Exception] = {}
+    for name in names:
+        try:
+            svc.sync_index(name)
+        except _NOT_DONE as e:
+            failed[name] = e
+    if not failed:
+        return None
+    first = next(iter(failed.values()))
+    return {
+        "kbs": list(failed),
+        # A raw database error is the code every surface gives it.
+        "error_code": getattr(first, "error_code", None) or "STORAGE_ERROR",
+        "error": (outside_text(first).splitlines() or [type(first).__name__])[0],
+        "suggestion": "The index is behind the files. Run "
+        + " and ".join(f"`pyrite index sync -k {name}`" for name in failed),
+    }
+
+
 def apply(
     planned: QualifyPlan, config: PyriteConfig, db: PyriteDB, svc: KBService, *, commit: bool
 ) -> QualifyPlan:
@@ -672,8 +815,11 @@ def apply(
     index. Everything known to refuse the run is asked before the first write.
 
     A file that changed since the plan read it keeps its bytes and its links are
-    left. In a KB outside git nothing is committed."""
-    from .export_service import ExportService
+    left. In a KB outside git nothing is committed.
+
+    Once a file is written the caller is told so, and whether it is committed:
+    a failed commit is ``LinksNotCommittedError`` whatever the sync does, and a
+    failed sync is ``index_error`` on the plan, beside the commit."""
     from .git_service import GitService
     from .kb_meta_convert import dirty_files
 
@@ -713,29 +859,26 @@ def apply(
         except FileChanged:
             file.leave_all(CHANGED_SINCE_READ, "it changed while this ran; run again")
         except (PyriteError, OSError) as e:
-            file.leave_all(WRITE_REFUSED, outside_text(e))
+            why, (now, _) = outside_text(e), _read(KBRepository(kb), file.path)
+            if now is not None and now != file.raw:  # written in place, and failed partway
+                why += "; the file was changed before that: compare it with git"
+            file.leave_all(WRITE_REFUSED, why)
     written = [f.rel for f in planned.to_write]
-    try:
-        if commit and written:
-            counts = f"{_count(planned.links_changed, 'link')} in {_count(len(written), 'file')}"
-            done = ExportService(config, db).commit_kb(
-                kb.name,
-                f"pyrite links qualify -k {kb.name}: {counts}\n\n"
-                "Add the KB prefix to links that only one other KB holds.",
-                paths=written,
-                run_hooks=True,
-            )
-            if not done["success"] or done.get("skipped"):
-                why = done.get("error") or "git left some of them out"
-                raise LinksNotCommittedError(
-                    f"The links were written but not committed ({why}). "
-                    f"Files written: {', '.join(written)}",
-                    suggestion=f"Commit them (pyrite kb commit -k {kb.name}, or git), "
-                    "or restore them with git",
-                )
-            planned.commit = done["commit_hash"]
-    finally:
-        # The other KBs too: a target added since their last sync must resolve.
-        for name in sorted(kbs):
-            svc.sync_index(name)
+    counts = f"{_count(planned.links_changed, 'link')} in {_count(len(written), 'file')}"
+    not_committed = None
+    if commit and written:
+        message = (
+            f"pyrite links qualify -k {kb.name}: {counts}\n\n"
+            "Add the KB prefix to links that only one other KB holds."
+        )
+        try:
+            planned.commit = _commit(kb, written, message, config, db)
+        except LinksNotCommittedError as e:
+            not_committed = e
+    # The other KBs too: a target added since their last sync must resolve.
+    planned.index_error = _sync(svc, sorted(kbs))
+    if not_committed is not None:
+        if planned.index_error is not None:
+            not_committed.suggestion += f". {planned.index_error['suggestion']}"
+        raise not_committed
     return planned

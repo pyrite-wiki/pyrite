@@ -2984,7 +2984,7 @@ run or with `--apply`:
              "left": [{"shape": "wikilink", "from": "[[bar]]",
                        "reason": "ambiguous", "kbs": ["archive", "survey"]}]}],
   "files_changed": 1, "links_changed": 2, "links_left": 1,
-  "unreadable": [], "commit": null
+  "unreadable": [], "commit": null, "index_error": null
 }
 ```
 
@@ -2998,18 +2998,34 @@ run or with `--apply`:
 - `left`: the links not changed. `reason` is `ambiguous`,
   `missing_everywhere`, `target_not_pinned`, `no_link_prefix`,
   `unpatchable_frontmatter`, `changed_since_read` or `write_refused`. `kbs`
-  names the KBs concerned, and is empty when none holds the target. `detail`,
-  when present, is a sentence for a person.
-- `unreadable`: files of this KB that do not load, as `{path, reason}`. No link
-  is read in them, and they do not change the exit code.
+  names the KBs concerned: each that holds the target, and each (this KB
+  included) with a file or folder that was not read and may hold it. It is empty
+  when none does. `detail`, when present, is a sentence for a person. For
+  `ambiguous` it names the unread files or folders, at most three for each KB,
+  and the command that lists them with their fixes; it is absent when several KBs
+  hold the target and nothing was unread.
+- `unreadable`: files and folders that were not read, as
+  `{kb, path, reason, fix}`. `path` is relative to `kb`. `reason` and `fix` are
+  those of [`ids unreadable`](#ids-unreadable-every-file-pyrite-cannot-load), or, for a `kb.yaml` that does not
+  load, `kb_config_invalid`, `kb_unreadable` or `outside_kb_root`. All of this KB's
+  are listed: no link is read in them. Another KB's are listed when they may hold
+  a target that is missing here. The list itself does not change the exit code;
+  the links left because of it do.
 - `commit`: the commit's hash; null on a dry run, with `--no-commit`, outside
   git, and when nothing was written.
-- It exits 0 (`"outcome": "done"`) when no link is left, 3
-  (`"outcome": "partial"`) when at least one is, whether or not others were
-  changed, and 1 on an error. `--apply` refuses before the first write, naming
+- `index_error`: null, or, when `--apply` wrote files and the index of a KB could
+  not then be updated, `{kbs, error_code, error, suggestion}`: the KBs whose index
+  is behind, the first failure (`STORAGE_ERROR` for a database fault) and the
+  `pyrite index sync` commands to run. The rest of the answer stands: `changed`
+  was written, and `commit` is the commit that holds it, if one was made.
+- It exits 0 (`"outcome": "done"`) when no link is left and the index was updated,
+  3 (`"outcome": "partial"`) when a link is left, whether or not others were
+  changed, or when `index_error` is set, and 1 on an error. `--apply` refuses before the first write, naming
   the files, when a file to be written has uncommitted changes
   (`VALIDATION_FAILED`). `COMMIT_FAILED` means that the files were written but
-  not committed; the message names them.
+  not committed, or not all of them; the message names them. It is the answer
+  whether or not the index could be updated; when it could not, the `suggestion`
+  adds the `pyrite index sync` commands.
 
 ### KB meta conversion answer
 

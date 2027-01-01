@@ -4,5 +4,7 @@
   the prefix (`[[foo]]` becomes `[[other-kb:foo]]`) or a `links:` item's `kb:`
   key, and changes nothing else in the file. It is a dry run by default.
   `--apply` writes the files and makes one commit; `--no-commit` leaves the
-  commit to you. Every link it leaves is listed with the reason. See
+  commit to you. It never guesses: a file or folder that it cannot read may hold
+  any target, so the links in doubt are left and the file is named with its fix.
+  Every link it leaves is listed with the reason. See
   [docs/links.md](docs/links.md#qualify-bare-links-that-another-kb-holds).
